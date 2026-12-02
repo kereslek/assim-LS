@@ -2,18 +2,34 @@
 // fixtures) and tools/live-audit.mjs (the deployed page, real data). Run it with page.evaluate(TEXT_OVERLAP, opts).
 //
 // For every visible text node it takes the rendered line boxes (Range.getClientRects; an SVG <text> gives its own box),
-// trims them to what their scroll and clip boxes still show, and reports
-//   overlap  two texts (or an icon-only control's glyph) from unrelated elements drawn on top of each other, inside the
-//            same layer: the page, the detail panel, a pop-up note, the search list, a sticky header copy and the bar on
-//            top are layers of their own (one layer covering another is intended)
-//   clip     text cut by a box that hides overflow (scroll boxes and an ellipsis are fine: those are intended)
-// Line boxes carry the font's leading, so each is trimmed by 16% top and bottom before the test, and a collision needs
-// more than a pixel both ways.
+// and for every visible control (a button, a link, a tab, a field) the boxes it paints: its own when it has a background
+// or a border, else those of the parts inside it that do (a History pill inside its 44 px tap box), else its text or
+// icon. It trims all of them to what their scroll and clip boxes still show, and reports
+//   overlap  two texts (or an icon-only control's glyph) from unrelated elements drawn on top of each other
+//   cover    v0.8.4: a text and a control (or two controls) from unrelated elements drawn on top of each other: a button's
+//            pill over a line of text, a field over a label, one button over another (v0.8.3 compared text with text
+//            only, so a History pill drawn over the "30D net" line of a Discovery card passed, its own label clear)
+//   clip     text or a control cut by a box that hides overflow (v0.8.4: a box that scrolls up and down but also cuts
+//            its content at the side counts: only a strip that scrolls sideways alone may hide what is beyond its edge;
+//            an ellipsis is fine: that is intended)
+//   edge     v0.8.4: text or a control past the screen's left or right edge (the page itself never scrolls sideways)
+//   zoom     v0.8.4: on a touch screen or a phone width, a field under 16 px: iOS Safari zooms into it when it is tapped
+//            and keeps that zoom, and the page then shows cut off at the right (the Compare picker's search, 14 px)
+// Each check is per layer: the page, the detail panel, a pop-up note, the search list, a sticky header copy, the bar on
+// top, the workspace, ... are layers of their own (one layer covering another is intended), and an element that sticks
+// (position: sticky) covers what scrolls under it on purpose.
+// Line boxes carry the font's leading, so each is trimmed by 16% top and bottom before the test, a control's box by 1 px,
+// and a collision needs more than a pixel both ways.
+// Deliberate cases: an element (or one inside it) marked data-ovl="ok" is left out of the cover and overlap tests: use it
+// only where the overlap is intended, and say why next to it (none needed in v0.8.4).
 // opts.root: a selector to check under (default the body). opts.safe: report sections and element kinds (tag and first
-// class) only, never text: the live audit runs on real data.
+// class) only, never text: the live audit runs on real data. opts.only: a list of kinds to report (default all).
 export const TEXT_OVERLAP = (opts = {}) => {
   const out = [], root = (opts.root && document.querySelector(opts.root)) || document.body;
-  const LAYERS = '#pop, #ctip, #q-list, .sh, #sheet, .pz-hint, #totop, header.top, .mc-nav, #fullv, #bbar, #bmore, #hx, #hxtip, #hxring, #gemwhy'; // v0.8.0: the phone's bottom bar, its sheet, the explanation card; the gem's why
+  const LAYERS = '#pop, #ctip, #q-list, .sh, #sheet, .pz-hint, #totop, header.top, .mc-nav, #fullv, #bbar, #bmore, #hx, #hxtip, #hxring, #gemwhy, #ws-tabs, #ws, .ebsheet'; // v0.8.0: the phone's bottom bar, its sheet, the explanation card; the gem's why; v0.8.4: the workspace, the error sheet
+  const CTL = 'button, a[href], [role="button"], [role="tab"], [role="switch"], input:not([type="hidden"]), select, textarea, summary';
+  const FIELD = 'input:not([type="hidden"]), select, textarea';
+  const vw = document.documentElement.clientWidth;
   const seen = (el) => {
     if (el.closest('[hidden], template, script, style, noscript, option, select, textarea')) return false;
     if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
@@ -21,17 +37,32 @@ export const TEXT_OVERLAP = (opts = {}) => {
     if (r.width <= 1 && r.height <= 1 && cs.overflow === 'hidden') return false; // read aloud only (a visually hidden label)
     return cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity !== 0;
   };
+  const seenCtl = (el) => { // a field is its own box (its text lives in its value, not in the page)
+    if (!el.matches(FIELD)) return seen(el);
+    if (el.closest('[hidden], template')) return false;
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity !== 0;
+  };
   const secOf = (el) => {
     const c = el.closest('[data-chartbox]');
     if (c) return 'chart ' + c.dataset.chartbox;
-    const s = el.closest('#pop, #q-list, .sh, .sheet-head, #sheet-body, header, #subhead, footer, section[id], aside[id], #banner, #lockscreen, #loaderr, .totop');
+    const s = el.closest('#pop, #q-list, .sh, .sheet-head, #sheet-body, .ws-head, #ws-body, header, #subhead, footer, section[id], aside[id], #banner, #lockscreen, #loaderr, .totop');
     if (!s) return 'page';
     return s.id ? '#' + s.id : s.tagName.toLowerCase() + (typeof s.className === 'string' && s.className ? '.' + s.className.split(' ')[0] : '');
   };
   const cls = (el) => (typeof el.className === 'string' ? el.className : (el.className && el.className.baseVal) || '').split(' ')[0];
   // an element's tag and first class (public page structure); its text only off the live page
   const desc = (el, txt) => (el.id ? '#' + el.id : el.tagName.toLowerCase() + (cls(el) ? '.' + cls(el) : '')) + (txt && !opts.safe ? ' "' + txt.trim().replace(/\s+/g, ' ').slice(0, 24) + '"' : '');
-  // the boxes that clip a text: any ancestor that hides overflow (html and body never count)
+  const alpha = (c) => { if (!c || c === 'transparent') return 0; const m = /rgba?\(([^)]*)\)/.exec(c); if (m) { const p = m[1].split(/[,/\s]+/).filter(Boolean); return p.length > 3 ? parseFloat(p[3]) : 1; } const s = /\/\s*([\d.]+%?)\s*\)$/.exec(c); return s ? (s[1].endsWith('%') ? parseFloat(s[1]) / 100 : parseFloat(s[1])) : 1; };
+  const paints = (e) => {
+    const cs = getComputedStyle(e);
+    if (alpha(cs.backgroundColor) >= 0.04 || cs.backgroundImage !== 'none') return true;
+    return ['Top', 'Right', 'Bottom', 'Left'].some((s) => parseFloat(cs['border' + s + 'Width']) >= 0.5 && !/none|hidden/.test(cs['border' + s + 'Style']) && alpha(cs['border' + s + 'Color']) >= 0.04);
+  };
+  // the boxes that clip a text: any ancestor that hides overflow (html and body never count). A box that scrolls may hide
+  // what is scrolled out of it, in the direction it scrolls: up and down always; sideways only when it scrolls sideways
+  // alone (a swipe strip, a wide table's box), never a panel that scrolls down and cuts its content at the side
   const clipOf = (start) => {
     const list = [];
     for (let a = start; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
@@ -40,13 +71,30 @@ export const TEXT_OVERLAP = (opts = {}) => {
       const svg = a.tagName.toLowerCase() === 'svg';
       const r = a.getBoundingClientRect(), bl = a.clientLeft || 0, bt = a.clientTop || 0;
       const box = svg ? r : { left: r.left + bl, top: r.top + bt, right: r.left + bl + (a.clientWidth || r.width), bottom: r.top + bt + (a.clientHeight || r.height) };
-      const scroll = (/auto|scroll/.test(cs.overflowX + cs.overflowY) && !a.matches('.mpx')) || a.matches('.sh-in, .qhint');
-      list.push({ a, box, scroll });
+      const free = a.matches('.sh-in, .qhint'), mpx = a.matches('.mpx'), wide = a.matches('.tbl-box, .heat-box, .hs-tbl'); // a wide table scrolls both ways on purpose (History's day table too)
+      const sy = free || (!mpx && /auto|scroll/.test(cs.overflowY));
+      const sx = free || (!mpx && /auto|scroll/.test(cs.overflowX) && (wide || a.scrollHeight <= a.clientHeight + 1));
+      list.push({ a, box, sx, sy });
       if (cs.position === 'fixed') break;
     }
     return list;
   };
-  const items = [], cache = new Map();
+  const stickyOf = (el) => { for (let a = el; a && a !== root && a !== document.body; a = a.parentElement) { const p = getComputedStyle(a).position; if (p === 'sticky') return a; } return null; };
+  // trim a box through its clip boxes: null when nothing of it shows; cut = the box that hides part of it (not by scrolling)
+  const trim = (r0, clips) => {
+    let r = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom }, cut = null;
+    for (const c of clips) {
+      const nr = { left: Math.max(r.left, c.box.left), top: Math.max(r.top, c.box.top), right: Math.min(r.right, c.box.right), bottom: Math.min(r.bottom, c.box.bottom) };
+      if (nr.right - nr.left < 0.5 || nr.bottom - nr.top < 0.5) return { r: null, cut: null };
+      const lx = r.right - r.left - (nr.right - nr.left) > 1.5, ly = r.bottom - r.top - (nr.bottom - nr.top) > Math.max(2, (r.bottom - r.top) * 0.25);
+      if (!cut && ((lx && !c.sx) || (ly && !c.sy))) cut = c.a;
+      r = nr;
+    }
+    return { r, cut };
+  };
+  const ok = (el) => !!el.closest('[data-ovl="ok"]');
+  const items = [], cache = new Map(), edged = new Set();
+  const edge = (r, el, txt) => { if ((r.right > vw + 1 || r.left < -1) && !edged.has(el)) { edged.add(el); out.push({ kind: 'edge', sec: secOf(el), a: desc(el, txt), b: `${Math.round(r.left < -1 ? r.left : r.right - vw)}px` }); } };
   const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeValue.trim() ? 1 : 2) });
   for (let n; (n = tw.nextNode());) {
     const el = n.parentElement;
@@ -67,20 +115,15 @@ export const TEXT_OVERLAP = (opts = {}) => {
     let ell = false;
     for (let a = el; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).textOverflow === 'ellipsis') { ell = true; break; }
     for (const r0 of rects) {
-      let r = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom };
-      if (stickR != null) r.left = Math.max(r.left, stickR);
-      let cut = null;
-      for (const c of clips) {
-        const nr = { left: Math.max(r.left, c.box.left), top: Math.max(r.top, c.box.top), right: Math.min(r.right, c.box.right), bottom: Math.min(r.bottom, c.box.bottom) };
-        if (nr.right - nr.left < 0.5 || nr.bottom - nr.top < 0.5) { r = null; break; }
-        const lost = r.right - r.left - (nr.right - nr.left) > 1.5 || r.bottom - r.top - (nr.bottom - nr.top) > Math.max(2, (r.bottom - r.top) * 0.25);
-        if (lost && !c.scroll && !cut) cut = c.a;
-        r = nr;
-      }
+      const rr = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom };
+      if (stickR != null) rr.left = Math.max(rr.left, stickR);
+      if (rr.right - rr.left < 0.5) continue;
+      const { r, cut } = trim(rr, clips);
       if (!r) continue;
       if (cut && !ell) out.push({ kind: 'clip', sec: secOf(el), a: desc(el, n.nodeValue), b: desc(cut) });
+      edge(r, el, n.nodeValue);
       if (r.right - r.left < 1) continue;
-      items.push({ el: host, txt: n.nodeValue, layer: host.closest(LAYERS), r });
+      items.push({ el: host, txt: n.nodeValue, layer: host.closest(LAYERS), st: stickyOf(host), r });
     }
   }
   // icon-only controls: their glyph counts like text
@@ -90,23 +133,86 @@ export const TEXT_OVERLAP = (opts = {}) => {
     if (!g) continue;
     const r0 = g.getBoundingClientRect();
     if (r0.width < 1 || r0.height < 1) continue;
-    items.push({ el: b, txt: '', icon: true, layer: b.closest(LAYERS), r: { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom } });
+    const { r } = trim(r0, clipOf(b.parentElement || b)); // v0.8.4: what its scroll box still shows (a toolbar scrolled under the workspace's tabs)
+    if (!r || r.right - r.left < 1 || r.bottom - r.top < 1) continue;
+    edge(r, b, b.getAttribute('aria-label') || '');
+    items.push({ el: b, txt: '', icon: true, layer: b.closest(LAYERS), st: stickyOf(b), r });
   }
-  const ins = (r, icon) => { const h = r.bottom - r.top, k = icon ? 0.1 : 0.16; return { l: r.left + 0.5, r: r.right - 0.5, t: r.top + h * k, b: r.bottom - h * k }; };
-  const A = items.map((it) => ({ ...it, q: ins(it.r, it.icon) })).sort((x, y) => x.q.t - y.q.t);
+  // v0.8.4: controls, by the boxes they paint (their tap box can be larger and see-through: that part is not drawn)
+  const ctls = [];
+  for (const c of root.querySelectorAll(CTL)) {
+    if (!seenCtl(c) || c.closest('svg')) continue;
+    const label = opts.safe ? '' : (c.getAttribute('aria-label') || c.textContent || c.getAttribute('placeholder') || '');
+    let boxes = [];
+    if (c.matches(FIELD) || paints(c)) boxes = [c.getBoundingClientRect()];
+    else for (const d of c.querySelectorAll('*')) {
+      if (d.closest('svg') || d.closest(CTL) !== c || !seen(d) || !paints(d)) continue;
+      const q = d.getBoundingClientRect();
+      if (q.width < 2 || q.height < 2 || boxes.some((b) => q.left >= b.left - 0.5 && q.right <= b.right + 0.5 && q.top >= b.top - 0.5 && q.bottom <= b.bottom + 0.5)) continue;
+      boxes.push(q);
+      if (boxes.length >= 12) break;
+    }
+    if (!boxes.length) continue;
+    const clips = clipOf(c.parentElement || c);
+    for (const b0 of boxes) {
+      if (b0.width < 2 || b0.height < 2) continue;
+      const { r, cut } = trim(b0, clips);
+      if (!r) continue;
+      if (cut) out.push({ kind: 'clip', sec: secOf(c), a: desc(c, label), b: desc(cut) });
+      edge(r, c, label);
+      if (r.right - r.left < 2 || r.bottom - r.top < 2) continue;
+      ctls.push({ el: c, txt: label, ctl: true, layer: c.closest(LAYERS), st: stickyOf(c), r });
+    }
+  }
+  // v0.8.4: a field under 16 px on a touch screen or a phone width: iOS Safari zooms into it when it is tapped
+  if (matchMedia('(hover:none) and (pointer:coarse)').matches || vw <= 520) {
+    for (const f of root.querySelectorAll('input, select, textarea')) {
+      if (/^(hidden|checkbox|radio|range|button|submit|reset|color|file|image)$/i.test(f.type || '') || !seenCtl(f)) continue;
+      const fs = parseFloat(getComputedStyle(f).fontSize);
+      if (fs < 15.95) out.push({ kind: 'zoom', sec: secOf(f), a: desc(f), b: `${fs}px` });
+    }
+  }
+  const ins = (it) => { const r = it.r, h = r.bottom - r.top; if (it.ctl) return { l: r.left + 1, r: r.right - 1, t: r.top + 1, b: r.bottom - 1 }; const k = it.icon ? 0.1 : 0.16; return { l: r.left + 0.5, r: r.right - 0.5, t: r.top + h * k, b: r.bottom - h * k }; };
+  const A = [...items, ...ctls].map((it) => ({ ...it, q: ins(it) })).sort((x, y) => x.q.t - y.q.t);
   const pairs = new Set(), ids = new Map(), eid = (e) => { if (!ids.has(e)) ids.set(e, ids.size); return ids.get(e); };
   for (let i = 0; i < A.length; i++) {
     const a = A[i];
     for (let j = i + 1; j < A.length && A[j].q.t < a.q.b; j++) {
       const b = A[j];
-      if (a.el === b.el || a.layer !== b.layer || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      if (a.el === b.el || a.layer !== b.layer || a.st !== b.st) continue;
+      if (!a.ctl && !b.ctl) { if (a.el.contains(b.el) || b.el.contains(a.el)) continue; } // two texts: unrelated elements only
+      else if ((a.ctl && a.el.contains(b.el)) || (b.ctl && b.el.contains(a.el))) continue; // a control and what it holds
+      else if (a.ctl && b.ctl && (a.el.contains(b.el) || b.el.contains(a.el))) continue;
+      if (ok(a.el) || ok(b.el)) continue;
       const w = Math.min(a.q.r, b.q.r) - Math.max(a.q.l, b.q.l), h = Math.min(a.q.b, b.q.b) - Math.max(a.q.t, b.q.t);
       if (w <= 1 || h <= 1) continue;
       const k = Math.min(eid(a.el), eid(b.el)) + ':' + Math.max(eid(a.el), eid(b.el));
       if (pairs.has(k)) continue;
       pairs.add(k);
-      out.push({ kind: 'overlap', sec: secOf(a.el), a: desc(a.el, a.txt), b: desc(b.el, b.txt) });
+      out.push({ kind: a.ctl || b.ctl ? 'cover' : 'overlap', sec: secOf(a.el), a: desc(a.el, a.txt), b: desc(b.el, b.txt) });
     }
   }
-  return out;
+  return opts.only ? out.filter((x) => opts.only.includes(x.kind)) : out;
+};
+
+// v0.8.4: A Discovery card's History pill against the card's own lines, card by card (the strip scrolled through): the pill's top
+// under every line of text, and nothing of the card's content below its box
+export const DISC_FOOT = () => {
+  const bad = [];
+  let n = 0;
+  for (const c of document.querySelectorAll('#disc .dcw')) {
+    const b = c.querySelector('.mc.dc'), h = c.querySelector(':scope > .hbtn > span');
+    if (!b || !h || !b.getClientRects().length) continue;
+    n++;
+    let low = b.getBoundingClientRect().top;
+    const tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+    for (let t; (t = tw.nextNode());) {
+      if (!t.nodeValue.trim() || !t.parentElement.getClientRects().length || getComputedStyle(t.parentElement).display === 'none') continue;
+      const rg = document.createRange(); rg.selectNodeContents(t);
+      for (const r of rg.getClientRects()) if (r.height > 0.5) low = Math.max(low, r.bottom - r.height * 0.16);
+    }
+    const pt = h.getBoundingClientRect().top, over = b.scrollHeight - b.clientHeight;
+    if (pt < low - 0.5 || over > 1) bad.push({ pill: Math.round(pt), text: Math.round(low), over });
+  }
+  return { n, bad };
 };

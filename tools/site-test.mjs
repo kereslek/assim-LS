@@ -28,6 +28,7 @@
 //                                                    a11yfix (v0.7.9: WCAG AA text in both looks, layout shifts under 0.05, a framed page blank)
 //                                                    bottombar (v0.8.0: the phone's bottom tab bar: Best Pools Saved Tests More, the workspace's tabs, More, overlap, keyboard)
 //                                                    archive (v0.8.3: History's All from the D1 archive, the hourly zoom, Find days, ~ volume backs x%; made-up API answers)
+//                                                    fit (v0.8.4: every view at 360…1920 in both looks: no text or control under another, cut or past the edge)
 //                                                    holdx (v0.8.0: hold a number 450 ms, hover 700 ms or ? for its card: the glossary, the ring, what cancels, charts left alone)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
@@ -45,7 +46,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { writeFixtures, makeData, oldDepth, tinyCase, spikeCase, CLUSTER_SAME, FIXTURE_PASSPHRASE, STABLE_PROBE_ADDR, GUEST_PASS, EXPIRED_PASS, GUEST_NAME, NEW_PASS, RECOVERY_KEY, OWNER_TICKET, SHARED_PASS, MEMBER_PASS, MEMBER_NAME, ELI_PASS } from './fixtures/make-fixture.mjs';
-import { TEXT_OVERLAP } from './overlap.mjs';
+import { TEXT_OVERLAP, DISC_FOOT } from './overlap.mjs';
 import { FINGERS, HOST_BOX, STILL_BOX, pinchPts } from './gestures.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,7 +72,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -7879,10 +7880,115 @@ async function testArchive(browser) {
   }
 }
 
+// ---------- v0.8.4 · fit: every view the live audit walks, at every width and in both looks: no text on text, no text or
+// control under another control, nothing cut by a box or past the screen's edge, no field iOS zooms into ----------
+// The owner's iPhone (v0.8.3): a Discovery card's History pill sat over its "30D net · APR · $/day" line, and the Compare
+// picker ran past the right edge (its 14 px search made iOS zoom in; a long pair's chip widened the view). The overlap
+// check compared text with text only (the pill's own label was clear), never looked at the workspace or the cards beyond
+// a strip's first screen, and let a box that scrolls up and down hide what it cut at the side. tools/overlap.mjs now
+// counts controls by the boxes they paint, and this walk covers the views it missed.
+async function fitSteps(p, tag, found, views, o = {}) {
+  const look = async (step, root) => { views.n++; for (const x of await OVL(p, root)) found.push(`${tag} ${step} · ${x.kind} ${x.sec}: ${x.a} × ${x.b}`); };
+  const click = (sel) => p.evaluate((sel) => { window.dispatchEvent(new WheelEvent('wheel')); const b = document.querySelector(sel); if (!b || b.disabled) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; }, sel);
+  const esc = async () => { await p.keyboard.press('Escape'); await sleep(150); };
+  await p.evaluate(() => scrollTo(0, 0)); await sleep(150);
+  await look('top');
+  // Discovery: every lane scrolled through, card by card
+  for (const k of ['newPools', 'cexLed', 'retailUp']) {
+    const n = await p.evaluate((k) => { const x = document.querySelector('#dl-' + k); if (!x) return -1; window.dispatchEvent(new WheelEvent('wheel')); x.scrollIntoView({ block: 'center' }); return Math.ceil(x.scrollWidth / Math.max(1, x.clientWidth * 0.9)); }, k);
+    for (let i = 0; i <= n; i++) {
+      await p.evaluate(([k, i]) => { const x = document.querySelector('#dl-' + k); x.scrollLeft = i * x.clientWidth * 0.9; }, [k, i]); await sleep(90);
+      await look(`discovery ${k} ${i}`, '#disc');
+    }
+    await p.evaluate((k) => { const x = document.querySelector('#dl-' + k); if (x) x.scrollLeft = 0; }, k);
+  }
+  const df = await p.evaluate(DISC_FOOT);
+  if (df.n < 6) found.push(`${tag} discovery · cards: only ${df.n} read`);
+  for (const b of df.bad) found.push(`${tag} discovery · foot: a card's History pill over its lines ${JSON.stringify(b)}`);
+  // the best find, its note, its detail panel, the gem's why
+  if (await click('#best [data-act="term"]')) { await sleep(150); await look('a term\'s note'); await esc(); }
+  if (await click('#best [data-act="gemwhy"]')) { await p.waitForSelector('#gemwhy:not([hidden])', { timeout: 3000 }).catch(() => {}); await sleep(350); await look('why card'); await esc(); await sleep(200); }
+  if (await click('#best [data-act="detail"]')) {
+    await p.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await calm(p, SHEET_MOVES);
+    await look('detail panel', '#sheet');
+    await p.evaluate(() => { const b = document.querySelector('#sheet-body'); if (b) b.scrollTop = 600; }); await sleep(250);
+    await look('detail panel scrolled', '#sheet');
+    await p.click('#sheet-close').catch(() => {}); await sleep(250);
+  }
+  // the table, scrolled into its rows
+  await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); const r = document.querySelector('#all-tbl tbody tr:nth-child(6)'); if (r) scrollTo(0, scrollY + r.getBoundingClientRect().top - 120); }); await sleep(400);
+  await look('table');
+  await p.evaluate(() => scrollTo(0, 0)); await sleep(150);
+  // the workspace: every tab; History's tiers and days; Compare's picker with results, with the keyboard up, then 3 pools
+  if (!(await click('#best [data-act="ws-hist"]'))) { found.push(`${tag} workspace · no History button on the best find`); return; }
+  await wsWait(p);
+  for (const v of ['overview', 'liquidity', 'pair', 'history']) { await p.click(`#ws-tabs [data-v="${v}"]`).catch(() => {}); await sleep(450); await look(`workspace ${v}`, '#ws'); }
+  for (const d of ['30', '0', '90']) { await p.click(`#ws [data-act="ws-range"][data-v="${d}"]`).catch(() => {}); await sleep(300); if (d !== '90') await look(`workspace history ${d === '0' ? 'All' : d + 'd'}`, '#ws'); }
+  const tiers = await p.$$eval('#ws [data-act="ws-tier"]', (b) => b.map((x) => x.dataset.v));
+  if (tiers.length > 1) { await p.click(`#ws [data-act="ws-tier"][data-v="${tiers[1]}"]`).catch(() => {}); await sleep(300); await look('workspace history a tier', '#ws'); await p.click('#ws [data-act="ws-tier"][data-v="all"]').catch(() => {}); await sleep(300); }
+  await p.evaluate(() => { const b = document.querySelector('#ws-body'); if (b) b.scrollTop = b.scrollHeight; }); await sleep(250);
+  await look('workspace history, its day table', '#ws');
+  await p.click('#ws-tabs [data-v="compare"]').catch(() => {}); await sleep(450);
+  await look('workspace compare', '#ws');
+  if (await click('#ws [data-act="ws-cmp-add"]')) {
+    await sleep(350); await p.keyboard.type(o.q || 'WE', { delay: 20 }); await sleep(350);
+    const nres = await p.$$eval('#ws .ws-sug [data-act="ws-cmp-pick"]', (x) => x.length);
+    if (nres < 2) found.push(`${tag} workspace compare · the search listed ${nres} pools`);
+    await look('workspace compare, search with results', '#ws');
+    const vp = p.viewportSize();
+    if (vp && vp.width < 700) { await p.setViewportSize({ width: vp.width, height: 420 }); await sleep(300); await look('workspace compare, the keyboard up', '#ws'); await p.setViewportSize(vp); await sleep(250); }
+    for (let k = 0; k < 2; k++) {
+      await p.evaluate(() => { const b = document.querySelector('#ws .ws-sug [data-act="ws-cmp-pick"]'); if (b) b.click(); }); await sleep(450);
+      if (k === 0 && (await click('#ws [data-act="ws-cmp-add"]'))) { await sleep(300); await p.keyboard.type(o.q || 'WE', { delay: 20 }); await sleep(300); }
+    }
+    await look('workspace compare, three pools', '#ws');
+  }
+  await esc(); await esc(); await wsWait(p, false, 3000);
+}
+async function testFit(browser) {
+  // Each job walks its own look (the WebKit 3D job's look is walked by the live audit on the same fixtures, in the step
+  // before: its time is full). The phone widths are one phone page resized (the device in Actions), the laptop widths one
+  // laptop page resized: a page turned or a window dragged must fit as well as one opened at that width.
+  const look = MODE || null, lk = look ? ' ' + look : '';
+  const W = DEVICE ? [0, 360, 375, 430, 768, 1300, 1440, 1920] : [360, 375, 390, 430, 768, 1300, 1440, 1920];
+  {
+    for (const [c, widths, q] of [['default', W, 'WE'], ['long', W.filter((w) => w <= 360 || w === 0 || w === 390 || w === 1440), 'WS']]) {
+      const found = [], views = { n: 0 }, errs = [];
+      for (const set of [widths.filter((w) => w < 700), widths.filter((w) => w >= 700)]) {
+        if (!set.length) continue;
+        const w0 = set[0], t = await openUnlocked(browser, c, { ...(w0 ? { width: w0, height: 860 } : { phone: true }), mode: look, storage: { 'lps.hint': '1' } }), p = t.page, vp0 = p.viewportSize();
+        for (const w of set) {
+          if (w && vp0 && w !== vp0.width) { await p.setViewportSize({ width: w, height: vp0.height }); await sleep(300); }
+          try { await fitSteps(p, w ? 'w' + w : 'phone', found, views, { q }); } catch (e) { errs.push(String(e.message).split('\n')[0].slice(0, 100)); }
+        }
+        if (t.errors.length) errs.push(t.errors[0]);
+        await t.ctx.close();
+      }
+      const secs = [...new Set(found.map((f) => f.replace(/^\S+ ([^·]+)·.*$/, '$1').trim()))];
+      ok(`fit${lk} ${c}: no text or control under another, cut off or past the edge, no field iOS zooms into (${views.n} views, widths ${widths.map((x) => x || 'phone').join('/')})`, found.length === 0, `${found.length} in ${secs.slice(0, 6).join(', ')}: ${found.slice(0, 4).join(' | ')}`);
+      ok(`fit${lk} ${c}: the walk ran without page errors`, errs.length === 0, errs[0]);
+    }
+    // History's All from the archive (made-up API answers), a big day, the hourly zoom and Find days
+    const found = [], views = { n: 0 };
+    for (const o of DEVICE ? [{ phone: true }, { width: 1440, height: 900 }] : [{ width: 360, height: 760 }, { width: 393, height: 852 }, { width: 1440, height: 900 }]) {
+      const t = await arUnlock(browser, 'ok', { ...o, mode: look }), p = t.page, tag = o.width ? 'w' + o.width : 'phone';
+      const lookAt = async (step) => { views.n++; for (const x of await OVL(p, '#ws')) found.push(`${tag} ${step} · ${x.kind} ${x.sec}: ${x.a} × ${x.b}`); };
+      try {
+        await arHist(p, AR_FX.p.id, 0); await lookAt('archive All');
+        await p.evaluate((t) => { const b = document.querySelector(`#ws button.rb[data-t="${t}"]`); if (b) b.click(); }, AR_FX.tF); await sleep(250); await lookAt('archive, a big day');
+        if (await p.$('#ws [data-act="ar-hours"]')) { await p.click('#ws [data-act="ar-hours"]'); await p.waitForSelector('#ar-hz svg.ar-hsvg', { timeout: 6000 }).catch(() => {}); await sleep(250); await lookAt('archive hourly zoom'); await p.click('#ar-hz [data-act="ar-hclose"]').catch(() => {}); await sleep(200); }
+        if (await p.$('#ws [data-act="ar-find"][data-v="spikes10x"]')) { await p.click('#ws [data-act="ar-find"][data-v="spikes10x"]'); await p.waitForSelector('#ar-res .ar-list, #ar-res .hs-note', { timeout: 6000 }).catch(() => {}); await sleep(300); await lookAt('archive Find days'); }
+      } catch (e) { found.push(`${tag} archive · the walk stopped: ${String(e.message).split('\n')[0].slice(0, 80)}`); }
+      await t.ctx.close();
+    }
+    ok(`fit${lk} archive: History's All, a big day, the hourly zoom and Find days fit (${views.n} views)`, found.length === 0, `${found.length}: ${found.slice(0, 3).join(' | ')}`);
+  }
+}
+
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
-const WK_2D_ONLY = new Set(['iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+const WK_2D_ONLY = new Set(['iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {

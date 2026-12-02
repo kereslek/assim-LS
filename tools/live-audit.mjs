@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { TEXT_OVERLAP } from './overlap.mjs';
+import { TEXT_OVERLAP, DISC_FOOT } from './overlap.mjs';
 import { FINGERS, HOST_BOX, pinchPts } from './gestures.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -802,9 +802,62 @@ async function overlaps(page, run, tag) {
     await page.click('#sheet-close').catch(() => {}); await sleep(250);
   }
   if (await press('#bt-lead tr.row')) { await sleep(1000); await look('#bt'); }
+  // v0.8.4: the views v0.8.3 never looked at (Discovery's cards beyond a strip's first screen, the gem's why, the workspace:
+  // every tab, History's days and tiers, Compare's search with its results and the keyboard up), at this profile's other
+  // widths and in both looks. The check now counts a control by the boxes it paints (a History pill over a line of text),
+  // a box that scrolls down but cuts at the side, anything past the screen's edge and a field iOS zooms into.
+  const vp0 = page.viewportSize(), m0 = await page.evaluate(() => document.documentElement.classList.contains('m3d'));
+  const flipTo = (v) => page.evaluate((v) => { const b = document.querySelector(`footer [data-act="view"][data-v="${v}"]`); if (b && b.getAttribute('aria-pressed') !== 'true') b.click(); }, v);
+  if (vp0) {
+    for (const lk of m0 ? ['3d', '2d'] : ['2d', '3d']) {
+      await flipTo(lk); await sleep(250);
+      for (const w of vp0.width < 700 ? [vp0.width, 360, 375, 430] : [vp0.width, 768, 1300, 1920]) {
+        await page.setViewportSize({ width: w, height: vp0.height }); await sleep(350);
+        try { await fitWalk(page, look, press, esc, rep); } catch (e) { const k = `fit walk stopped (${errName(e)})`; rep[k] = (rep[k] || 0) + 1; }
+        if (await page.isVisible('#ws')) { await esc(); await esc(); }
+      }
+    }
+    await page.setViewportSize(vp0); await flipTo(m0 ? '3d' : '2d'); await sleep(300);
+  }
   const n = Object.values(rep).reduce((a, b) => a + b, 0);
   console.log(`[${tag}] overlap: ${views} views, ${n} findings${n ? ': ' + Object.entries(rep).map(([k, v]) => `${k} ×${v}`).join(', ') : ''}`);
-  run('overlap: no text collides with other text or is cut off, in every view walked', n === 0);
+  run('overlap: no text or control collides with another, is cut off or runs past the edge, in every view walked (v0.8.4: Discovery, the workspace, both looks, four widths)', n === 0);
+}
+// v0.8.4: one pass through the views the overlap walk added (counts and element kinds only, never a word of the page)
+async function fitWalk(page, look, press, esc, rep) {
+  const add = (k) => { rep[k] = (rep[k] || 0) + 1; };
+  await page.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); scrollTo(0, 0); }); await sleep(250);
+  await look();
+  for (const k of ['newPools', 'cexLed', 'retailUp']) {
+    const n = await page.evaluate((k) => { const x = document.querySelector('#dl-' + k); if (!x) return -1; window.dispatchEvent(new WheelEvent('wheel')); x.scrollIntoView({ block: 'center' }); return Math.min(12, Math.ceil(x.scrollWidth / Math.max(1, x.clientWidth * 0.9))); }, k);
+    for (let i = 0; i <= n; i++) { await page.evaluate(([k, i]) => { const x = document.querySelector('#dl-' + k); x.scrollLeft = i * x.clientWidth * 0.9; }, [k, i]); await sleep(90); await look('#disc'); }
+    if (n >= 0) await page.evaluate((k) => { document.querySelector('#dl-' + k).scrollLeft = 0; }, k);
+  }
+  const df = await page.evaluate(DISC_FOOT);
+  if (df.bad.length) add(`foot #disc: a card's History pill over its own lines (${df.bad.length} of ${df.n} cards)`);
+  if (await press('#best [data-act="gemwhy"]')) { await page.waitForSelector('#gemwhy:not([hidden])', { timeout: 3000 }).catch(() => {}); await sleep(400); await look(); await esc(); await sleep(200); }
+  if (await press('#best [data-act="detail"]')) { await page.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await sleep(500); await look('#sheet'); await page.click('#sheet-close').catch(() => {}); await sleep(300); }
+  const q = await page.evaluate(() => { const t = document.querySelector('#best h2'); return t ? t.textContent.trim().slice(0, 2) : ''; }); // two letters, kept in memory only
+  if (!(await press('#best [data-act="ws-hist"]'))) return;
+  await page.waitForFunction(() => { const w = document.querySelector('#ws'); return w && !w.hidden && !!document.querySelector('#ws-body > .ws-in'); }, null, { timeout: 8000 }).catch(() => {}); await sleep(400);
+  const tab = async (v) => { await page.evaluate((v) => { const b = document.querySelector(`#ws-tabs [data-v="${v}"]`); if (b) b.click(); }, v); await sleep(600); };
+  for (const v of ['overview', 'liquidity', 'pair', 'history']) { await tab(v); await look('#ws'); }
+  for (const d of ['30', '365', '0', '90']) { await page.evaluate((d) => { const b = document.querySelector(`#ws [data-act="ws-range"][data-v="${d}"]`); if (b) b.click(); }, d); await sleep(450); if (d !== '90') await look('#ws'); }
+  if (await page.evaluate(() => { const b = [...document.querySelectorAll('#ws [data-act="ws-tier"]')].find((x) => x.dataset.v !== 'all'); if (!b) return false; b.click(); return true; })) { await sleep(350); await look('#ws'); await page.evaluate(() => { const b = document.querySelector('#ws [data-act="ws-tier"][data-v="all"]'); if (b) b.click(); }); await sleep(300); }
+  await page.evaluate(() => { const b = document.querySelector('#ws-body'); if (b) b.scrollTop = b.scrollHeight; }); await sleep(300); await look('#ws');
+  await tab('compare'); await look('#ws');
+  if (q && (await page.evaluate(() => { const b = document.querySelector('#ws [data-act="ws-cmp-add"]'); if (!b) return false; b.click(); return true; }))) {
+    await sleep(400);
+    await page.evaluate(() => { const f = document.querySelector('#ws-q'); if (f) f.focus(); });
+    await page.keyboard.type(q, { delay: 40 }); await sleep(400);
+    await look('#ws');
+    const vp = page.viewportSize();
+    if (vp && vp.width < 700) { await page.setViewportSize({ width: vp.width, height: Math.min(vp.height, 420) }); await sleep(350); await look('#ws'); await page.setViewportSize(vp); await sleep(300); }
+    await page.evaluate(() => { const b = document.querySelector('#ws .ws-sug [data-act="ws-cmp-pick"]'); if (b) b.click(); }); await sleep(600);
+    await look('#ws');
+  }
+  await esc(); await esc();
+  await page.waitForFunction(() => { const w = document.querySelector('#ws'); return !w || w.hidden; }, null, { timeout: 4000 }).catch(() => {});
 }
 const JUNK = () => /\bNaN\b|\bundefined\b|\bInfinity\b|\[object /.test(document.body.innerText);
 

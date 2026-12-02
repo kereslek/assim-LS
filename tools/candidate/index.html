@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-neU1DIwJ8uRYKbvK0PfbTdbDNa/RJrvkQmRvBi4gALg='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-ebrH2pvz84bEHju3L8znhjKP0fmH3MV7bwq9SmkNQ/g='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -454,7 +454,7 @@ td .tags{margin-top:2px}
 .kpi{border-top:1px solid var(--line);padding-top:7px;display:grid}
 .kpi .v{font:700 20px/1.2 var(--mono);font-variant-numeric:tabular-nums}
 .kpi .v.acc{color:var(--gold)}
-.kpi .d{font-size:12px;color:var(--muted)}
+.kpi .d{font-size:12px;color:var(--muted);overflow-wrap:anywhere} /* v0.8.4: a long pair name wraps (it ran 1 px past a 360 px screen) */
 .chart{width:100%;min-width:0}
 .chart>svg,.chart .pz-c>svg{display:block;overflow:visible;width:100%;height:auto}
 svg text{font-family:var(--mono);font-size:10.5px;fill:var(--muted);font-variant-numeric:tabular-nums}
@@ -1182,8 +1182,13 @@ html.m3d .hbtn:hover>span{background:rgba(94,230,200,.2)}
 .wsfs svg{width:13px;height:13px}
 /* a discovery card keeps its one tap target; its History sits under it, inside the same frame */
 .dcw{position:relative;flex:none;display:flex;flex-direction:column;scroll-snap-align:start;border:1px solid var(--line2);border-radius:10px;background:var(--raised);min-width:0}
-.dcw>.mc.dc{border:0;background:transparent;border-radius:10px 10px 0 0;flex:1 1 auto}
-.dcw>.hbtn{align-self:flex-start;margin:-10px 0 0 4px}
+.dcw>.mc.dc{border:0;background:transparent;border-radius:10px 10px 0 0;flex:1 0 auto;align-items:stretch;padding-bottom:4px}
+/* v0.8.4: History has the card's last row to itself. Its pill sits below the net line however the engine places it in its
+   44 px tap box (WebKit drew it over the "30D net · APR · $/day" line on an iPhone: the owner's report); the card's net
+   badge lays out as rows of its own, not a baseline grid, so its $/day never runs below the card's box */
+.dcw>.hbtn{align-self:flex-start;margin:-4px 0 -4px 4px}
+.mc.dc .nt .aprb{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;column-gap:3px}
+.mc.dc .nt .aprb .atr{order:1}.mc.dc .nt .aprb .pd{order:2;flex:1 0 100%;text-align:right}
 .dcw.uv{border-style:dashed}
 .dcw.chs{box-shadow:inset 3px 0 0 var(--cc)}
 .mc-track.enter>.dcw{animation:mcIn .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 40ms)}
@@ -1218,9 +1223,13 @@ html.m3d .ws-card{background:linear-gradient(180deg,#0E3E42 0%,#0C3438 50%) #0C3
 .ws-nav .iconbtn{font:600 18px/1 var(--sans);color:var(--fg)}
 .ws-nav .iconbtn:disabled{opacity:.35;cursor:default}
 .ws-pos{min-width:46px;text-align:center}
-.ws-ttl{flex:1 1 160px;min-width:0;display:flex;align-items:center;gap:8px}
+.ws-ttl{flex:1 1 160px;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px}
+/* v0.8.4: the chain mark and the pair stay one unit (a long pair ends in …), the chips wrap under it when the row is full:
+   nothing of the title runs under Close or the gem score, nothing past the screen's edge (they did at 360 to 768 px) */
+.ws-tl{flex:0 0 auto;max-width:100%;min-width:0;display:flex;align-items:center;gap:6px}
 .ws-ttl h2{font:700 16px/1.2 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.ws-chips{display:flex;align-items:center;gap:4px;flex:none}
+.ws-chips{display:flex;flex-wrap:wrap;align-items:center;gap:3px 4px;flex:0 1 auto;min-width:0}
+.ws-chips .tag{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* a long venue name ends in … */
 .ws-tools{display:flex;align-items:center;gap:4px 8px;flex:none}
 .ws-tools .star{margin:0 -4px}
 .ws-x{flex:none;margin-left:auto;min-width:64px;font-weight:600}
@@ -1234,7 +1243,7 @@ html.m3d .ws-card{background:linear-gradient(180deg,#0E3E42 0%,#0C3438 50%) #0C3
 .ws-tab .hbi{display:inline-block;width:11px;height:11px;margin-right:5px;vertical-align:-1px}
 .ws-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:12px max(14px,env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
 .ws-body .card{margin:0}
-.ws-in{max-width:1880px;margin:0 auto;display:grid;gap:12px;min-width:0}
+.ws-in{max-width:1880px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0} /* v0.8.4: one column never wider than the screen (a long pair's Compare chip widened it: every view under it ran past the right edge) */
 .ws-sum{font:500 14px/1.45 var(--sans);color:var(--fg)}
 .ws-sum b{font-weight:700}
 .ws-ov{display:grid;gap:12px;min-width:0}
@@ -1285,7 +1294,7 @@ html.m3d .ws-card{background:linear-gradient(180deg,#0E3E42 0%,#0C3438 50%) #0C3
 .ws-msg p{color:var(--fg2)}
 
 /* History (option B): three synced charts, one crosshair, the day card above them and the day table beside them */
-.hs{display:grid;gap:12px;min-width:0}
+.hs{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
 @media (min-width:1100px){.hs{grid-template-columns:minmax(0,1fr) minmax(320px,30%);align-items:start}}
 .hs-main{display:grid;gap:8px;min-width:0}
 .hs-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
@@ -1406,16 +1415,19 @@ table.hst{width:100%;border-collapse:collapse;font:500 11.5px/1.3 var(--mono);fo
 .hs-empty{padding:16px;border:1px dashed var(--line3);border-radius:10px;color:var(--fg2)}
 /* Compare and Pair: lines on the same axes */
 .ws-cmp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.ws-cc{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 2px 0 10px;border:1px solid var(--c);border-radius:10px;background:var(--surface);font:600 12px/1.2 var(--sans);max-width:100%}
+.ws-cc{display:inline-flex;flex-wrap:wrap;align-items:center;gap:0 6px;min-height:44px;padding:0 2px 0 10px;border:1px solid var(--c);border-radius:10px;background:var(--surface);font:600 12px/1.2 var(--sans);max-width:100%}
 .ws-cc .sq{width:10px;height:10px;border-radius:2px;background:var(--c);flex:none}
 .ws-cc .m{font:500 10.5px/1.2 var(--mono);color:var(--fg2);white-space:nowrap}
 .ws-cc .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ws-rm{flex:none;width:44px;height:44px;padding:0;border:0;background:transparent;color:var(--fg2);font:400 16px/44px var(--sans);cursor:pointer;border-radius:8px}
 .ws-pick{display:grid;gap:8px;max-width:640px}
 .ws-pick input{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line3);background:var(--surface);color:var(--fg);font:500 14px/1 var(--sans)}
+/* v0.8.4: this rule came after the 16 px one for touch screens and won: the Compare search was 14 px, so iOS Safari zoomed
+   into it when tapped and kept the zoom: the whole view showed cut off at the right (the owner's report) */
+@media (hover:none) and (pointer:coarse),(max-width:520px){.ws-pick input{font-size:16px}}
 .ws-sug{list-style:none;margin:0;padding:0;display:grid;gap:4px}
-.ws-sug li{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;background:var(--surface2)}
-.ws-sug .pk{flex:1 1 auto;min-width:0;min-height:44px;padding:4px 10px;border:0;background:transparent;color:var(--fg);text-align:left;cursor:pointer;font:600 12px/1.3 var(--sans)}
+.ws-sug li{display:flex;align-items:center;gap:6px;padding-right:4px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);min-width:0}
+.ws-sug .pk{flex:1 1 auto;min-width:0;min-height:44px;padding:4px 10px;border:0;background:transparent;color:var(--fg);text-align:left;cursor:pointer;font:600 12px/1.3 var(--sans);overflow-wrap:anywhere}
 .ws-sug .pk .m{display:block;font:500 10.5px/1.3 var(--mono);color:var(--fg2)}
 .ws-pt{width:100%;border-collapse:collapse;font:500 12px/1.3 var(--mono)}
 .ws-pt th{font:600 10px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:right;padding:6px 8px}
@@ -1433,6 +1445,7 @@ table.hst{width:100%;border-collapse:collapse;font:500 11.5px/1.3 var(--mono);fo
   .ws-ttl{flex-basis:80px;flex-wrap:wrap;row-gap:1px}
   .ws-chips{flex:1 1 100%;gap:3px}
   .ws-chips .tag{font-size:9px;padding:0 4px}
+  .ws-bar:has(>.ws-back:not([hidden]))>.ws-ttl{order:4;flex-basis:100%} /* v0.8.4: with ‹ Back on a phone, Back, ‹ n/N › and Close share the top row, the pair and its chips the next */
   .ws-nav .iconbtn::before{border-color:transparent;background:transparent}
   .ws-ttl h2{font-size:15px}
   .ws-pos{min-width:34px}
@@ -2111,7 +2124,7 @@ html.m3d .gy-pill.run,html.m3d .gy-chip.tg,html.m3d .gy-verdict:not(.no):not(.ok
       <div class="ws-bar">
         <button type="button" class="ws-back" id="ws-back" data-act="ws-back" aria-label="Back" hidden>‹ Back</button>
         <div class="ws-nav" id="ws-nav" role="group" aria-label="Pools of the list"><button type="button" class="iconbtn" data-act="ws-nav" data-dir="-1" aria-label="Previous pool" title="Previous pool ([)">‹</button><span class="lbl ws-pos" id="ws-pos" aria-live="polite"></span><button type="button" class="iconbtn" data-act="ws-nav" data-dir="1" aria-label="Next pool" title="Next pool (])">›</button></div>
-        <div class="ws-ttl"><span id="ws-cg"></span><h2 id="ws-title">—</h2><span class="ws-chips" id="ws-chips"></span></div>
+        <div class="ws-ttl"><div class="ws-tl"><span id="ws-cg"></span><h2 id="ws-title">—</h2></div><span class="ws-chips" id="ws-chips"></span></div>
         <div class="ws-tools" id="ws-tools"><span id="ws-gem"></span><span id="ws-star"></span>
           <div class="seg pills winsel" role="group" aria-label="Time window" id="ws-win"><button type="button" data-act="win" data-w="24h" aria-pressed="false"><span>24H</span></button><button type="button" data-act="win" data-w="7d" aria-pressed="false"><span>7D</span></button><button type="button" data-act="win" data-w="30d" aria-pressed="true"><span>30D</span></button></div>
           <button type="button" class="iconbtn ws-hk" data-act="ws-help" aria-expanded="false" aria-controls="pop" aria-label="Keyboard shortcuts and gestures" title="Shortcuts (?)">?</button></div>
@@ -2528,7 +2541,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.8.3';
+const BUILD = 'v0.8.4';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {

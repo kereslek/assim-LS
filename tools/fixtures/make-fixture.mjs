@@ -707,6 +707,13 @@ export function longCase(data) {
     for (const w of Object.values(pr.w)) { w.volUsd = money(w.volUsd); w.lpFeesUsd = money(w.lpFeesUsd); for (const r of w.rows) if (isNum(r.net)) r.net = sig(r.net * 97, 5); }
   }
   live.chains = live.chains.map((c) => ({ ...c, pools: c.pools * 97, unread: c.unread * 311, gasUsd: c.gasUsd * 113 }));
+  // v0.8.4: a young pool the new-pools lane lists before its day is read: "— swaps · — traders", "young: watching" (its
+  // card's History once sat over the net line on an iPhone)
+  const yp = live.pools.find((p) => p.pair.startsWith('QUILO'));
+  if (yp && live.discovery && Array.isArray(live.discovery.newPools)) {
+    if (yp.w['24h']) { yp.w['24h'].swaps = null; if (yp.w['24h'].flow) yp.w['24h'].flow.senders = null; }
+    if (!live.discovery.newPools.includes(yp.id)) live.discovery.newPools.push(yp.id);
+  }
   live.next = live.t + 123 * 60e3;
   live.market.gas = { ...live.market.gas, gwei: 1234, p10: 456, p50: 789, p90: 1111, band: 'expensive', histDays: 6.5 };
   live.market.px = { ETH: { usd: 12345.6, ch24: -0.1234, src: 'defillama' }, BTC: { usd: 123456.78, ch24: 0.1987, src: 'defillama' }, SOL: { usd: 1234.5, ch24: -0.0999, src: 'coingecko' } };
