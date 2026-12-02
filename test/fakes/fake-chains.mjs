@@ -15,6 +15,8 @@
 // balanceOf(pool) on a pool's tokens answers its made-up balances (× FAKE_BAL, default 1: the TVL history's taint test
 // scales them), and 0 for a pool not deployed yet at that block, as a token contract answers for any empty address.
 // FAULT=bal-revert: every balanceOf reverts (the TVL history must stay null, never 0). Requests are counted.
+// FAKE_WATCH=1: the owner's watch list (lib/watch.mjs) as the pool list found it: a made-up token no rank lists (T4, its
+// own planted ticker) and its one Ethereum pool, about $11k, far below the floor; the test seals the list itself.
 import fs from 'node:fs';
 import { selector } from '../../lib/keccak.mjs';
 import { amountsInRange, sqrtAtTick, amount0Delta } from '../../lib/v3math.mjs';
@@ -27,12 +29,13 @@ const A = (c) => '0x' + c.repeat(40);
 const NOW = Math.floor(Date.now() / 1000);
 const FP_PCS = 3300 + 3400 * 65536;
 const ROUTER = { ethereum: '0x111111125421ca6dc452d289314280a0f8842a65', base: '0x6ff5693b99212da76ad316178a184ab56d299b43' };
-const T1 = A('1'), T2 = A('2'), T3 = A('3'), UNI = '0x1f9840a85d5af5bf1d1762f925bdaddc4201f984';
+const T1 = A('1'), T2 = A('2'), T3 = A('3'), T4 = A('4'), UNI = '0x1f9840a85d5af5bf1d1762f925bdaddc4201f984';
 const WETH = E.quotes[0].address, USDC = E.quotes[2].address, BWETH = BC.quotes[0].address, BUSDC = BC.quotes[2].address;
-const USD = { [T1]: 2, [T2]: 0.5, [T3]: 4, [UNI]: 7, [WETH]: 2250, [ZERO]: 2250, [USDC]: 1, [BWETH]: 2250, [BUSDC]: 1 };
-const DEC = { [T1]: 18, [T2]: 6, [T3]: 18, [UNI]: 18, [WETH]: 18, [ZERO]: 18, [USDC]: 6, [BWETH]: 18, [BUSDC]: 6 };
-const COIN = { [T1]: 'one-coin', [T2]: 'two-coin', [T3]: 'three-coin', [UNI]: 'uniswap', [WETH]: 'ethereum', [ZERO]: 'ethereum', [USDC]: 'usd-coin', [BWETH]: 'ethereum', [BUSDC]: 'usd-coin' };
-const SYM = { [T1]: 'ONE', [T2]: 'TWO', [T3]: 'THREE', [UNI]: 'UNI', [WETH]: 'WETH', [ZERO]: 'ETH', [USDC]: 'USDC', [BWETH]: 'WETH', [BUSDC]: 'USDC' };
+const USD = { [T1]: 2, [T2]: 0.5, [T3]: 4, [T4]: 3, [UNI]: 7, [WETH]: 2250, [ZERO]: 2250, [USDC]: 1, [BWETH]: 2250, [BUSDC]: 1 };
+const DEC = { [T1]: 18, [T2]: 6, [T3]: 18, [T4]: 18, [UNI]: 18, [WETH]: 18, [ZERO]: 18, [USDC]: 6, [BWETH]: 18, [BUSDC]: 6 };
+const COIN = { [T1]: 'one-coin', [T2]: 'two-coin', [T3]: 'three-coin', [T4]: 'made-up-watched-coin', [UNI]: 'uniswap', [WETH]: 'ethereum', [ZERO]: 'ethereum', [USDC]: 'usd-coin', [BWETH]: 'ethereum', [BUSDC]: 'usd-coin' };
+const SYM = { [T1]: 'ONE', [T2]: 'TWO', [T3]: 'THREE', [T4]: 'MADEUPWX', [UNI]: 'UNI', [WETH]: 'WETH', [ZERO]: 'ETH', [USDC]: 'USDC', [BWETH]: 'WETH', [BUSDC]: 'USDC' };
+const WATCHED = process.env.FAKE_WATCH === '1';
 const r600 = (t) => Math.round(t / 600) * 600;
 const SWAP = 10; // token0 per made-up swap, small next to each pool's liquidity
 const mk = (tick, wallAbove, k = 1n) => [{ lo: r600(tick) - 1200, hi: r600(tick) + 1200, L: (10n ** 21n) / k }, { lo: -886800, hi: 886800, L: (10n ** 19n) / k }, { lo: r600(tick) + 6000, hi: r600(tick) + 9000, L: wallAbove / k }];
@@ -49,6 +52,7 @@ const pools = [
   { chain: 'ethereum', dex: 'pancakeswap', v: 3, id: A('d'), t0: T2, t1: USDC, fee: 2500, ts: 50, tick: tickOf(0.5), wall: 0n, k: 2n * 10n ** 8n, fp: FP_PCS },
   { chain: 'base', dex: 'uniswap', v: 3, id: A('e'), t0: T3, t1: BWETH, fee: 3000, ts: 60, tick: tickOf(4 / 2250), wall: 10n ** 23n, fp: 0x44 },
   { chain: 'base', dex: 'pancakeswap', v: 3, id: A('f'), t0: T3, t1: BWETH, fee: 500, ts: 10, tick: tickOf(4 / 2250), wall: 3n * 10n ** 22n, fp: FP_PCS, young: true },
+  ...(WATCHED ? [{ chain: 'ethereum', dex: 'uniswap', v: 3, id: A('9'), t0: T4, t1: WETH, fee: 3000, ts: 60, tick: tickOf(3 / 2250), wall: 0n, fp: 0 }] : []),
 ].map((p) => {
   const positions = mk(p.tick, p.wall, p.k).filter((x) => x.L > 0n);
   const net = new Map();
@@ -97,6 +101,7 @@ const listOf = (chain) => {
     v3: ps.filter((p) => p.v === 3).map((p) => ({ id: p.id, dex: p.dex, t0: p.t0, t1: p.t1, fee: p.fee, tvl: p.tvl, aggReserveUsd: p.tvl * 0.98, aggVolumeUsd24h: p.n * SWAP * USD[p.t0], createdAt: created(p) })),
     v4: ps.filter((p) => p.v === 4).map((p) => ({ id: p.id, dex: 'uniswap', t0: p.t0, t1: p.t1, fee: p.fee, tickSpacing: p.ts, hooks: ZERO, liquidity: String(p.L), aggReserveUsd: 2e6, aggVolumeUsd24h: null })),
     tokens: toks.map((a) => ({ address: a, decimals: DEC[a], symbol: SYM[a], usd: USD[a], quote: quotes.includes(a), rank: [T1, T2, T3, UNI].includes(a) ? 500 : null, firstPoolAt: NOW - 400 * 86400, cg: COIN[a] })),
+    ...(WATCHED && chain === 'ethereum' ? { watch: { read: true, entries: [{ a: T4, c: 'ethereum' }], found: [{ a: T4, c: 'ethereum', kind: 'token', tokens: [T4], pools: [] }], extra: [T4] } } : {}),
   };
 };
 fs.writeFileSync('out/pools-ethereum.json', JSON.stringify(listOf('ethereum')));

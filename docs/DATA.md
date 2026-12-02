@@ -33,10 +33,10 @@ Once the data branch holds `keys.json` (the loop's first run on the slot code cr
   - **guest slots** (`lps-guest-slot`): under PBKDF2(guest passphrase, `gsalt`). Each holds `{ k: <market key>, s: <slot id>, n: <name>, e: <expiry ms|null>, g }`.
   - The slots are shuffled at each write. A reader without a key sees only the counts.
 - **When a passphrase counts:** once `keys.json` exists, it must open an owner slot. `lock.json`'s check decides only before that.
-- **`owner.json`** = `{ v: 1, t, ticket, stopLoss, gemAt, ageDays }`, moved out of `live.json` (`lib/store.mjs` splits it on write and merges it on read). The `token-age-rank` label in `live.json` then reads "tokens ranked and trading long enough". `backtest.json` has no `ticket` then.
-- **`guests.json`** = `{ v: 1, t, gen, guests: [{ s, n, e, r, x, d, sh?, at, st: "active"|"removed"|"expired", end, kek?, pw? }], done: [<request id>], vault: { change: { at, ct }|null, changedAt, recoveryAt } }`. `kek` is kept unless removed; `pw` is a passphrase the loop made, for the owner's page only.
+- **`owner.json`** = `{ v: 1, t, ticket, stopLoss, gemAt, ageDays, watch? }`, moved out of `live.json` (`lib/store.mjs` splits it on write and merges it on read). The `token-age-rank` label in `live.json` then reads "tokens ranked and trading long enough". `backtest.json` has no `ticket` then. `watch: [<pool id>]` (only when some pool is watched): the pools whose `watch: 1` flag left `live.json` ("Watch list" below); the merge puts the flag back on each.
+- **`guests.json`** = `{ v: 1, t, gen, guests: [{ s, n, e, r, x, d, sh?, at, st: "active"|"removed"|"expired", end, kek?, pw? }], done: [<request id>], vault: { change: { at, ct }|null, changedAt, recoveryAt }, watch? }`. `kek` is kept unless removed; `pw` is a passphrase the loop made, for the owner's page only. `watch: [{ a, c, at }]`: the owner's watch list, once a watch request was applied ("Watch list" below).
 - **`status.json`** (readable, only while the loop is paused) = `{ "lock": "mismatch", "since": <ms> }`: `LOCK_PASSPHRASE` opens no owner slot. The first publish that opens drops it.
-- **Requests** are files in `inbox/` on the code branch, each sealed to `lock/inbox.json`: `guest-add` (a list), `guest-make` / `add-guests` (the loop makes the passphrases), `shared-set` / `add-shared-guest` (the shared guest password, 180 days), `shared-extend` / `extend-shared-guest` (restarts it: 180 days from the pass that applies it, same password and key), `guest-update` (upgrade, extend), `guest-remove`, `guest-reset`, `owner-add`, `recovery-set` (`lib/guests.mjs`).
+- **Requests** are files in `inbox/` on the code branch, each sealed to `lock/inbox.json`: `guest-add` (a list), `guest-make` / `add-guests` (the loop makes the passphrases), `shared-set` / `add-shared-guest` (the shared guest password, 180 days), `shared-extend` / `extend-shared-guest` (restarts it: 180 days from the pass that applies it, same password and key), `guest-update` (upgrade, extend), `guest-remove`, `guest-reset`, `owner-add`, `recovery-set` (`lib/guests.mjs`), and `watch-add` / `watch-remove` (the watch list, "Watch list" below).
 - **Guest slot fields** besides `k, s, n, e, g`: `r` (`"guest"` or `"member"`), `x` (the last extension), `d` (the device clock's days; 0 for the shared password), `sh: 1` (the shared password; `n` is then its label).
 - **Before `keys.json` exists:** every file is sealed under the lock's own key and shaped as described below.
 
@@ -190,7 +190,10 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
   daily: [{ t, feesPer1k, net }],   // up to 30 days: USD a day for $1,000 at the price after dilution at the ticket, and
                                     // net of LVR and re-range costs; the latest entry is the last 24 hours
   pattern: "steady"|"bursty"|"emerging"|"fading"|"mixed"|null,
-  burst: { maxDay, medianDay, burstDays, oneTrader: <share of the biggest day's fees from its largest tx|null> }
+  burst: { maxDay, medianDay, burstDays, oneTrader: <share of the biggest day's fees from its largest tx|null> },
+  watch?: 1                     // on the owner's watch list ("Watch list" below). Owner-only: with key slots it moves to
+                                //   owner.json and comes back in the owner's merge; a guest's live.json never has it. Absent
+                                //   (never 0) on every other pool. Named `watch` because `w` holds the windows
 }
 ```
 
@@ -241,6 +244,31 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
   spark: { px: [<n>], fees: [<n>] }                    // about 24 points each, for sparklines
 }
 ```
+
+## Watch list: "always include" (lib/watch.mjs)
+
+The owner can name tokens or pools that must always be among the options and comparable across every pool the scanner reads, whatever their rank or value. The list is private: no public file, log line, commit or file name ever names an entry.
+- **Requests**, sealed to `lock/inbox.json` like the guest requests and applied once each by the loop's keys step (`lib/guests.mjs`):
+  - `{ "action": "watch-add", "address": "<0x… 20-byte token or v3-style pool, or 32-byte v4 pool id>", "chain": "ethereum"|"base" }`: `chain` defaults to `ethereum`; at most 10 entries (past that the request is refused).
+  - `{ "action": "watch-remove", "address": "<…>", "chain"?: … }`: without `chain`, every entry of that address goes; an address not on the list is refused.
+  - `id` and `at` may be left out (the seal names the request, the loop dates it); `{ lps: "watch-add", … }` reads the same.
+  - Sealing: `node scripts/seal-input.mjs --inbox --in <request.json>` writes `inbox/<16 random hex>.json` and checks the request's shape by name only; the address is never printed.
+- **Where it lives:** `guests.json` (private key), `watch: [{ a: <address, lower case>, c: <chain>, at: <ms> }]`. `keys.json` never changes for it. The public line of the keys step gains `; watch: <n> entries (<k> added, …)`: counts only.
+- **What an address is**, read on-chain by the pool list (`scripts/pools.mjs`, the loop's passes only: it needs the lock) within its read cap (`caps.watch`; `caps.watchKeys` for an Initialize-event key):
+  - a **v3-style pool** answers `token0()`, `token1()` and `fee()`, and a factory the scanner reads (Uniswap v3, PancakeSwap v3) gives it back from `getPool`. The pool itself is watched, and its non-quote tokens with it. A pool of another venue is not scanned, but its tokens are watched;
+  - a **token** answers `decimals()` (≤ 36) and `symbol()` (a string or bytes32);
+  - a **v4 pool id** is initialised in StateView. Its key comes from the PositionManager, or, on Ethereum, from its Initialize event, and must hash back to the id. Its non-quote currencies are watched;
+  - **anything else** is "neither". An answer nobody gave leaves the entry unread (`null`): it is asked again by the next pool list, never taken as "neither".
+- **Ethereum entries are looked for on Base too:** a token's CoinGecko Base address, or the same address answering the same symbol. An Ethereum entry that is neither on Ethereum is classified on Base.
+- **Discovery:** a watched token joins the chain's universe whatever its CoinGecko rank (its rank and id when CoinGecko lists the coin at all, else `rank: null`). So every candidate pool of it is looked up as for any universe token: each quote × fee tier, Uniswap v3 and v4 standard keys, PancakeSwap v3. A watched pool the candidates don't cover (two non-quote tokens, hooks, another tier) is added as it is. The pool list keeps what it found in its own `watch` field (`out/pools-<chain>.json`, on the runner only, never published). `pools.yml` builds its list without the lock, so without the watch list; the loop's next pass brings the watched pools back.
+- **The scan (`choosePools`):** every pool of a watched token, and every watched pool, is kept past the value floors ($300k, the v4 $100k listing, the young pool's $50k), at most 24 a chain below the floors (the largest first) and within a tenth of the chain's map budget (`maxWords`).
+  - A pool read as empty (no liquidity, both balances 0) stays out. Fees above 1% and unknown tick spacings stay out, watched or not.
+  - Watched pools come first for the read budget and Base's top-150 cap. Without a watch list the choice and its order are exactly as before.
+  - They carry every check and gem rule as any pool. Watching never makes a gem: a token no rank lists fails `token-age-rank`.
+  - Flagged `watch: 1`, owner-only (Pool above); a guest sees an ordinary pool. They appear in the pool list, in their pair (`pairs`), and so in the page's Compare search, which lists every pool of `live.json`.
+- **A change** (a request applied after the pool list was built) has the scan set the pool list's file time back, so the loop's pass command rebuilds it on the next pass. A removal takes effect in that scan already: the flag goes, and a token that was in the list only because it was watched leaves with all its pools.
+- **Cost:** classifying the list takes up to 3 multicalls a chain per pool list (every 6 hours, and once after a change). Each watched token outside the universe adds 64 candidate lookups on Ethereum and 40 on Base, inside the multicalls the list already makes. Each watched pool below the floors costs a scan what any scanned pool costs, within the limits above.
+- **Public lines, counts only:** the scan's `watch: <n> entries, <k> pools found, <j> kept below the floors, <u> unread[, <p> waiting for the next pool list]`; the pool list's `watch` and `base watch` lines are sealed in the loop.
 
 ## history.json
 

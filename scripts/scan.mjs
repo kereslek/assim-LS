@@ -54,6 +54,7 @@ import { lensCexLed } from '../lib/lenses.mjs';
 import { makeBudget, capRpc, UNLIMITED } from '../lib/budget.mjs';
 import { makeLinksCache, resolveLinks } from '../lib/links.mjs';
 import { d1Pass } from '../lib/d1.mjs';
+import { readWatchList, watchSets, isWatched, choosePools, watchLine, WATCH_WORDS_SHARE } from '../lib/watch.mjs';
 
 const FLOOR = 300_000, V4_PREFILTER = 100_000, GROUP = 40;
 // a pool under YOUNG_DAYS old is scanned from YOUNG_FLOOR (the newPools lane looks for them before liquidity arrives)
@@ -124,6 +125,9 @@ if (SEALED) {
   config = loadConfig({ keys }).config;
   store = openStore({ keys });
 }
+// The owner's watch list now (lib/watch.mjs; guests.json, private key): which of the pool list's watched pools stay watched.
+// null = not read (no lock, or it would not open): the pool list's own copy stands. Never printed: counts only.
+const watchNow = store ? readWatchList({ store }) : null;
 const B = (x) => (x == null ? null : BigInt(x));
 const nowSec = Math.floor(Date.now() / 1000);
 const tsCall = { target: MULTICALL3, data: encodeCall('getCurrentBlockTimestamp()') };
@@ -152,6 +156,14 @@ try { hcache.save(); } catch { /* the next pass just fetches again */ }
 const ETHX = ctxs[0];
 const mapped = ctxs.flatMap((X) => X.mapped);
 const badMaps = ctxs.reduce((a, X) => a + X.badMaps, 0), unreadMaps = ctxs.reduce((a, X) => a + X.unreadMaps, 0);
+// The watch list (lib/watch.mjs) in the public log: counts only. A list that changed since the pool list was built (a request
+// the loop applied after it) has the pool list rebuilt on the next pass: its file time is set back, and the loop's pass
+// command rebuilds a list over 6 hours old. Removals take effect in this pass already (choosePools).
+{
+  const W = ctxs.map((X) => X.watch).filter(Boolean), E = ETHX.watch, sum = (k) => W.reduce((a, w) => a + (w[k] || 0), 0);
+  if (E.entries || sum('found')) pub(watchLine({ entries: E.entries, found: sum('found'), kept: sum('kept'), unread: E.unread, pending: E.pending, listRead: E.read }) + (store && !watchNow?.read ? ' (the list itself unread this pass: the pool list\'s copy stands)' : ''));
+  if (E.changed) try { fs.utimesSync('out/pools-ethereum.json', new Date(0), new Date(0)); } catch { /* rebuilt at its 6-hour mark instead */ }
+}
 
 // 6. Outputs (docs/DATA.md): the snapshot store, every config window per pool (lib/windows.mjs), then the
 //    sealed live.json, history.json (when a pool gains an hourly row) and snapshots.json, and the plain
@@ -194,11 +206,18 @@ async function scanChain(CH, list) {
   // 1. Which pools: every v3-style pool ≥ $300k by its own balances (and a young one from $50k); v4 pools an
   //    aggregator lists at ≥ $100k, and new v4 pools that hold liquidity (v4 has no per-pool balances: its
   //    value comes from the map). Liquidity only away from the price still counts: that is the one-sided kind.
+  //    Plus the owner's watch list (lib/watch.mjs choosePools): its pools whatever their value (flagged watch: 1; at most
+  //    WATCH_POOLS_MAX below the floors, within a tenth of the chain's map budget), first in line for the budget and the top
+  //    cap; a pool of a token no longer watched leaves at once. Without a watch list the choice and its order are as before.
   const young = (p) => isNum(p.createdAt) && nowSec - p.createdAt < YOUNG_DAYS * 86400 && p.tvl >= YOUNG_FLOOR;
-  const pick = [
-    ...list.v3.filter((p) => p.tvl >= FLOOR || (eth && p.id === BENCH) || young(p)).map((p) => ({ ...p, v: 3, dex: p.dex ?? 'uniswap' })).map((p) => ({ ...p, tickSpacing: spacingOf(p) })).filter((p) => p.tickSpacing),
-    ...list.v4.filter((p) => !extremeFee(p.fee) && (p.aggReserveUsd >= V4_PREFILTER || p.source === 'event')).map((p) => ({ ...p, v: 4, dex: 'uniswap' })),
-  ].sort((a, b) => (b.tvl ?? b.aggReserveUsd ?? 0) - (a.tvl ?? a.aggReserveUsd ?? 0));
+  const ws = watchSets(list.watch, watchNow?.read ? watchNow.entries : null);
+  const floors = (p) => (p.v === 3 ? p.tvl >= FLOOR || (eth && p.id === BENCH) || young(p) : p.aggReserveUsd >= V4_PREFILTER || p.source === 'event');
+  const wc = choosePools([
+    ...list.v3.map((p) => ({ ...p, v: 3, dex: p.dex ?? 'uniswap' })).map((p) => ({ ...p, tickSpacing: spacingOf(p) })).filter((p) => p.tickSpacing),
+    ...list.v4.filter((p) => !extremeFee(p.fee)).map((p) => ({ ...p, v: 4, dex: 'uniswap' })),
+  ], { base: floors, watched: (p) => isWatched(p, ws), gone: (p) => ws.gone.has(p.t0) || ws.gone.has(p.t1),
+    maxWords: Math.round(CH.maxWords * WATCH_WORDS_SHARE), wordsOf: (p) => wordsFor(p.tickSpacing).length });
+  const pick = wc.pick;
   let words = 0, skipped = 0, beyondTop = 0;
   const chosen = [];
   for (const p of pick) {
@@ -209,6 +228,7 @@ async function scanChain(CH, list) {
     words += w; chosen.push({ ...p, chain: CH.id });
   }
   X.beyondTop = beyondTop;
+  X.watch = { ...ws, found: wc.found, kept: wc.kept, scanned: chosen.filter((p) => p.watch).length };
 
   // 2. Fresh block; state and maps all read there.
   const tag = await rpc.call('eth_blockNumber', []);
@@ -985,6 +1005,8 @@ async function writeOutputs() {
       flowDaily: dailyRows,
       checks,
       gemFirstAt: firstAt.get(p.id) ?? (gem != null && gem >= config.gemAt ? X.passT : null),
+      // on the owner's watch list (lib/watch.mjs): owner-only, moved to owner.json when written (lib/keyring.mjs)
+      ...(p.watch ? { watch: 1 } : {}),
     });
   }
   const gemOf = (x) => x.w[defaultWindow]?.gem?.total ?? -1;

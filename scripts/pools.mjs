@@ -9,6 +9,9 @@
 // Those parts run within read caps (lib/chains.mjs caps, lib/budget.mjs): a part that reaches its time or call
 // limit stops, what it did not read is null ("not read"), and the log says which cap stopped it.
 // Public market data only: the log shows counts, ratios, dates, venue names and quote symbols, never an address.
+// The owner's watch list (lib/watch.mjs), read only with the lock (the loop's passes, whose output is sealed; pools.yml builds
+// the list without it): its tokens join the universe whatever their rank and its pools are added as they are, on Ethereum
+// and Base. Never named in any line: counts only.
 import fs from 'node:fs';
 import { makeRpc, getJson as rawGetJson } from '../lib/rpc.mjs';
 import { makeMulticall } from '../lib/multicall.mjs';
@@ -26,6 +29,7 @@ import { BASE, PANCAKE_V3, V3_FEES } from '../lib/pools.mjs';
 import { CHAINS, timeOfBlock, blockAtTime, blocksBack, chainOn } from '../lib/chains.mjs';
 import { lookupV3, lookupV4, readState, priceTvl, recentCreations, stampCreations, firstTradedAt, keysFromInitialize, initWindow } from '../lib/discover.mjs';
 import { makeBudget, capRpc, capGetJson } from '../lib/budget.mjs';
+import { WATCH_MAX, readWatchList, resolveWatch, groupFound, baseProbes, universeToken, fileWatch, entryKey } from '../lib/watch.mjs';
 
 // every market-data call is counted by source (lib/apicount.mjs), and CoinGecko's within its daily budget; the
 // counts go on to the scan through the cache file
@@ -81,6 +85,33 @@ const uni = buildUniverse(cg.markets, cg.list, { include: ['uniswap'], exclude: 
 say(cg.unreadPages.length ? null : true, 'universe', `${uni.counts.ranked} coins (ranks 100–2000 and the UNI benchmark); ${uni.counts.onChain} have an Ethereum token; ${uni.counts.kept} kept` +
   (cg.unreadPages.length ? `; market pages unread: ${cg.unreadPages.join(', ')}` : '') + `; ranks ${cg.from === 'cache' ? `from the cache, ${ageTxt(cg.ageMs)} old${cg.why === 'coingecko out' ? ' (CoinGecko monthly quota out: the cache serves up to 45 days)' : cg.why === 'coingecko unread' ? ' (CoinGecko unread this run)' : cg.why === 'no budget' ? ' (no CoinGecko budget left today)' : ''}` : 'fresh from CoinGecko'}`);
 
+// 1b. The owner's watch list (lib/watch.mjs), "always include": each Ethereum entry classified on-chain within its read cap
+//     (a token, a v3-style pool and its venue, a v4 pool id); a watched token joins the universe whatever its rank, so every
+//     candidate pool of it is looked up below; a watched pool is added as it is after the lookups. Unread: asked again next list.
+const wl = readWatchList();
+const wEntries = wl.entries.slice(0, WATCH_MAX);
+const wCap = makeBudget(CHAINS.ethereum.caps.watch), wKeyCap = makeBudget(CHAINS.ethereum.caps.watchKeys);
+let wFound = [];
+const wExtra = [];
+if (wEntries.some((e) => e.c === 'ethereum')) {
+  const wLogRpc = makeRpc(RPCS.filter((u) => !u.includes('flashbots')), { timeout: 30000, maxRefusals: 1000 });
+  const res = await timed('watch', () => resolveWatch(makeMulticall(capRpc(rpc, wCap), { chunk: 400, concurrency: 1 }), tag, {
+    probes: wEntries.filter((e) => e.c === 'ethereum').map((e) => ({ key: entryKey(e), addr: e.a, want: 'any' })),
+    quoteSet, factories: { uniswap: C.v3Factory, pancakeswap: PANCAKE_V3.factory }, stateView: C.v4StateView, positionManager: C.v4PositionManager,
+    // a v4 id the PositionManager doesn't know: its Initialize event, back from the head within its own cap
+    initKeys: async (ids) => (await keysFromInitialize(wLogRpc, { poolManager: C.v4PoolManager, ids, from: C.v4PoolManagerBlock, to: block, step: CHAINS.ethereum.logMax, confirmEmpty: CHAINS.ethereum.confirmEmpty, budget: wKeyCap, concurrency: 4 })).keys,
+  }));
+  wFound = groupFound(res);
+  const have = new Set(uni.tokens.map((t) => t.address));
+  for (const f of wFound) for (const t of f.tokens) if (!quoteSet.has(t.address) && !have.has(t.address)) { have.add(t.address); uni.tokens.push(universeToken(t, { markets: cg.markets, list: cg.list || [] })); wExtra.push(t.address); }
+}
+const wPools = wFound.flatMap((f) => f.pools);
+if (wl.read && wEntries.length) {
+  const k = (x) => wFound.filter((f) => f.kind === x).length;
+  const perToken = C.quotes.filter((q) => q.v3).length * (V3_FEES.length + PANCAKE_V3.fees.length) + C.quotes.filter((q) => q.v4).length * 4;
+  say(k(null) ? null : true, 'watch', `${wEntries.length} entries, ${wEntries.filter((e) => e.c === 'ethereum').length} for Ethereum: ${k('token')} tokens, ${k('pool')} pools (${wPools.length} on a venue the scanner reads), ${k('none')} neither, ${k(null)} unread; ${wExtra.length} tokens join the universe (${wExtra.length * perToken} more candidate lookups, inside the multicalls below); reads ${wCap.note()}${wKeyCap.used() ? `, Initialize events ${wKeyCap.note()}` : ''}`);
+}
+
 // 2. Decimals (quotes too, as a sanity check on the constants).
 const realQuotes = C.quotes.filter((q) => q.address !== ZERO);
 const decs = await timed('decimals', () => mc([...uni.tokens, ...realQuotes].map((t) => ({ target: t.address, data: encodeCall('decimals()') })), tag));
@@ -98,6 +129,8 @@ const r3 = await timed('v3 lookup', () => mc(cand3.map((c) => getPoolCall(C.v3Fa
 const v3 = [];
 let unread3 = 0;
 cand3.forEach((c, i) => { const a = readGetPool(r3[i]); if (a === null) unread3++; else if (a) v3.push({ ...c, id: a }); });
+// a watched Uniswap v3 pool the candidates don't cover (two non-quote tokens, or another tier), added as it is
+for (const p of wPools) if (p.v === 3 && p.dex === 'uniswap' && !v3.some((q) => q.id === p.id) && dec.has(p.t0) && dec.has(p.t1)) v3.push({ v: 3, t0: p.t0, t1: p.t1, fee: p.fee, id: p.id });
 say(unread3 ? null : true, 'v3 lookup', `${cand3.length} pair × fee lookups at block ${block}: ${v3.length} pools exist, ${unread3} unread`);
 
 // 4. v4: computed pool ids for the four standard keys (no hooks), checked through StateView.
@@ -106,6 +139,8 @@ const r4 = await timed('v4 lookup', () => mc(cand4.map((c) => v4Slot0Call(C.v4St
 const v4 = [];
 let unread4 = 0;
 cand4.forEach((c, i) => { const s = readV4Slot0(r4[i]); if (s === null) unread4++; else if (s) v4.push({ ...c, slot0: s }); });
+// a watched v4 pool outside the standard keys (hooks, another fee or spacing, two non-quote tokens), added as it is
+for (const p of wPools) if (p.v === 4 && !v4.some((q) => q.id === p.id) && !extremeFee(p.fee) && dec.has(p.t0) && dec.has(p.t1)) v4.push({ v: 4, id: p.id, t0: p.t0, t1: p.t1, fee: p.fee, tickSpacing: p.tickSpacing, hooks: p.hooks, slot0: p.slot0, source: 'watch' });
 say(unread4 ? null : true, 'v4 lookup', `${cand4.length} standard pool keys: ${v4.length} pools initialised, ${unread4} unread`);
 
 // 5. State: v3 price, active liquidity and token balances; v4 active liquidity.
@@ -322,6 +357,7 @@ try {
     const pmc = makeMulticall(capRpc(rpc, pcsCap), { chunk: 400, concurrency: 3 });
     const lk = await lookupV3(pmc, tag, { factory: PANCAKE_V3.factory, fees: PANCAKE_V3.fees, tokens: [...universe], quotes: C.quotes.filter((q) => q.v3).map((q) => q.address), dex: 'pancakeswap' });
     pcs.push(...lk.pools);
+    for (const p of wPools) if (p.v === 3 && p.dex === 'pancakeswap' && !pcs.some((q) => q.id === p.id) && dec.has(p.t0) && dec.has(p.t1)) pcs.push({ v: 3, dex: 'pancakeswap', t0: p.t0, t1: p.t1, fee: p.fee, id: p.id });
     const un = await readState(pmc, tag, { v3: pcs, stateView: C.v4StateView });
     const { offMarket: off } = priceTvl(pcs, { dec, usd: usdOf, quoteSet });
     const ev = SKIP.has('events') ? null : await recentCreations(logRpc, { address: PANCAKE_V3.factory, kind: 'v3', from: block - WIN + 1, to: block, step: 9000, timeOf, budget: pcsCap });
@@ -359,6 +395,8 @@ fs.writeFileSync('out/pools-ethereum.json', JSON.stringify({
   t: Date.now(), chain: 'ethereum', block, v3: [...v3.map((p) => ({ ...p, dex: 'uniswap' })), ...pcs], v4: v4.map((p) => ({ ...p, dex: 'uniswap' })),
   v3EventsComplete: eventsComplete, v4EventsFrom: block - WIN + 1, pcsEventsFrom: block - WIN + 1,
   tokens: [...dec].map(([address, decimals]) => ({ address, decimals, symbol: symOf.get(address) ?? null, usd: usdOf.get(address) ?? null, quote: quoteSet.has(address), rank: rankOf.get(address) ?? null, firstPoolAt: firstPoolAt.get(address) ?? null, cg: coinOf.get(address) ?? null })),
+  // the watch list as this list found it (the scan reads it: lib/watch.mjs watchSets); this file stays on the runner
+  watch: fileWatch({ read: wl.read, entries: wEntries, found: wFound, extra: wExtra }),
 }, (k, v) => big(v)));
 
 // 14. Base: Uniswap v3 and v4 and PancakeSwap v3, the same method on Base's own nodes and contracts. A broken
@@ -378,6 +416,20 @@ async function discoverBase() {
   if (btag == null) { say(null, 'base block', 'no block number'); return; }
   const bblock = parseInt(btag, 16), bq = new Set(BC.quotes.map((q) => q.address));
   const bu = buildUniverse(cg.markets, cg.list, { platform: 'base', exclude: [...bq] });
+  // the watch list on Base (lib/watch.mjs baseProbes): its Base entries, and every token watched on Ethereum looked for here
+  // (its CoinGecko Base address, or the same address answering the same symbol); the tokens found join Base's universe
+  const bwCap = part(CAP.watch), bwExtra = [];
+  const baseOf = (a) => (cg.list || []).find((c) => String(c?.platforms?.ethereum || '').toLowerCase() === a)?.platforms?.base ?? null;
+  const bprobes = baseProbes(wEntries, wFound, { baseOf });
+  let bwFound = [];
+  if (bprobes.length) {
+    bwFound = groupFound(await timed('base watch', () => resolveWatch(makeMulticall(capRpc(brpc, bwCap), { chunk: 400, concurrency: 1 }), btag, {
+      probes: bprobes, quoteSet: bq, factories: { uniswap: BC.v3Factory, pancakeswap: PANCAKE_V3.factory }, stateView: BC.v4StateView, positionManager: BC.v4PositionManager,
+    })));
+    const have = new Set(bu.tokens.map((t) => t.address));
+    for (const f of bwFound) for (const t of f.tokens) if (!bq.has(t.address) && !have.has(t.address)) { have.add(t.address); bu.tokens.push(universeToken(t, { markets: cg.markets, list: cg.list || [], platform: 'base' })); bwExtra.push(t.address); }
+  }
+  const bwPools = bwFound.flatMap((f) => f.pools);
   const realQ = BC.quotes.filter((q) => q.address !== ZERO);
   const d = await bmc([...bu.tokens, ...realQ].map((t) => ({ target: t.address, data: encodeCall('decimals()') })), btag);
   bu.tokens.forEach((t, i) => { const x = readUint(d[i]); t.decimals = x != null && x <= 36n ? Number(x) : null; });
@@ -390,6 +442,16 @@ async function discoverBase() {
   const u3 = await lookupV3(bmc, btag, { factory: BC.v3Factory, fees: V3_FEES, tokens: [...buniv], quotes: q3, dex: 'uniswap' });
   const p3 = await lookupV3(bmc, btag, { factory: PANCAKE_V3.factory, fees: PANCAKE_V3.fees, tokens: [...buniv], quotes: q3, dex: 'pancakeswap' });
   const u4 = await lookupV4(bmc, btag, { stateView: BC.v4StateView, tokens: [...buniv], quotes: q4 });
+  // watched pools the candidates don't cover, added as they are
+  for (const p of bwPools) {
+    if (!bdec.has(p.t0) || !bdec.has(p.t1)) continue;
+    if (p.v === 3) { const to = p.dex === 'pancakeswap' ? p3.pools : u3.pools; if (!to.some((q) => q.id === p.id)) to.push({ v: 3, dex: p.dex, t0: p.t0, t1: p.t1, fee: p.fee, id: p.id }); }
+    else if (!u4.pools.some((q) => q.id === p.id) && !extremeFee(p.fee)) u4.pools.push({ v: 4, dex: 'uniswap', id: p.id, t0: p.t0, t1: p.t1, fee: p.fee, tickSpacing: p.tickSpacing, hooks: p.hooks, slot0: p.slot0, source: 'watch' });
+  }
+  if (bprobes.length) {
+    const k = (x) => bwFound.filter((f) => f.kind === x).length;
+    say(k(null) ? null : true, 'base watch', `${bwFound.length} entries looked for on Base: ${k('token')} tokens, ${k('pool')} pools (${bwPools.length} on a venue the scanner reads), ${k('none')} not here, ${k(null)} unread; ${bwExtra.length} tokens join Base's universe; reads ${bwCap.note()}`);
+  }
   const bv3 = [...u3.pools, ...p3.pools], bv4 = u4.pools;
   const un = await readState(bmc, btag, { v3: bv3, v4: bv4, stateView: BC.v4StateView });
   const lookUnread = u3.unread + p3.unread + u4.unread;
@@ -476,7 +538,7 @@ async function discoverBase() {
   const pcsListed = [...pcsRows(bds).values()].filter((p) => scopedB(p));
   const readB = bds.filter(Boolean).length;
   say(readB ? haveB.length >= 0.9 * inScope.length : null, 'base recall', `DexScreener: ${readB} of ${btoks.length} tokens read; ${inScope.length} Uniswap pools ≥ ${usd(FLOOR)} in scope (v3 ${inScope.filter((p) => p.venue === 3).length}, v4 ${inScope.filter((p) => p.venue === 4).length}): we have ${haveB.length} (${pct(haveB.length, inScope.length)}), ${keyFound} v4 keys read from the PositionManager, ${keyEv} of ${keyLeft} it can't resolve from Initialize events; PancakeSwap pairs ≥ ${usd(FLOOR)} listed ${pcsListed.length}, in our v3 list ${pcsListed.filter((p) => allB.has(p.id)).length}`);
-  const caps = [['events: Uniswap v3', evCaps[0]], ['PancakeSwap v3', evCaps[1]], ['Uniswap v4', evCaps[2]], ['liquidity events', mlCap], ['DexScreener', dsCap], ['v4 keys', kCap], ['the whole list', all]];
+  const caps = [['events: Uniswap v3', evCaps[0]], ['PancakeSwap v3', evCaps[1]], ['Uniswap v4', evCaps[2]], ['liquidity events', mlCap], ['DexScreener', dsCap], ['v4 keys', kCap], ...(bprobes.length ? [['watch list', bwCap]] : []), ['the whole list', all]];
   const hit = caps.filter(([, b]) => b.why());
   say(hit.length ? null : true, 'base caps', `${caps.map(([k, b]) => `${k} ${b.note()}`).join('; ')}${hit.length ? ` — what a cap stopped is unread (null) this run: ${hit.map(([k]) => k).join(', ')}` : ''}`);
   const bagg = aggOf(bds);
@@ -490,6 +552,7 @@ async function discoverBase() {
   fs.writeFileSync('out/pools-base.json', JSON.stringify({
     t: Date.now(), chain: 'base', block: bblock, v3: bv3, v4: bv4, v3EventsComplete: false, eventsFrom: from,
     tokens: [...bdec].map(([address, decimals]) => ({ address, decimals, symbol: bsym.get(address) ?? null, usd: busd.get(address) ?? null, quote: bq.has(address), rank: brank.get(address) ?? null, firstPoolAt: bfirst.get(address) ?? null, cg: bcoin.get(address) ?? null })),
+    watch: fileWatch({ read: wl.read, entries: wEntries, found: bwFound, extra: bwExtra }),
   }, (k, v) => big(v)));
 }
 
