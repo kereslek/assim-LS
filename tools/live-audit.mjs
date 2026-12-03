@@ -455,7 +455,7 @@ async function numbersWalk(page, R, tag, errTotal) {
   await page.evaluate((d) => { const b = document.querySelector(`#ws [data-act="ws-range"][data-v="${d}"]`); if (b) b.click(); }, def).catch(() => {});
   for (let k = 0; k < 2 && (await page.isVisible('#ws')); k++) { await page.keyboard.press('Escape'); await sleep(300); }
   const kt = Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(', ');
-  console.log(`[${tag}] numbers: pools walked ${walked} of ${n} (${st.ok} drawn, ${st.empty} with no history yet, ${st.other} other) in ${secs(t0)}, ${views} History views, ${texts} texts, bad numbers ${bad} (main page and why card ${mainBad})${kt ? ', kinds ' + kt : ''}`);
+  console.log(`[${tag}] numbers: pools walked ${walked} of ${n} (${st.ok} with History drawn, ${st.empty + st.other} with no History chart: no history recorded yet) in ${secs(t0)}, ${views} History views, ${texts} texts, bad numbers ${bad} (main page and why card ${mainBad})${kt ? ', kinds ' + kt : ''}`);
   console.log(`[${tag}] lines: ${lines} day markers seen, ${lineBad} over a title, a button, the axis or another chart; cover: ${cover ? `${cover.seen} charts scrolled to the top, ${cover.bad} under something sticky` : 'not run'}`);
   R.ok('numbers: History of every pool in the scan walked, at All and the default range', n > 0 && walked === n);
   R.ok('numbers: no exponent, NaN, Infinity, undefined, null, doubled currency sign, float noise or $1T+ axis tick on the main page, the why card or any pool\'s History', bad === 0);
