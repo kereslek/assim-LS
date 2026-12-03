@@ -310,7 +310,19 @@ export const STICKY_COVER = (opts = {}) => {
     const p = getComputedStyle(e).position;
     return p === 'sticky' || (p === 'fixed' && e.getBoundingClientRect().bottom < innerHeight - 2); // a bar fixed at the bottom (the workspace's tabs on a phone) is the legend check's
   });
+  // what a box still shows of the element: its rect cut by every ancestor that clips (a sticky day column inside the day table's
+  // own scroll box never reaches past that box; WebKit reports such a cell where it would sit unclipped)
+  const shown = (e) => {
+    const r = e.getBoundingClientRect(), o = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    for (let a = e.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const q = a.getBoundingClientRect();
+      o.left = Math.max(o.left, q.left); o.top = Math.max(o.top, q.top); o.right = Math.min(o.right, q.right); o.bottom = Math.min(o.bottom, q.bottom);
+    }
+    return o;
+  };
   const bad = [];
-  for (const s of stick) for (const c of charts) if (!s.contains(c) && !c.contains(s) && hit(s.getBoundingClientRect(), c.getBoundingClientRect())) bad.push({ kind: (s.id ? '#' + s.id : s.tagName.toLowerCase() + '.' + String(s.className).split(' ')[0]) + ' over ' + (c.closest('[data-svg]') ? 'chart ' + c.closest('[data-svg]').dataset.svg : 'an axis') });
+  for (const s of stick) for (const c of charts) if (!s.contains(c) && !c.contains(s) && hit(shown(s), c.getBoundingClientRect())) bad.push({ kind: (s.id ? '#' + s.id : s.tagName.toLowerCase() + '.' + String(s.className).split(' ')[0]) + ' over ' + (c.closest('[data-svg]') ? 'chart ' + c.closest('[data-svg]').dataset.svg : 'an axis') });
   return { n: stick.length, bad };
 };
