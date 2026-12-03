@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { TEXT_OVERLAP, DISC_FOOT } from './overlap.mjs';
+import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER } from './overlap.mjs';
 import { FINGERS, HOST_BOX, pinchPts } from './gestures.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -401,6 +401,68 @@ async function bottomBar(page, R, tag, errTotal) {
   R.ok('bar and hold: no page or console errors', errTotal() === e0);
 }
 // /v080-audit
+// ---------- v0.8.5 · numbers, lines and cover on real data: every pool's History (kinds and counts only) ----------
+// The owner's iPhone met "$$1.8360000000000002e+24B" and "$3e+26B" in one pool's History (3 Dec 2026); a sample would have missed it.
+// Discovery, the table and the why card, then EVERY pool in the scan: its History at All and at the default range (every tier on,
+// as it opens), the numbers check over the whole workspace (day card, tables, axes, off-the-scale labels, the archive card) and
+// the day marker against titles, buttons and the other charts. Once, the charts scrolled under anything sticky. Never a pool's
+// id, name or a number: the ids stay in the page (window.__laIds), the report is "pools walked N, bad numbers K, kinds …".
+const NUM_WALK_MS = 12 * 60e3; // per profile: a scan of a few hundred pools takes a minute or two
+const LA_GO = async ({ i, R }) => {
+  const H = window.__lpsHooks, id = window.__laIds && window.__laIds[i];
+  const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (!H || !H.wsGo || !id) return 'none';
+  if (R == null) { H.wsGo(id, 'history'); await frames(); await new Promise((r) => setTimeout(r, 40)); }
+  else { const b = document.querySelector(`#ws [data-act="ws-range"][data-v="${R}"]`); if (!b) return 'norange'; if (b.getAttribute('aria-pressed') !== 'true') { b.click(); await frames(); await new Promise((r) => setTimeout(r, 40)); } }
+  return document.querySelector('#ws .hs-stack svg[data-k]') ? 'ok' : document.querySelector('#ws .hs-empty') ? 'empty' : 'other';
+};
+async function numbersWalk(page, R, tag, errTotal) {
+  const e0 = errTotal(), kinds = {}, add = (r) => { for (const [k, v] of Object.entries(r.kinds)) if (v) kinds[k] = (kinds[k] || 0) + v; return r.bad; };
+  let bad = 0, texts = 0;
+  // 1 · the main page (Discovery, the best find, the table) and the why card
+  await page.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); scrollTo(0, 0); }); await sleep(250);
+  const more = await page.evaluate(() => { const b = document.querySelector('#all-more [data-act="more"]'); if (!b) return false; b.click(); return true; }); if (more) await sleep(500);
+  let r = await page.evaluate(BAD_NUMBERS, { root: 'body', safe: true }); bad += add(r); texts += r.n;
+  if (await page.evaluate(() => { const b = document.querySelector('#best [data-act="gemwhy"]'); if (!b) return false; b.click(); return true; })) {
+    await sleep(400); r = await page.evaluate(BAD_NUMBERS, { root: '#gemwhy', safe: true }); bad += add(r); texts += r.n;
+    await page.keyboard.press('Escape'); await sleep(250);
+  }
+  const mainBad = bad;
+  // 2 · every pool's History, at All and at the default range
+  const n = await page.evaluate(() => { const H = window.__lpsHooks; window.__laIds = H && H.ids ? H.ids() : []; return window.__laIds.length; });
+  const def = await page.evaluate(() => { const v = Number(localStorage.getItem('lps.wsr')); return [30, 90, 365, 0].includes(v) && localStorage.getItem('lps.wsr') !== null ? String(v) : '90'; }).catch(() => '90');
+  const t0 = Date.now(), st = { ok: 0, empty: 0, other: 0 };
+  let walked = 0, views = 0, lines = 0, lineBad = 0, cover = null;
+  for (let i = 0; i < n && Date.now() - t0 < NUM_WALK_MS; i++) {
+    const g = await page.evaluate(LA_GO, { i, R: null });
+    if (g === 'none') break;
+    for (const Rg of ['0', def]) {
+      const s = await page.evaluate(LA_GO, { i, R: Rg });
+      if (Rg === '0') st[s in st ? s : 'other']++;
+      r = await page.evaluate(BAD_NUMBERS, { root: '#ws', safe: true }); bad += add(r); texts += r.n; views++;
+      if (s === 'ok') { const m = await page.evaluate(MARK_LINES); lines += m.n; lineBad += m.bad.length; }
+    }
+    if (!cover && st.ok) { // once: each chart scrolled to the top of the workspace, nothing sticky over it
+      cover = { seen: 0, bad: 0 };
+      for (const k of ['f', 'v', 'tv', 'a']) {
+        const at = await page.evaluate((k) => { const b = document.querySelector('#ws-body'), c = document.querySelector(`#ws .hs-ch[data-k="${k}"] .hs-svg`); if (!b || !c) return false; b.scrollTop += c.getBoundingClientRect().top - b.getBoundingClientRect().top - 2; return true; }, k);
+        if (!at) continue;
+        await sleep(150); const c = await page.evaluate(STICKY_COVER, { root: '#ws' }); cover.seen++; cover.bad += c.bad.length;
+      }
+    }
+    walked++;
+  }
+  await page.evaluate((d) => { const b = document.querySelector(`#ws [data-act="ws-range"][data-v="${d}"]`); if (b) b.click(); }, def).catch(() => {});
+  for (let k = 0; k < 2 && (await page.isVisible('#ws')); k++) { await page.keyboard.press('Escape'); await sleep(300); }
+  const kt = Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(', ');
+  console.log(`[${tag}] numbers: pools walked ${walked} of ${n} (${st.ok} drawn, ${st.empty} with no history yet, ${st.other} other) in ${secs(t0)}, ${views} History views, ${texts} texts, bad numbers ${bad} (main page and why card ${mainBad})${kt ? ', kinds ' + kt : ''}`);
+  console.log(`[${tag}] lines: ${lines} day markers seen, ${lineBad} over a title, a button, the axis or another chart; cover: ${cover ? `${cover.seen} charts scrolled to the top, ${cover.bad} under something sticky` : 'not run'}`);
+  R.ok('numbers: History of every pool in the scan walked, at All and the default range', n > 0 && walked === n);
+  R.ok('numbers: no exponent, NaN, Infinity, undefined, null, doubled currency sign, float noise or $1T+ axis tick on the main page, the why card or any pool\'s History', bad === 0);
+  R.ok('lines: History\'s day marker stays inside each chart: never over a title, a button, the axis or another chart', lines > 0 && lineBad === 0);
+  R.ok('cover: nothing sticky sits over a History chart as it scrolls', !!cover && cover.seen >= 4 && cover.bad === 0);
+  R.ok('numbers: no page or console errors in the walk', errTotal() === e0);
+}
 // ---------- 2c. Run 2 part 2: the top strip, favourites, why, new, search, similar pools, highlights, links, the lock note ----------
 // Prints booleans and counts only. Page text stays in the browser, except the best find's first letters, which the
 // search check types back in: held in memory for that, never printed or saved.
@@ -872,6 +934,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
     browser = await pw[browserType].launch();
     const ctx = await browser.newContext({ ...ctxOpts, serviceWorkers: 'block' });
     await ctx.addInitScript(INIT);
+    await ctx.addInitScript(() => { window.__lpsHooks = window.__lpsHooks || {}; }); // v0.8.5: the page's read-only audit hooks (pool ids, open a pool's History): the numbers walk
     // --plant (local fixture runs only): planted faults the audit must catch
     if (args.includes('--plant') && /^http:\/\/127\.0\.0\.1[:/]/.test(PAGE_URL)) await ctx.addInitScript(() => {
       document.addEventListener('click', (e) => { if (e.target.closest('[data-act="sort"]')) setTimeout(() => { throw new Error('planted'); }); }, true);
@@ -1030,6 +1093,18 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
       await bottomBar(page, R, tag, errTotal);
     } catch (e) { console.log(`[${tag}] bar step stopped: ${errName(e)}`); R.ok('bar: ran to the end', false); }
     T.bar = secs(t);
+
+    // v0.8.5: numbers, lines and cover over every pool's History, from a fresh view (kinds and counts only)
+    t = Date.now();
+    try {
+      await page.evaluate(() => history.replaceState(null, '', location.pathname + location.search)).catch(() => {});
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#app:not([hidden])', { timeout: 60000 });
+      await page.waitForFunction(() => { const b = document.querySelector('#best'); return b && b.children.length > 0; }, null, { timeout: 30000 });
+      await sleep(800);
+      await numbersWalk(page, R, tag, errTotal);
+    } catch (e) { console.log(`[${tag}] numbers step stopped: ${errName(e)}`); R.ok('numbers: ran to the end', false); }
+    T.numbers = secs(t);
 
     // close anything open, then "Sign out on this device"
     t = Date.now();
