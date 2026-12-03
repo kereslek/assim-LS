@@ -45,6 +45,7 @@ say(`data: ${Object.keys(hist.pools || {}).length} pools in history, ${meta.size
 const CAP = SANE.maxUsd, HUGE = 1e12;
 const quotesOf = new Map(Object.values(CHAINS).map((C) => [C.id, new Set(C.c.quotes.map((q) => q.address))]));
 const wethOf = (chain) => CHAINS[chain]?.c.quotes.find((q) => q.symbol === 'WETH')?.address ?? null;
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000'; // native ETH in a v4 pool
 const bookPool = (p) => ({ id: p.id, chain: p.chain, t0: p.t0?.addr, t1: p.t1?.addr, tvl: p.tvlUsd ?? p.mapUsd ?? 0, weth: wethOf(p.chain) });
 const book = marketBook([...meta.values()].map(bookPool), gt);
 const rateOf = (p) => (p && isNum(p.feeTier) && isNum(p.lpKeeps) && p.feeTier > 0 && p.lpKeeps > 0 ? p.feeTier * p.lpKeeps : null);
@@ -188,6 +189,66 @@ say(`gates on every pool (the caches valued again): ${C.pools} pools (${C.skippe
 say(`gates refuse: fees ${show(C.f)}; volume ${show(C.v)}; TVL ${show(C.t)}; ${C.fell} days fell back to the next source; in ${C.touched} pools (${C.touchedAbsurd} of them with an absurd stored figure; ${C.poolsElsewhere} others, ${C.refusedElsewhere} figures)`);
 say(`after the gates: figures above $50B or not finite ${C.left}; exact figures judged ${C.judged}, with a market reference that day ${C.refDays}`);
 say(`exact figures' pool price against the market that day (${dev.n} with a reference): within 2% ${dev.in2}, 2–10% ${dev.in10}, 10–50% ${dev.in50}, over 50% ${dev.over50}`);
+
+// ---- E. the refusals outside the absurd pools, by kind: is the gate right there? ----------------------------------------
+// px: each exact figure more than 10% off the market that day, in pools with no absurd figure: how far, whose close was the
+// market (the pool's own, another pool's), the pair (two quote tokens or not), whether the pool is off market now too.
+// rate: each counters' day above 4× its candle volume × the rate: how far, and which of the two looks odd against the
+// pool's own days around it (fees above 3× their median, volume under a third of its median), and the pool's swap days'
+// own fee ÷ volume ÷ rate (near 1 when the rate is right).
+const med = (a) => { const s = a.filter(isNum).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+const EP = { n: 0, pools: new Set(), venues: tally(), far: tally(), ref: tally(), pair: tally(), liveOff: 0, kind: tally() };
+const ER = { n: 0, pools: new Set(), venues: tally(), far: tally(), odd: tally(), age: tally(), sRatio: [] };
+for (const [id, h] of Object.entries(hist.pools || {})) {
+  if (absurdPools.has(id)) continue;
+  const m = meta.get(id), s = snaps.get(id);
+  if (!m || !s || !Array.isArray(h.y)) continue;
+  const q = quotesOf.get(m.chain) || new Set(), P = bookPool(m), e = gt.get(id), own = e && !isNum(e.miss) ? e.days : new Map();
+  const d0 = m.t0?.dec ?? 0, d1 = m.t1?.dec ?? 0, ex = exOf(s), base = e?.b === 0 ? m.t0?.addr : e?.b === 1 ? m.t1?.addr : null;
+  for (const r of h.y) {
+    const t = r[0], mk = book.pxOn(P, t);
+    if (mk == null) continue;
+    for (const [kind, fig] of [['fees x', ex.get(t)], ['fees s', sx.p.get(id)?.d.get(t)], ['TVL', tv.get(id)?.d.get(t)]]) {
+      if (!fig || !isNum(fig[1]) || !(fig[1] > 0) || fig[0] === 0) continue;
+      const k = fig[1] * 10 ** (d0 - d1) / mk;
+      if (Math.abs(k - 1) <= SANE.offMarket) continue;
+      EP.n++; EP.pools.add(id); inc(EP.kind, kind);
+      inc(EP.far, k > 10 || k < 0.1 ? 'over 10×' : k > 2 || k < 0.5 ? '2–10×' : Math.abs(k - 1) > 0.2 ? '20–100%' : '10–20%');
+      const oc = own.get(t)?.[1], bu = base ? book.usdOn(m.chain, base === ZERO_ADDR ? wethOf(m.chain) : base, t, P) : null;
+      inc(EP.ref, isNum(oc) && bu === oc ? "the base token's market is the pool's own close" : "another pool's close");
+      inc(EP.pair, q.has(m.t0?.addr) && q.has(m.t1?.addr) ? 'two quote tokens' : 'a token and a quote token');
+      if (m.offMarket === true) EP.liveOff++;
+    }
+  }
+  // rate
+  const rate = rateOf(m);
+  if (!rate || m.dynamicFee || !Array.isArray(h.yv) || h.yv.length !== h.y.length) continue;
+  const exactF = h.y.map((r) => (r[2] === 'x' || r[2] === 's' ? r[1] : null)), vols = h.yv.map((r) => r[0]);
+  const sd = sx.p.get(id)?.d;
+  if (sd) {
+    const rs = [];
+    h.y.forEach((r, i) => { if (r[2] === 's' && h.yv[i][1] === 's' && isNum(r[1]) && r[1] >= 10 && h.yv[i][0] > 0) rs.push(r[1] / h.yv[i][0] / rate); });
+    if (rs.length >= 3) ER.sRatio.push(med(rs));
+  }
+  h.y.forEach((r, i) => {
+    const f = r[1], v = h.yv[i][0];
+    if (r[2] !== 'x' || h.yv[i][1] !== 'g' || !isNum(f) || f < SANE.minFeeUsd || !isNum(v) || !(v >= 0)) return;
+    const k = v > 0 ? f / (v * rate) : Infinity;
+    if (!(k > SANE.feeRate)) return;
+    ER.n++; ER.pools.add(id);
+    inc(ER.far, k > 1000 ? 'over 1,000×' : k > 100 ? '100–1,000×' : k > 10 ? '10–100×' : '4–10×');
+    const around = (arr) => med(arr.filter((x, j) => j !== i && Math.abs(j - i) <= 15));
+    const mf = around(exactF), mv = around(vols);
+    const fHigh = isNum(mf) && mf > 0 && f > 3 * mf, vLow = isNum(mv) && mv > 0 && v < mv / 3;
+    inc(ER.odd, fHigh && vLow ? 'fees high and volume low' : fHigh ? 'fees high, volume normal' : vLow ? 'fees normal, volume low' : !isNum(mf) || !isNum(mv) ? 'no days around to tell' : 'both normal');
+    inc(ER.age, now - r[0] <= 14 * DAY ? 'within 14 days' : now - r[0] <= 90 * DAY ? '15–90 days' : 'older');
+  });
+}
+for (const id of EP.pools) inc(EP.venues, venue(meta.get(id)));
+for (const id of ER.pools) inc(ER.venues, venue(meta.get(id)));
+say(`px outside the absurd pools: ${EP.n} exact figures more than 10% off the market that day in ${EP.pools.size} pools; by figure ${show(EP.kind)}; how far ${show(EP.far)}; the market ${show(EP.ref)}; ${show(EP.pair)}; the pool off market now too ${EP.liveOff}; pools by venue and tier ${show(EP.venues)}`);
+const sr = ER.sRatio, srq = (p) => { const s = [...sr].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2) : '—'; };
+say(`rate outside the absurd pools: ${ER.n} counters' days above 4× their candle volume × the rate in ${ER.pools.size} pools; how far ${show(ER.far)}; against the pool's days around them ${show(ER.odd)}; age ${show(ER.age)}; pools by venue and tier ${show(ER.venues)}; swap days' fee ÷ volume ÷ rate, pool medians over ${sr.length} pools: p10 ${srq(0.1)}, median ${srq(0.5)}, p90 ${srq(0.9)}`);
 
 // ---- D. the read-side gate on the stored rows (what a reader of the published history refuses without the caches) -----
 const R = { f: tally(), v: tally(), t: tally(), pools: 0 };
