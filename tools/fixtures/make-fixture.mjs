@@ -31,6 +31,9 @@
 //            backtest replay (0.00000xyz: the widest y-axis labels) and hourly fees that are $0 three hours in four (a $0 median)
 //   spike    the tiny case with one day 23 days back at 70× its median (v0.7.4): a confirmed lone pool, an unconfirmed one, and
 //            the four tiers with one unconfirmed and the v4's TVL not recorded (see spikeCase)
+//   absurd   the default data with one pool's history in raw token units on a cluster of days (1e33 fees, 3e26 TVL), a
+//            non-finite TVL, fees 40× a tiny TVL, a real ~30,000% fee APR on its first days and a second v4 tier whose TVL is
+//            unrecorded (v0.8.5: what the owner's iPhone met in History, 3 Dec 2026; see absurdCase)
 //   cluster  the default data with eleven more backtested pools whose forecast and backtest sit within a few points of
 //            VELNA/WETH's (three of them on the very same spot), and an outlier per window that stretches the axes to
 //            five-digit tick labels: −1,240% backtest on 7 days, about −11,000% on 24 hours (v0.7.5: the live audit met the
@@ -46,7 +49,7 @@ import { inboxKeys } from '../../lib/inbox.mjs';
 import { buildKeysFile, guestKek, splitPrivate, wrapSlot } from '../../lib/keyring.mjs';
 
 export const FIXTURE_PASSPHRASE = 'made-up fixture passphrase';
-export const CASES = ['default', 'amber', 'stale', 'nogems', 'nofiles', 'rekeyed', 'nomarket', 'long', 'olddepth', 'nolinks', 'nodisc', 'oddlanes', 'stress', 'tiny', 'spike', 'cluster', 'keyed', 'keyedgone', 'keyedchange', 'keyedup', 'mismatch'];
+export const CASES = ['default', 'amber', 'stale', 'nogems', 'nofiles', 'rekeyed', 'nomarket', 'long', 'olddepth', 'nolinks', 'nodisc', 'oddlanes', 'stress', 'tiny', 'spike', 'cluster', 'absurd', 'keyed', 'keyedgone', 'keyedchange', 'keyedup', 'mismatch'];
 export const PLANTED = { unverifiedGem: 'TALI/WETH', htmlTicker: '<img src=x onerror="window.__xss=1">' };
 
 const H = 3600e3, D = 24 * H;
@@ -810,6 +813,55 @@ export function spikeCase(data) {
   return { ...T, spike: { t, x: SPIKE_X, conf: conf && conf.id, unconf: unconf && unconf.id, pair: pairIds, uTier, sd } };
 }
 
+// absurd (v0.8.5, the owner's iPhone on 3 Dec 2026: History's fee chart read "$$1.8360000000000002e+24B", its TVL axis "$3e+26B",
+// its fee APR ~30,000% early on): the default data, and one lone pool's history broken the way a raw-units reading breaks it.
+//   pool   ABSURD.id gets a second tier (ABSURD.tier, a v4 whose TVL is unrecorded but on a few days: "2 tiers combined"), and
+//          on a cluster of recent days (ABSURD.days) fees, volume and TVL in raw token units (1e33, 1e35, 3e26 scale), one day a
+//          non-finite TVL as JSON can carry it (1e400 parses to Infinity), one day fees 40× a tiny TVL (over 10× it: unreadable)
+//   early  its first days on a sliver of TVL: a real fee APR of about 30,000% (ABSURD.early) that must not squash the rest
+//   rows   the same raw units in its daily rows (d: the header's mini bar) and two hourly rows (h: the hourly chart)
+// The page must show none of these as a number: hatched "unreadable", never on a scale, never in a total or an average.
+export const ABSURD = { id: null, tier: null, days: [], early: [], inf: null, ratio: null };
+export const infJson = (o) => JSON.stringify(o, (k, v) => (v === Infinity ? '__INF__' : v)).replace(/"__INF__"/g, '1e400');
+export function absurdCase(data) {
+  const live = structuredClone(data.live), hist = structuredClone(data.history);
+  const symK = (q) => [q.t0.sym, q.t1.sym].map((s) => String(s).toUpperCase()).sort().join('/');
+  const n = new Map(); for (const q of live.pools) n.set(symK(q), (n.get(symK(q)) || 0) + 1);
+  const p = live.pools.filter((q) => n.get(symK(q)) === 1 && q.chain === 'ethereum' && q.v === 3 && q.verified !== false && !/[<>]/.test(q.pair) && /^0x[0-9a-f]{40}$/.test(q.id)).sort((a, b) => (a.id < b.id ? -1 : 1))
+    .find((q) => { const h = hist.pools[q.id]; return h && Array.isArray(h.y) && h.y.length >= 200 && Array.isArray(h.yv) && Array.isArray(h.yt) && !(h.ytp && h.ytp.lim) && !(h.yp && h.yp.lim) && Array.isArray(h.d) && h.d.length > 30 && Array.isArray(h.h) && h.h.length > 50; });
+  if (!p) return { live, history: hist, backtest: data.backtest, absurd: { ...ABSURD } };
+  const h = hist.pools[p.id], L = h.y.length;
+  // the cluster: 3 to 9 days back from the last row (the "LP fees a day" label the owner saw ran past the plot)
+  const days = [];
+  for (const [j, f, v, tv] of [[3, 1.836e33, 4.2e35, 3.1e26], [4, 1.52e33, 3.9e35, 2.9e26], [5, 2.07e33, null, 3.0e26], [6, 1.71e33, 4.4e35, 2.2e26], [8, 1.9e24, 3.3e27, 1.1e26], [9, 1.44e33, 2.8e35, 3.0e26]]) {
+    const i = L - 1 - j;
+    h.y[i] = [h.y[i][0], f, 'x']; h.yv[i] = v == null ? [null, null] : [v, 'g']; h.yt[i] = [tv, 'b'];
+    days.push(h.y[i][0]);
+  }
+  const iInf = L - 1 - 7; h.yt[iInf] = [Infinity, 'b']; // JSON.stringify writes null for it: writeFixtures seals it as a raw 1e400 (infJson)
+  const iRatio = L - 1 - 11; h.y[iRatio] = [h.y[iRatio][0], 4800, 'x']; h.yt[iRatio] = [120, 'r']; // fees 40× the day's TVL
+  // its first days on a sliver of TVL: fees ÷ TVL × 365 ≈ 300 (30,000%), every value sane
+  const early = [];
+  for (let i = 1; i <= 5; i++) if (isNum(h.y[i][1]) && h.y[i][1] > 0) { h.yt[i] = [sig((h.y[i][1] * 365) / (300 * (0.9 + 0.05 * i)), 4), 'b']; early.push(h.y[i][0]); }
+  // the daily rows (fees, volume) and two hourly rows (fees)
+  for (const j of [2, 4]) { const r = h.d[h.d.length - 1 - j]; h.d[h.d.length - 1 - j] = [r[0], r[1], 1.6e33, 4.1e35, r[4]]; }
+  for (const j of [5, 6]) { const r = h.h[h.h.length - 1 - j]; h.h[h.h.length - 1 - j] = [r[0], r[1], r[2], 7.7e31, r[4]]; }
+  // the second tier: a v4 pool of the same pair, its own made-up history (the pool's, a third), its TVL unrecorded but on 4 days
+  const q = structuredClone(p), id = '0x' + p.id.slice(2) + 'a'.repeat(24);
+  Object.assign(q, { id, v: 4, feeTier: p.feeTier === 0.003 ? 0.0005 : 0.003, tvlUsd: sig(p.tvlUsd * 0.33, 6) });
+  live.pools.push(q);
+  const g = structuredClone(hist.pools[p.id]), sc = (x) => (isNum(x) && x < 1e9 ? sig(x * 0.33, 6) : x);
+  g.y = g.y.map((r) => [r[0], sc(r[1]), r[2]]); g.yv = g.yv.map((r) => [sc(r[0]), r[1]]);
+  g.yt = g.yt.map((r, i) => (i >= L - 3 || i === L - 10 || i === L - 20 ? [sig(p.tvlUsd * 0.3, 4), 'm'] : [null, null]));
+  g.ytp = { b: 0, r: 0, m: g.yt.filter((r) => r[1] === 'm').length, lim: 'v4', from: null };
+  delete g.u;
+  hist.pools[id] = g;
+  for (const pr of Object.values(live.pairs || {})) if (Array.isArray(pr.pools) && pr.pools.includes(p.id)) pr.pools.push(id);
+  const absurd = { id: p.id, tier: id, days, early, inf: h.y[iInf][0], ratio: h.y[iRatio][0] };
+  Object.assign(ABSURD, absurd);
+  return { live, history: hist, backtest: data.backtest, absurd };
+}
+
 // cluster (v0.7.5): the forecast-vs-backtest scatter crowded. The live audit of 21 Nov 2026 met its text colliding on
 // real data: many pools a few points apart, and axes stretched by one far-off pool (five-digit tick labels beside the axis
 // title). Eleven made-up copies of VELNA/WETH (fictional tickers) join the backtest close to it in every window, three of them
@@ -1301,6 +1353,8 @@ export function writeFixtures(outDir, { now = Date.now(), iterations = ITERATION
   sealCase(path.join(outDir, 'tiny'), keys, tinyCase(data), now);
   sealCase(path.join(outDir, 'spike'), keys, spikeCase(data), now);
   sealCase(path.join(outDir, 'cluster'), keys, clusterCase(data), now);
+  const ab = absurdCase(data); // v0.8.5: its non-finite TVL sealed as the raw number a JSON file can carry (1e400)
+  sealCase(path.join(outDir, 'absurd'), keys, { ...ab, history: infJson(ab.history) }, now);
   sealCase(path.join(outDir, 'olddepth'), keys, oldDepth(data), now);
   sealCase(path.join(outDir, 'nolinks'), keys, noLinks(data), now);
   sealCase(path.join(outDir, 'nodisc'), keys, noDiscovery(data), now);

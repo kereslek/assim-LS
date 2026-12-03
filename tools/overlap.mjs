@@ -216,3 +216,93 @@ export const DISC_FOOT = () => {
   }
   return { n, bad };
 };
+
+// v0.8.5 (the owner's iPhone, 3 Dec 2026: History read "$$1.8360000000000002e+24B" and "$3e+26B"): numbers no reader should meet.
+// Over every visible text node under opts.root (a selector or a list of them; default the body: HTML text, SVG <text> such as
+// axis ticks and off-the-scale labels, day cards, tables), it counts the elements whose own text holds
+//   exp      an exponent ("1.8e+24", "3e-7")
+//   nan, inf, undef, null   "NaN", "Infinity", "undefined", "null"
+//   dollar2  a doubled currency sign ("$$1.8B")
+//   dec      a number with more than 4 decimals once its leading zeros are dropped ("1.8360000000000002"; 0.0000037 is fine)
+//   tick     an axis tick (an SVG <text> or a .yax label) reading more than $1T
+// Canvas pixels can't be read. opts.safe (the live audit, real data): kinds and counts only, never a word of the text.
+export const BAD_NUMBERS = (opts = {}) => {
+  const roots = [].concat(opts.root || 'body').flatMap((s) => [...document.querySelectorAll(s)]);
+  const kinds = { exp: 0, nan: 0, inf: 0, undef: 0, null: 0, dollar2: 0, dec: 0, tick: 0 }, ex = [], done = new Set(), vis = new Map();
+  const seen = (el) => {
+    if (vis.has(el)) return vis.get(el);
+    let v = !el.closest('[hidden], template, script, style, noscript, title, desc');
+    if (v && el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) v = false;
+    if (v) { const r = el.getBoundingClientRect(); if (r.width < 0.5 && r.height < 0.5) v = false; }
+    vis.set(el, v);
+    return v;
+  };
+  const MUL = { K: 1e3, M: 1e6, B: 1e9, T: 1e12 };
+  let n = 0;
+  for (const root of roots) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t; t = w.nextNode()) {
+      const el = t.parentElement;
+      if (!el || done.has(el) || !/\S/.test(t.data)) continue;
+      done.add(el);
+      if (!seen(el)) continue;
+      n++;
+      const own = [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data).join(''), hit = new Set();
+      if (/\d(?:\.\d+)?e[+-]\d/i.test(own)) hit.add('exp');
+      if (/\bNaN\b/.test(own)) hit.add('nan');
+      if (/\bInfinity\b/.test(own)) hit.add('inf');
+      if (/\bundefined\b/.test(own)) hit.add('undef');
+      if (/\bnull\b/.test(own)) hit.add('null');
+      if (/\$\s*\$/.test(el.textContent)) hit.add('dollar2');
+      for (const m of own.matchAll(/(\d+)\.(\d+)/g)) { const fr = /^0+$/.test(m[1]) ? m[2].replace(/^0+/, '') : m[2]; if (fr.length > 4) { hit.add('dec'); break; } }
+      if ((el.tagName.toLowerCase() === 'text' && !el.matches('.hs-offl, .hs-bl')) || el.matches('.yax > span')) {
+        const m = /^[−-]?\$([\d.,]+)\s*([KMBT]?)$/.exec(own.trim());
+        if (m && +m[1].replace(/,/g, '') * (MUL[m[2]] || 1) > 1e12) hit.add('tick');
+      }
+      for (const k of hit) { kinds[k]++; if (!opts.safe && ex.length < 8) ex.push(`${k}: ${own.trim().replace(/\s+/g, ' ').slice(0, 48)}`); }
+    }
+  }
+  return { n, bad: Object.values(kinds).reduce((a, b) => a + b, 0), kinds, ex };
+};
+
+// v0.8.5 (the owner: "a huge orange column … overlaps multiple charts"): a marker or decorative line in History (anything drawn as
+// a thin vertical line in the chart stack: the day picked, a drag's band edge) must stay inside its own chart's plot: never over
+// a chart title, a button, the date axis or another chart's area. Returns { n: lines seen, bad: [{ kind }] } (kinds only).
+export const MARK_LINES = (opts = {}) => {
+  const st = document.querySelector(opts.root || '#ws .hs-stack');
+  if (!st) return { n: 0, bad: [] };
+  const box = (e) => e.getBoundingClientRect(), on = (e) => e.getClientRects().length > 0 && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden';
+  const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.25 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1; // a line is 1 px wide
+  const thin = (e) => { const cs = getComputedStyle(e), r = box(e); return cs.position === 'absolute' && r.width <= 3 && r.height >= 12; };
+  const lines = [...st.querySelectorAll('*')].filter((e) => !e.closest('svg') && on(e) && thin(e));
+  const bad = [];
+  for (const l of lines) {
+    const r = box(l), own = l.closest('.hs-ch');
+    const pad = (x) => ({ left: x.left - 0.5, right: x.right + 0.5, top: x.top, bottom: x.bottom });
+    for (const t of st.querySelectorAll('.hs-ct')) if (on(t) && hit(r, box(t))) bad.push({ kind: 'title' });
+    for (const b of st.querySelectorAll('button, [role="button"]')) if (on(b) && hit(r, box(b))) bad.push({ kind: 'button' });
+    for (const c of st.querySelectorAll('.hs-ch')) { const s = c.querySelector('.hs-svg'); if (c !== own && s && on(s) && hit(r, pad(box(s)))) bad.push({ kind: 'chart' }); }
+    const ax = st.querySelector('.hs-ax'); if (ax && on(ax) && hit(r, box(ax))) bad.push({ kind: 'axis' });
+  }
+  return { n: lines.length, bad };
+};
+
+// v0.8.5 (the owner: "the day card covers the charts"): an element that sticks or is fixed (position sticky or fixed) must not sit
+// over a chart's plot or its axis labels as the view scrolls. Run it with a chart scrolled to the top of its scroll box; the
+// bottom bar and the pop-up layers are left out (they float on purpose, and a chart scrolls out from under the bar).
+export const STICKY_COVER = (opts = {}) => {
+  const root = document.querySelector(opts.root || '#ws');
+  if (!root) return { n: 0, bad: [] };
+  const SKIP = '#bbar, #bmore, #hx, #hxtip, #hxring, #ebw, .ebsheet, #totop, #pop, #ctip';
+  const on = (e) => e.getClientRects().length > 0 && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden';
+  const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+  const charts = [...root.querySelectorAll(opts.charts || '.hs-svg svg, .hs-ax svg, .yax')].filter(on);
+  const stick = [...root.querySelectorAll('*')].filter((e) => {
+    if (e.closest(SKIP) || !on(e)) return false;
+    const p = getComputedStyle(e).position;
+    return p === 'sticky' || (p === 'fixed' && e.getBoundingClientRect().bottom < innerHeight - 2); // a bar fixed at the bottom (the workspace's tabs on a phone) is the legend check's
+  });
+  const bad = [];
+  for (const s of stick) for (const c of charts) if (!s.contains(c) && !c.contains(s) && hit(s.getBoundingClientRect(), c.getBoundingClientRect())) bad.push({ kind: (s.id ? '#' + s.id : s.tagName.toLowerCase() + '.' + String(s.className).split(' ')[0]) + ' over ' + (c.closest('[data-svg]') ? 'chart ' + c.closest('[data-svg]').dataset.svg : 'an axis') });
+  return { n: stick.length, bad };
+};

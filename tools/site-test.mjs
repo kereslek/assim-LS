@@ -30,6 +30,9 @@
 //                                                    archive (v0.8.3: History's All from the D1 archive, the hourly zoom, Find days, ~ volume backs x%; made-up API answers)
 //                                                    fit (v0.8.4: every view at 360…1920 in both looks: no text or control under another, cut or past the edge)
 //                                                    holdx (v0.8.0: hold a number 450 ms, hover 700 ms or ? for its card: the glossary, the ring, what cancels, charts left alone)
+//                                                    numbers (v0.8.5: no exponent, NaN, null, "$$", float noise or $1T+ axis tick anywhere, a raw-units pool's History included)
+//                                                    lines (v0.8.5: History's day marker inside each plot only, never over a title, a button or another chart; on the day picked)
+//                                                    cover (v0.8.5: nothing sticky over a History chart as it scrolls; the legend reachable above the bottom bar)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
 //   node tools/site-test.mjs --repeat 3              run the chosen groups 3 times over (a timing fault shows up sooner)
@@ -45,8 +48,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { writeFixtures, makeData, oldDepth, tinyCase, spikeCase, CLUSTER_SAME, FIXTURE_PASSPHRASE, STABLE_PROBE_ADDR, GUEST_PASS, EXPIRED_PASS, GUEST_NAME, NEW_PASS, RECOVERY_KEY, OWNER_TICKET, SHARED_PASS, MEMBER_PASS, MEMBER_NAME, ELI_PASS } from './fixtures/make-fixture.mjs';
-import { TEXT_OVERLAP, DISC_FOOT } from './overlap.mjs';
+import { writeFixtures, makeData, oldDepth, tinyCase, spikeCase, absurdCase, CLUSTER_SAME, FIXTURE_PASSPHRASE, STABLE_PROBE_ADDR, GUEST_PASS, EXPIRED_PASS, GUEST_NAME, NEW_PASS, RECOVERY_KEY, OWNER_TICKET, SHARED_PASS, MEMBER_PASS, MEMBER_NAME, ELI_PASS } from './fixtures/make-fixture.mjs';
+import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER } from './overlap.mjs';
 import { FINGERS, HOST_BOX, STILL_BOX, pinchPts } from './gestures.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -72,7 +75,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -5233,8 +5236,10 @@ async function testTools(browser) {
         if (fx === 0.9) { await p.mouse.move(bb.x + bb.width * 0.5, y); await p.mouse.down(); await p.mouse.move(x, y, { steps: 6 }); } else await p.mouse.click(x, y);
         await sleep(120);
         const d = await p.evaluate(() => {
-          const xr = document.querySelector('#ws .hs-x').getBoundingClientRect(), xc = xr.left + xr.width / 2, out = [];
+          const out = [];
           for (const s of document.querySelectorAll('#ws .hs-stack svg[data-k]')) {
+            const mk = s.closest('.hs-ch').querySelector('.hs-mk'); if (!mk || mk.hidden) { out.push([s.dataset.k, 99]); continue; } // v0.8.5: each chart's own day marker
+            const xr = mk.getBoundingClientRect(), xc = xr.left + xr.width / 2;
             const sr = s.getBoundingClientRect(), k = sr.width / +s.getAttribute('width'), X = (xc - sr.left) / k;
             const segs = [...s.querySelectorAll('path.hs-b')].flatMap((pa) => [...pa.getAttribute('d').matchAll(/M([\d.]+) [\d.]+h([\d.]+)/g)].map((m) => [+m[1], +m[2]]));
             const seg = segs.filter((g) => g[0] - 0.5 <= X && X <= g[0] + g[1] + 0.5).sort((g, h) => Math.abs(g[0] + g[1] / 2 - X) - Math.abs(h[0] + h[1] / 2 - X))[0]; // its own day's (a year on a phone: bars under 1 px)
@@ -6038,14 +6043,14 @@ async function testApr(browser) {
     // E: History's fourth chart (on a pool whose TVL is read day by day: a v4 pool's comes from its map, a few days only)
     if (gap) await wsHashOpen(p, gap.id, 'history'); else { await p.click('#ws-tabs [data-v="history"]'); await sleep(450); }
     const e1 = await p.evaluate(() => {
-      const s = document.querySelector('#ws .hs-stack svg[data-k="a"]'), f = document.querySelector('#ws .hs-stack svg[data-k="f"]'), x = document.querySelector('#ws .hs-x');
+      const s = document.querySelector('#ws .hs-stack svg[data-k="a"]'), f = document.querySelector('#ws .hs-stack svg[data-k="f"]'), x = document.querySelector('#ws .hs-ch[data-k="a"] .hs-mk');
       if (!s || !f) return null;
       const sr = s.getBoundingClientRect(), xr = x.getBoundingClientRect(), ax = [...s.querySelectorAll(':scope > text')].map((e) => e.textContent);
       return { n: +s.dataset.n, fn: +f.dataset.n, w: s.getAttribute('width'), fw: f.getAttribute('width'), ax, avg: +s.dataset.avg, bars: s.querySelectorAll('path.hs-b').length,
-        cross: !x.hidden && xr.top <= sr.top + 0.5 && xr.bottom >= sr.bottom - 0.5, title: s.closest('.hs-ch').querySelector('.hs-ct').textContent, head: (document.querySelector('#ws [data-aprh]') || {}).textContent || '',
+        cross: !!x && !x.hidden && xr.top >= sr.top - 0.5 && xr.bottom <= sr.bottom + 0.5 && xr.height >= sr.height * 0.8, title: s.closest('.hs-ch').querySelector('.hs-ct').textContent, head: (document.querySelector('#ws [data-aprh]') || {}).textContent || '',
         card: (document.querySelector('#hs-card .hs-dv[data-k="a"]') || {}).textContent || '' };
     });
-    ok(`apr ${tag}: E · a fourth synced chart "Fee APR a day" on the same days and width, its own % axis from 0% (${e1 && e1.ax.join(' ')}), a 7-day average line, the crosshair through it`,
+    ok(`apr ${tag}: E · a fourth synced chart "Fee APR a day" on the same days and width, its own % axis from 0% (${e1 && e1.ax.join(' ')}), a 7-day average line, the day marker inside it`,
       !!e1 && e1.n === e1.fn && e1.w === e1.fw && e1.ax[0] === '0%' && e1.ax.length >= 3 && e1.ax.every((a) => /%$/.test(a)) && e1.avg > 0 && e1.bars >= 1 && e1.cross && /Fee APR a day/.test(e1.title) && /7-day avg/.test(e1.title), JSON.stringify(e1));
     ok(`apr ${tag}: E · the range header "${e1 && e1.head}" and the day card's Fee APR`, !!e1 && /^(30D|90D|1Y|All|\d+D zoom) avg fee APR (—|[\d.,]+%) · now (—|[\d.,]+%)( [▲▼])?$/.test(e1.head) && /^Fee APR/.test(e1.card), JSON.stringify(e1 && [e1.head, e1.card]));
     if (SHOTS) { await p.evaluate(() => { const c = document.querySelector('#ws .hs-ch[data-k="a"]'); if (c && innerWidth < 700) c.scrollIntoView({ block: 'end' }); }); await sleep(250); await snap(p, `apr-${tag}-history`); await p.evaluate(() => { document.querySelector('#ws-body').scrollTop = 0; }); }
@@ -7662,6 +7667,7 @@ const AR_FX = (() => {
   const pools = { [p.id]: pm(p), [other.id]: pm(other), [ps[2].id]: pm(ps[2]), [ghost]: { chain: 'ethereum', dex: 'uniswap', version: 3, fee_tier: 0.003, symbol0: 'MOCKC', symbol1: 'MOCKD' } };
   return { p, other, rows, t0, tF, first, last, rate, med, find, pools, ghost, inPage: h.y.length };
 })();
+const AR_ABS = (i, r) => i % 29 === 3 && r[1] != null; // v0.8.5: the archive's rows in raw token units (mode 'absurd')
 function arAnswer(u, mode) {
   const q = u.searchParams, path = u.pathname, nul = mode === 'null';
   if (path === '/v1/meta') return { v: 1, t: Date.now(), role: 'owner', api: 'mock', schema: 2, pools: 3, days: nul ? { pools: 0, from: null, to: null } : { pools: 3, from: new Date(AR_FX.t0).toISOString().slice(0, 10), to: new Date(AR_FX.last).toISOString().slice(0, 10) }, hours: { pools: 3, from: null, to: null }, lastWrite: null, writtenToday: null, sweep: null, limits: { dayRows: 4000, hoursDays: 8, findMax: 200, findDays: [7, 365] } };
@@ -7669,7 +7675,7 @@ function arAnswer(u, mode) {
     const id = q.get('pool');
     const cols = ['day', 'fees_usd', 'fees_src', 'fees_unconfirmed', 'volume_usd', 'volume_src', 'tvl_usd', 'tvl_src', 'price', 'lp_fee_rate', 'valued'];
     if (id !== AR_FX.p.id) return { v: 1, pool: { id }, from: null, to: null, more: false, cols, rows: [] };
-    const rows = nul ? AR_FX.rows.map((r) => [r[0], null, null, null, null, null, null, null, null, null, null]) : AR_FX.rows;
+    const rows = nul ? AR_FX.rows.map((r) => [r[0], null, null, null, null, null, null, null, null, null, null]) : mode === 'absurd' ? AR_FX.rows.map((r, i) => (AR_ABS(i, r) ? [r[0], 1.7e33 * (1 + (i % 5) / 10), 's', 0, 3.3e35, 's', 2.6e26, 'b', 1, r[9], 1] : r)) : AR_FX.rows;
     return { v: 1, pool: { id }, from: null, to: null, more: false, cols, rows };
   }
   if (path === '/v1/hours') {
@@ -7985,10 +7991,163 @@ async function testFit(browser) {
   }
 }
 
+// ---------- v0.8.5 · History robust and clear (the owner's iPhone 15, 3D, 3 Dec 2026, an ETH/small-token pool, 2 tiers combined, All) ----------
+// He saw "$$1.8360000000000002e+24B" over the fee chart, "$3e+26B" on the TVL axis, a ~30,000% fee APR squashing the rest, an orange
+// line through every chart, titles and buttons (the day picked, its date label slid a month off at All), the sticky day card over
+// the Volume chart, and the legend under the bottom bar. The absurd fixture plants the raw-units days (made up); these groups must
+// fail on v0.8.4 (site/app/index.html) and pass on v0.8.5.
+const ABS = absurdCase(makeData({ now: Date.now() })).absurd;
+const NUMS = (p, root) => p.evaluate(BAD_NUMBERS, { root });
+const numTxt = (r) => (r ? `${r.bad} of ${r.n}${r.bad ? ` (${Object.entries(r.kinds).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ')}: ${r.ex.slice(0, 3).join(' | ')})` : ''}` : 'none');
+const HS_SETS = () => (BROWSER === 'webkit' ? [['phone', { phone: true }], ['w1440', { width: 1440, height: 900 }]] : [['w393', { width: 393, height: 852 }], ['w1440', { width: 1440, height: 900 }]]);
+async function absHist(p, id, range, alone = false) {
+  await wsHashOpen(p, id, 'history');
+  if (range != null) { await p.click(`#ws [data-act="ws-range"][data-v="${range}"]`).catch(() => {}); await sleep(350); }
+  if (alone) await wsOnly(p, id);
+}
+const HS_SVGS = () => Object.fromEntries([...document.querySelectorAll('#ws .hs-stack svg[data-k]')].map((s) => [s.dataset.k, { top: +s.dataset.top, bad: +(s.dataset.bad || 0), off: +(s.dataset.off || 0), n: +s.dataset.n,
+  lab: [...s.querySelectorAll('text.hs-offl')].map((e) => e.textContent), ax: [...s.querySelectorAll(':scope > text:not(.hs-offl):not(.hs-bl)')].map((e) => e.textContent) }]));
+const OFF_IN = () => { // every off-the-top label inside its plot (from the y-axis to the right pad), none on another label
+  const out = [];
+  for (const s of document.querySelectorAll('#ws .hs-stack svg[data-k]')) {
+    const sr = s.getBoundingClientRect(), k = sr.width / +s.getAttribute('width'), L = sr.left + 50 * k - 0.5, R = sr.right - 10 * k + 0.5;
+    const ts = [...s.querySelectorAll('text.hs-offl, text.hs-bl')].map((e) => e.getBoundingClientRect());
+    for (const e of s.querySelectorAll('text.hs-offl')) { const r = e.getBoundingClientRect(); if (r.left < L || r.right > R || r.top < sr.top - 1) out.push(`${s.dataset.k}: a label past the plot`); }
+    for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) { const a = ts[i], b = ts[j]; if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${s.dataset.k}: a label on a label`); }
+  }
+  return out;
+};
+async function testNumbers(browser) {
+  if (!ok('numbers: the fixtures plant a raw-units pool (1e33 days, a non-finite TVL, fees 40× a tiny TVL, a ~30,000% start) with a second, unrecorded tier', !!(ABS.id && ABS.tier && ABS.days.length >= 5 && ABS.early.length >= 3 && ABS.inf && ABS.ratio), JSON.stringify(ABS))) return;
+  for (const [tag, o] of HS_SETS()) {
+    const t = await openUnlocked(browser, 'absurd', o), p = t.page, seen = {};
+    seen.main = await NUMS(p, 'body'); // Discovery, the best find, the table
+    if (await p.$('#best [data-act="gemwhy"]')) { await p.click('#best [data-act="gemwhy"]').catch(() => {}); await sleep(400); seen.why = await NUMS(p, '#gemwhy'); await p.keyboard.press('Escape'); await sleep(200); }
+    await openPool(p, ABS.id.slice(0, 12)); await sleep(300);
+    seen.panel = await NUMS(p, '#sheet');
+    await fcPick(p, 'fscale', 'log'); seen['panel log'] = await NUMS(p, '#sheet');
+    const logOn = await p.evaluate(() => { const b = document.querySelector('#sheet-body [data-act="fscale"][data-v="log"]'); return !!b && b.getAttribute('aria-pressed') === 'true'; });
+    await fcPick(p, 'fscale', 'lin'); await closePool(p);
+    const views = {};
+    for (const [k, R, alone] of [['All', '0', false], ['90D', '90', false], ['All alone', '0', true], ['30D alone', '30', true]]) {
+      await absHist(p, ABS.id, R, alone);
+      seen['History ' + k] = await NUMS(p, '#ws');
+      views[k] = { svg: await p.evaluate(HS_SVGS), off: await p.evaluate(OFF_IN), ov: (await OVL(p, '#ws .hs-stack')).slice(0, 2), mode: await p.evaluate(() => (document.querySelector('#ws .hs') || { dataset: {} }).dataset.mode) };
+      if (k === 'All alone') {
+        const cd = [];
+        for (const d of [ABS.days[0], ABS.inf, ABS.ratio]) { const c = await wsDay(p, d); cd.push(c && [c.f && c.f.v, c.tv && c.tv.v]); }
+        const row = await p.evaluate((d) => { const r = document.querySelector(`#ws tr[data-t="${d}"]`); return r ? [...r.cells].map((c) => c.textContent.trim()) : null; }, ABS.days[1]);
+        views[k].cards = cd; views[k].row = row; seen['History card'] = await NUMS(p, '#hs-card');
+      }
+    }
+    if (await p.$('#ws [data-act="ws-tab"][data-v="compare"], #ws-tabs [data-v="compare"]')) { await p.click('#ws-tabs [data-v="compare"]').catch(() => {}); await sleep(500); seen.Compare = await NUMS(p, '#ws'); }
+    const bad = Object.entries(seen).filter(([, r]) => r && r.bad);
+    ok(`numbers ${tag}: no exponent, NaN, Infinity, undefined, null, "$$", more than 4 decimals or $1T+ axis tick on the main page, the why card, the pool panel (linear and log) or History of the raw-units pool (combined and alone, All, 90D, 30D, the day card, Compare)`,
+      Object.keys(seen).length >= 9 && bad.length === 0, bad.slice(0, 3).map(([k, r]) => `${k}: ${numTxt(r)}`).join(' || '));
+    ok(`numbers ${tag}: the log toggle still works on the pool panel's fee chart`, logOn);
+    const A = views.All, AL = views['All alone'];
+    ok(`numbers ${tag}: History All (${A && A.mode}): the raw-units days are unreadable, never on a scale (fees top ${A && A.svg.f && A.svg.f.top}, TVL top ${A && A.svg.tv && A.svg.tv.top}; unreadable days ${A && ['f', 'v', 'tv', 'a'].map((k) => A.svg[k] && A.svg[k].bad).join('/')})`,
+      !!A && A.mode === 'all' && A.svg.f.top > 0 && A.svg.f.top <= 5e9 && A.svg.tv.top > 0 && A.svg.tv.top <= 5e10 && A.svg.v.top <= 5e11 && A.svg.f.bad >= ABS.days.length && A.svg.tv.bad >= ABS.days.length && A.svg.a.bad >= ABS.days.length, JSON.stringify(A && A.svg));
+    const early = AL && AL.svg.a;
+    ok(`numbers ${tag}: History All alone: the ~30,000% first days run off the top under a ▲ with a sane value ("${early && early.lab[0]}"), the rest reads (top ${early && early.top})`,
+      !!early && early.off >= 1 && early.lab.length >= 1 && early.lab.every((l) => /^(⚠ )?[\d,.]+%$/.test(l)) && early.top > 0 && early.top <= 30, JSON.stringify(early));
+    ok(`numbers ${tag}: the day card and the table say "unreadable" on a raw-units day, a non-finite TVL and fees 40× the TVL (${JSON.stringify(AL && AL.cards)})`,
+      !!AL && JSON.stringify(AL.cards) === JSON.stringify([['unreadable', 'unreadable'], [AL.cards[1][0], 'unreadable'], ['unreadable', AL.cards[2][1]]]) && /^\$/.test(AL.cards[1][0] || '') && /^\$/.test(AL.cards[2][1] || '') && !!AL.row && AL.row[1] === 'unreadable' && AL.row[3] === 'unreadable', JSON.stringify({ cards: AL && AL.cards, row: AL && AL.row }));
+    const offs = Object.entries(views).filter(([, v]) => v.off.length || v.ov.length);
+    ok(`numbers ${tag}: every off-the-scale label sits inside its plot and on no other text, in every view`, offs.length === 0, JSON.stringify(offs.map(([k, v]) => [k, v.off.slice(0, 2), v.ov])));
+    ok(`numbers ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+  // the archive (v0.8.3 · A): its rows can hold the same raw units; History's All merges them through the same guard
+  const SETS = BROWSER === 'webkit' ? [['phone', { phone: true }]] : [['w393', { width: 393, height: 852 }], ['w1440', { width: 1440, height: 900 }]];
+  const planted = AR_FX.rows.filter((r, i) => AR_ABS(i, r)).length;
+  for (const [tag, o] of SETS) {
+    const t = await arUnlock(browser, 'absurd', o), p = t.page;
+    await arHist(p, AR_FX.p.id, 0);
+    const r = await NUMS(p, '#ws'), s = await p.evaluate(HS_SVGS), st = await p.evaluate(() => (document.querySelector('#ws .ar') || { dataset: {} }).dataset.ar);
+    ok(`numbers ${tag}: the archive's raw-units rows (${planted}) merge as unreadable days (fees ${s.f && s.f.bad}, TVL ${s.tv && s.tv.bad}), no bad number in History (${numTxt(r)})`,
+      st === 'ok' && r.bad === 0 && !!s.f && s.f.bad >= planted && s.tv.bad >= planted && s.f.top <= 5e9 && s.tv.top <= 5e10, JSON.stringify({ st, r: numTxt(r), f: s.f, tv: s.tv }));
+    ok(`numbers ${tag}: archive: no page errors`, t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+}
+// the day picked: four markers, each inside its own plot, on one x; the date axis shows the same day bright, under them; the card says it
+const MK_DAY = (d) => {
+  const mks = [...document.querySelectorAll('#ws .hs-ch')].map((c) => { const m = c.querySelector('.hs-mk'), s = c.querySelector('.hs-svg svg'); if (!m || m.hidden || !s) return null; const r = m.getBoundingClientRect(), sr = s.getBoundingClientRect(); return { x: r.left + r.width / 2, in: r.top >= sr.top - 0.5 && r.bottom <= sr.bottom + 0.5 && r.height >= sr.height * 0.8 }; });
+  const ax = document.querySelector('#ws .hs-ax .hs-axs'), at = document.querySelector('#ws .hs-ax .hs-axt.s'), dd = document.querySelector('#hs-card .hs-dd');
+  const h = window.__lpsHooks && window.__lpsHooks.ws ? window.__lpsHooks.ws() : {};
+  const xs = mks.filter(Boolean).map((m) => m.x), tx = at ? at.getBoundingClientRect().left + at.getBoundingClientRect().width / 2 : null;
+  return { mk: mks.filter(Boolean).length, inside: mks.every((m) => m && m.in), oneX: xs.length ? Math.max(...xs) - Math.min(...xs) : 99, axis: ax ? ax.textContent : '', axisDx: tx != null && xs.length ? Math.abs(tx - xs[0]) : 99,
+    card: dd ? dd.firstChild.textContent : '', cur: h.cur === d };
+};
+async function testLines(browser) {
+  for (const [tag, o] of HS_SETS()) {
+    const t = await openUnlocked(browser, 'absurd', o), p = t.page, res = [];
+    for (const [R, alone] of [['0', false], ['90', false], ['30', true]]) {
+      await absHist(p, ABS.id, R, alone);
+      const ts = await p.evaluate(() => [...document.querySelectorAll('#ws button.rb[data-t]')].map((b) => +b.dataset.t).sort((a, b) => a - b));
+      for (const d of [ts[Math.max(0, ts.length - 32)], ts[0], ts[ts.length - 1]]) { // a day a month back (the owner's), the first, the last
+        await wsDay(p, d);
+        res.push({ R, alone, m: await p.evaluate(MARK_LINES), s: await p.evaluate(MK_DAY, d) });
+      }
+    }
+    const bad = res.filter((x) => x.m.bad.length);
+    ok(`lines ${tag}: History's day marker never crosses a chart title, a button, the date axis or another chart (${res.length} days picked, ${res.reduce((a, x) => a + x.m.n, 0)} lines)`, res.length === 9 && bad.length === 0,
+      JSON.stringify(bad.slice(0, 2).map((x) => ({ R: x.R, kinds: [...new Set(x.m.bad.map((b) => b.kind))] }))));
+    const off = res.filter((x) => !(x.s.mk === 4 && x.s.inside && x.s.oneX <= 1 && x.s.cur));
+    ok(`lines ${tag}: on the day picked, a thin marker inside each of the four plots, all on one x`, off.length === 0, JSON.stringify(off.slice(0, 2).map((x) => ({ R: x.R, ...x.s }))));
+    const ax = res.filter((x) => !(x.s.axis && x.s.card.includes(x.s.axis) && x.s.axisDx <= 1.5));
+    ok(`lines ${tag}: the date axis marks the same day as the card, under the marker (e.g. "${res[0] && res[0].s.axis}" in "${res[0] && res[0].s.card}")`, ax.length === 0, JSON.stringify(ax.slice(0, 2).map((x) => ({ R: x.R, axis: x.s.axis, card: x.s.card, dx: x.s.axisDx }))));
+    ok(`lines ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+}
+// nothing sticks over a chart as History scrolls (the day card stuck over the Volume chart and its axis on an iPhone); the legend
+// at the end scrolls clear of the bottom bar
+const COVER_AT = (k) => {
+  const body = document.querySelector('#ws-body'), c = k === 'ax' ? document.querySelector('#ws .hs-ax') : document.querySelector(`#ws .hs-ch[data-k="${k}"] .hs-svg`);
+  if (!body || !c) return null;
+  body.scrollTop += c.getBoundingClientRect().top - body.getBoundingClientRect().top - 2;
+  return true;
+};
+const COVER_PT = (k) => { // the topmost element at three points along the plot's top: the chart's own, not something stuck over it
+  const c = k === 'ax' ? document.querySelector('#ws .hs-ax') : document.querySelector(`#ws .hs-ch[data-k="${k}"] .hs-svg`), r = c.getBoundingClientRect(), y = r.top + (k === 'ax' ? 11 : 10);
+  if (y < 0 || y > innerHeight) return 'off screen';
+  return [0.2, 0.5, 0.9].map((f) => { const e = document.elementFromPoint(r.left + 50 + (r.width - 60) * f, y); return !e ? 'nothing' : c.contains(e) || e === c || e.closest('.hs-mk') ? '' : (e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className).split(' ')[0]); }).filter(Boolean).join(',');
+};
+const LEG_REACH = () => {
+  const body = document.querySelector('#ws-body'), leg = document.querySelector('#ws .hs-leg');
+  if (!body || !leg) return { ok: false, why: 'no legend' };
+  const bb = document.querySelector('#bbar'), bt = bb && bb.getClientRects().length && getComputedStyle(bb).display !== 'none' ? bb.getBoundingClientRect().top : innerHeight;
+  body.scrollTop += leg.getBoundingClientRect().bottom - (Math.min(bt, innerHeight) - 4); // as far as the box scrolls: the legend's foot just above the bar
+  const r = leg.getBoundingClientRect();
+  const e = document.elementFromPoint(r.left + Math.min(20, r.width / 2), r.bottom - 3);
+  return { ok: r.bottom <= Math.min(bt, innerHeight) + 0.5 && r.top >= body.getBoundingClientRect().top - 0.5 && !!e && leg.contains(e), bottom: Math.round(r.bottom), bar: Math.round(bt), hit: e ? e.tagName.toLowerCase() : null };
+};
+async function testCover(browser) {
+  const SETS = BROWSER === 'webkit' ? [['phone', { phone: true }], ['laptop', { width: 1440, height: 700 }]] : [['w393', { width: 393, height: 852 }], ['w360', { width: 360, height: 640 }], ['w1440', { width: 1440, height: 700 }]];
+  for (const [tag, o] of SETS) {
+    const t = await openUnlocked(browser, 'absurd', o), p = t.page, res = {};
+    await absHist(p, ABS.id, '0');
+    await p.evaluate(() => { const b = [...document.querySelectorAll('#ws button.rb[data-t]')]; if (b[3]) b[3].click(); }); await sleep(150);
+    for (const k of ['f', 'v', 'tv', 'a', 'ax']) {
+      if (!(await p.evaluate(COVER_AT, k))) { res[k] = 'missing'; continue; }
+      await sleep(200);
+      const sc = await p.evaluate(STICKY_COVER, { root: '#ws' }), pt = await p.evaluate(COVER_PT, k);
+      res[k] = [...sc.bad.map((b) => b.kind), pt].filter(Boolean).join(' ; ');
+    }
+    const bad = Object.entries(res).filter(([, v]) => v);
+    ok(`cover ${tag}: scrolled to each History chart and the date axis, nothing sticky or fixed sits over it (the day card no longer sticks)`, bad.length === 0, JSON.stringify(bad));
+    const leg = await p.evaluate(LEG_REACH);
+    ok(`cover ${tag}: the legend scrolls fully clear of the bottom bar (its bottom ${leg.bottom} ≤ ${leg.bar})`, leg.ok, JSON.stringify(leg));
+    ok(`cover ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
-const WK_2D_ONLY = new Set(['iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {
