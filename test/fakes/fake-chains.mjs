@@ -17,6 +17,10 @@
 // FAULT=bal-revert: every balanceOf reverts (the TVL history must stay null, never 0). Requests are counted.
 // FAKE_WATCH=1: the owner's watch list (lib/watch.mjs) as the pool list found it: a made-up token no rank lists (T4, its
 // own planted ticker) and its one Ethereum pool, about $11k, far below the floor; the test seals the list itself.
+// FAULT=off-market (with FAKE_WATCH=1): the watched pool's price at archive blocks 3 to 60 days old is pushed to the lowest
+// tick (a thin pool any small swap runs to the edge), while its candles still close at the token's made-up USD price, and
+// its token1 fee counter grows by about 0.001 WETH of LP fees a day: the fee history must never value a day through that
+// price (lib/sanity.mjs 'px'; before the gates those days read about 1e36 USD of fees and 1e39 USD of TVL).
 import fs from 'node:fs';
 import { selector } from '../../lib/keccak.mjs';
 import { amountsInRange, sqrtAtTick, amount0Delta } from '../../lib/v3math.mjs';
@@ -38,6 +42,10 @@ const SYM = { [T1]: 'ONE', [T2]: 'TWO', [T3]: 'THREE', [T4]: 'MADEUPWX', [UNI]: 
 const WATCHED = process.env.FAKE_WATCH === '1';
 const r600 = (t) => Math.round(t / 600) * 600;
 const SWAP = 10; // token0 per made-up swap, small next to each pool's liquidity
+// the v4 ETH pool's swaps are 0.01 ETH (about $22, like the others' $5 to $70): 10 ETH a swap ran its thin made-up
+// liquidity far off the market, which the history's sanity gates rightly refuse to value at (lib/sanity.mjs 'px')
+const swapOf = (p) => (p.sw ? Number(p.sw[0]) / Number(p.sw[1]) : SWAP);
+const amt0Of = (p) => (p.sw ? (p.sw[0] * 10n ** BigInt(DEC[p.t0])) / p.sw[1] : BigInt(SWAP) * 10n ** BigInt(DEC[p.t0]));
 const mk = (tick, wallAbove, k = 1n) => [{ lo: r600(tick) - 1200, hi: r600(tick) + 1200, L: (10n ** 21n) / k }, { lo: -886800, hi: 886800, L: (10n ** 19n) / k }, { lo: r600(tick) + 6000, hi: r600(tick) + 9000, L: wallAbove / k }];
 const tickOf = (p) => Math.floor(Math.log(p) / Math.log(1.0001));
 
@@ -48,7 +56,7 @@ const NET = {
 const pools = [
   { chain: 'ethereum', dex: 'uniswap', v: 3, id: A('a'), t0: T1, t1: WETH, fee: 3000, ts: 60, tick: tickOf(2 / 2250), wall: 10n ** 23n, fp: 0x44 },
   { chain: 'ethereum', dex: 'uniswap', v: 3, id: '0x1d42064fc4beb5f8aaf85f4617ae8b3b5b8bd801', t0: UNI, t1: WETH, fee: 3000, ts: 60, tick: tickOf(7 / 2250), wall: 10n ** 19n, fp: 0 },
-  { chain: 'ethereum', dex: 'uniswap', v: 4, id: '0x' + 'c'.repeat(64), t0: ZERO, t1: T1, fee: 3000, ts: 60, tick: tickOf(2250 / 2), wall: 10n ** 20n },
+  { chain: 'ethereum', dex: 'uniswap', v: 4, id: '0x' + 'c'.repeat(64), t0: ZERO, t1: T1, fee: 3000, ts: 60, tick: tickOf(2250 / 2), wall: 10n ** 20n, sw: [1n, 100n] },
   { chain: 'ethereum', dex: 'pancakeswap', v: 3, id: A('d'), t0: T2, t1: USDC, fee: 2500, ts: 50, tick: tickOf(0.5), wall: 0n, k: 2n * 10n ** 8n, fp: FP_PCS },
   { chain: 'base', dex: 'uniswap', v: 3, id: A('e'), t0: T3, t1: BWETH, fee: 3000, ts: 60, tick: tickOf(4 / 2250), wall: 10n ** 23n, fp: 0x44 },
   { chain: 'base', dex: 'pancakeswap', v: 3, id: A('f'), t0: T3, t1: BWETH, fee: 500, ts: 10, tick: tickOf(4 / 2250), wall: 3n * 10n ** 22n, fp: FP_PCS, young: true },
@@ -75,7 +83,7 @@ const cutOf = (p, f) => {
 const wobble = (p, k) => BigInt(Math.floor(p.sp * Math.exp(k ? (k % 2 ? 0.01 : -0.01) : 0) * 2 ** 96));
 for (const p of pools) {
   let P = wobble(p, 1), fg = 0n;
-  const amt0 = BigInt(SWAP) * 10n ** BigInt(DEC[p.t0]), fee = BigInt(p.fee), steps = [], cuts = [];
+  const amt0 = amt0Of(p), fee = BigInt(p.fee), steps = [], cuts = [];
   for (let k = p.n - 1; k >= 0; k--) {
     const lessFee = (amt0 * (1000000n - fee)) / 1000000n, L = p.L;
     const n1 = L << 96n, den = n1 + lessFee * P, next = (n1 * P + den - 1n) / den; // getNextSqrtPriceFromAmount0RoundingUp
@@ -98,7 +106,7 @@ const listOf = (chain) => {
   const toks = [...new Set([...ps.flatMap((p) => [p.t0, p.t1]), ...quotes.filter((q) => q in DEC)])];
   return {
     t: Date.now(), chain, block: NET[chain].block - 1000, v3EventsComplete: false,
-    v3: ps.filter((p) => p.v === 3).map((p) => ({ id: p.id, dex: p.dex, t0: p.t0, t1: p.t1, fee: p.fee, tvl: p.tvl, aggReserveUsd: p.tvl * 0.98, aggVolumeUsd24h: p.n * SWAP * USD[p.t0], createdAt: created(p) })),
+    v3: ps.filter((p) => p.v === 3).map((p) => ({ id: p.id, dex: p.dex, t0: p.t0, t1: p.t1, fee: p.fee, tvl: p.tvl, aggReserveUsd: p.tvl * 0.98, aggVolumeUsd24h: p.n * swapOf(p) * USD[p.t0], createdAt: created(p) })),
     v4: ps.filter((p) => p.v === 4).map((p) => ({ id: p.id, dex: 'uniswap', t0: p.t0, t1: p.t1, fee: p.fee, tickSpacing: p.ts, hooks: ZERO, liquidity: String(p.L), aggReserveUsd: 2e6, aggVolumeUsd24h: null })),
     tokens: toks.map((a) => ({ address: a, decimals: DEC[a], symbol: SYM[a], usd: USD[a], quote: quotes.includes(a), rank: [T1, T2, T3, UNI].includes(a) ? 500 : null, firstPoolAt: NOW - 400 * 86400, cg: COIN[a] })),
     ...(WATCHED && chain === 'ethereum' ? { watch: { read: true, entries: [{ a: T4, c: 'ethereum' }], found: [{ a: T4, c: 'ethereum', kind: 'token', tokens: [T4], pools: [] }], extra: [T4] } } : {}),
@@ -110,7 +118,9 @@ fs.writeFileSync('out/pools-base.json', JSON.stringify(listOf('base')));
 const S = { bal: selector('balanceOf(address)'), ts: selector('getCurrentBlockTimestamp()'), fg0: selector('feeGrowthGlobal0X128()'), fg1: selector('feeGrowthGlobal1X128()'), fg4: selector('getFeeGrowthGlobals(bytes32)'), s0: selector('slot0()'), liq: selector('liquidity()'), bm3: selector('tickBitmap(int16)'), t3: selector('ticks(int24)'), s4: selector('getSlot0(bytes32)'), l4: selector('getLiquidity(bytes32)'), bm4: selector('getTickBitmap(bytes32,int16)'), t4: selector('getTickLiquidity(bytes32,int24)') };
 const BASE_FG = 10n ** 40n;
 const ageDays = (chain, tag) => Math.round((NOW - NET[chain].ts(parseInt(tag, 16))) / 86400);
-const sqrtX96 = (p, tag) => { const k = tag ? ageDays(p.chain, tag) : 0; return k === 0 ? p.sim.end : wobble(p, k); };
+const MIN_SQRT = 4295128740n; // just above v3's MIN_SQRT_RATIO: the pool's price at the lowest tick
+const offMarket = (p, k) => process.env.FAULT === 'off-market' && p.id === A('9') && k >= 3 && k <= 60;
+const sqrtX96 = (p, tag) => { const k = tag ? ageDays(p.chain, tag) : 0; return k === 0 ? p.sim.end : offMarket(p, k) ? MIN_SQRT : wobble(p, k); };
 function answer(chain, target, data, tag) {
   const t = target.toLowerCase(), sel = data.slice(0, 10), v4 = [S.s4, S.l4, S.bm4, S.t4, S.fg4].includes(sel), b = parseInt(tag, 16);
   // FAULT=deep-today: the nodes answer blocks over 90 days old with today's state (and timestamp)
@@ -129,7 +139,7 @@ function answer(chain, target, data, tag) {
   const arg = () => Number(BigInt.asIntN(256, BigInt('0x' + (v4 ? data.slice(74, 138) : data.slice(10, 74)))));
   const isNow = b === NOW_POOL(p);
   if (sel === S.fg0) return W(BASE_FG + (isNow ? p.sim.fg : 0n));
-  if (sel === S.fg1) return W(BASE_FG);
+  if (sel === S.fg1) return W(BASE_FG + (process.env.FAULT === 'off-market' && p.id === A('9') ? BigInt(400 - ageDays(chain, tag)) * ((10n ** 15n << 128n) / p.L) : 0n));
   if (sel === S.fg4) return W(BASE_FG + (isNow ? p.sim.fg : 0n)) + W(BASE_FG);
   if (sel === S.s0) return W(sqrtX96(p, tag)) + W(p.tick) + W(0) + W(1) + W(1) + W(p.fp ?? 0) + W(1);
   if (sel === S.s4) return W(sqrtX96(p, tag)) + W(p.tick) + W(0) + W(p.fee);
@@ -158,11 +168,11 @@ function swapsFor(chain, f) {
     for (let k = 0; k < p.n; k++) {
       const b = swapBlock(p, k);
       if (b < from || b > to) continue;
-      const amt0 = BigInt(SWAP) * 10n ** BigInt(DEC[p.t0]);
-      const amt1 = BigInt(Math.floor(SWAP * (USD[p.t0] / USD[p.t1]) * 10 ** DEC[p.t1]));
+      const amt0 = amt0Of(p);
+      const amt1 = BigInt(Math.floor(swapOf(p) * (USD[p.t0] / USD[p.t1]) * 10 ** DEC[p.t1]));
       const pcs = p.dex === 'pancakeswap';
       const data = v4 ? W(-amt0) + W(amt1) + W(p.sim.steps[k]) + W(p.L) + W(p.tick) + W(p.fee)
-        : W(amt0) + W(-amt1) + W(p.sim.steps[k]) + W(p.L) + W(p.tick) + (pcs ? W(process.env.FAULT === 'pcs-nibbles' ? (BigInt(SWAP) * 10n ** BigInt(DEC[p.t0]) * BigInt(p.fee) / 1000000n) * BigInt(p.fp % 65536) / 10000n : p.sim.cuts[k]) + W(0) : '');
+        : W(amt0) + W(-amt1) + W(p.sim.steps[k]) + W(p.L) + W(p.tick) + (pcs ? W(process.env.FAULT === 'pcs-nibbles' ? (amt0Of(p) * BigInt(p.fee) / 1000000n) * BigInt(p.fp % 65536) / 10000n : p.sim.cuts[k]) + W(0) : '');
       out.push({ address: v4 ? PM[chain] : p.id, topics: v4 ? [SWAP_TOPICS.v4, p.id, '0x' + W(7)] : [pcs ? SWAP_TOPICS.pcs3 : SWAP_TOPICS.v3, '0x' + W(7), '0x' + W(8)], data: '0x' + data, blockNumber: '0x' + b.toString(16), logIndex: '0x' + k.toString(16), transactionHash: txHash(p, k) });
     }
   }

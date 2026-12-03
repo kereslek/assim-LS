@@ -5,15 +5,18 @@ name: d1
 #   import  the history the loop keeps (the sealed history.json, opened here only) into D1: the rows D1 lacks or holds
 #           from a worse source, within the day's write budget; run it again to resume (idempotent)
 #   verify  row counts and date ranges; random pool-days of history.json against D1 (pass/fail counts)
+#   audit   the history's sanity gates on the archive (lib/sanity.mjs): rows holding a figure they refuse; read-only
+#   fix     null those fields (figure, source, rank) within the day's write budget: only on the owner's yes, once a pass of
+#           the gated scanner has rewritten history.json
 # Only resources named assim-ls* are ever created, read or changed. The secrets reach the step through env only; the
 # public log shows yes/no, counts, dates and category words: never the account, the token, a pool or an amount.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'check, setup, import or verify'
+        description: 'check, setup, import, verify, audit or fix'
         type: choice
-        options: [check, setup, import, verify]
+        options: [check, setup, import, verify, audit, fix]
         default: check
       sample:
         description: 'verify: how many random pool-days to cross-check (up to 2000)'
@@ -35,7 +38,7 @@ jobs:
       - name: D1 tests first (the SQL rules on SQLite, planted faults)
         run: node --test test/d1.test.mjs
       - name: Restore the sealed data (import and verify only; opened inside this job, never printed)
-        if: inputs.mode == 'import' || inputs.mode == 'verify'
+        if: inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix'
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/publish-data.mjs --restore
@@ -45,7 +48,7 @@ jobs:
           D1_SAMPLE: ${{ inputs.sample }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          LOCK_PASSPHRASE: ${{ (inputs.mode == 'import' || inputs.mode == 'verify') && secrets.LOCK_PASSPHRASE || '' }}
+          LOCK_PASSPHRASE: ${{ (inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix') && secrets.LOCK_PASSPHRASE || '' }}
         run: |
           set +x
           if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ]; then echo "d1 $MODE: secrets present: no"; exit 1; fi

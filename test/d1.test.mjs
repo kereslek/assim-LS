@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   DAY, HOUR, LIMITS, RANK, SCHEMA_FILE, D1Error, archivePools, categoryOf, d1Pass, dayRows, dayStatements, dayUpgrade, hourRows, hourStatements,
-  hourUpgrade, makeClient, migrate, parseMigrations, passLine, poolStatements, sqlNum, sqlStr, statements, sync,
+  hourUpgrade, makeClient, migrate, parseMigrations, passLine, poolStatements, sqlNum, sqlStr, statements, sync, sanityFix, dayOf,
 } from '../lib/d1.mjs';
 import { run as runJob } from '../scripts/d1.mjs';
 
@@ -487,4 +487,76 @@ test('compareDays: like with like: a consistent revaluation passes; a moved day-
   assert.equal(compareDays(pick, map(pick.map((r, i) => g(r, i ? 1.007 : 1.05, { at: i ? 1000 : 99000 }))), { now: NOW }).differ, 0); // two passes, two ratios
   assert.equal(compareDays(pick.map((r) => ({ ...r, valued: 1 })), map(pick.map((r) => g(r, 1.007))), { now: NOW }).behind, 3); // the next sweep takes the close
   assert.equal(compareDays(pick, new Map(), { now: NOW }).missing, 3);
+});
+
+// ---- the history's sanity gates on the archive (lib/sanity.mjs; scripts/d1.mjs audit and fix, 3 Dec 2026) -----------------
+test('the sanity gates: dayRows never sends a figure the gates refuse (a history written before them included); hourRows nulls an absurd hour', () => {
+  const hp = hpOf({ days: 5, src: 'x' });
+  hp.y[2][1] = 6.8e42; hp.yt[2][0] = 2e46; hp.yv[3][0] = -5; hp.h[5][3] = 1e15; // the old writer's figures at an off-market price
+  const rows = dayRows(P1, hp, 0.003);
+  assert.deepEqual([rows[2].fees_usd, rows[2].fees_rank, rows[2].fees_src, rows[2].tvl_usd, rows[2].tvl_rank], [null, 0, null, null, 0]);
+  assert.deepEqual([rows[3].volume_usd, rows[3].volume_rank], [null, 0]);
+  assert.deepEqual(rows[0], dayRows(P1, hpOf({ days: 5, src: 'x' }), 0.003)[0], 'a sane day exactly as before');
+  assert.equal(hp.y[2][1], 6.8e42, 'the history object itself is never changed');
+  const hr = hourRows(1, hp);
+  assert.deepEqual([hr[5].fees_usd, hr[5].fees_rank], [null, 0]);
+  assert.equal(hr[6].fees_usd, hp.h[6][3]);
+});
+
+test('audit and fix: rows written before the gates are counted, then nulled within the budget; the sweep never brings them back; counts only', noSql, async () => {
+  const f = await ready(), c = f.client(), out = [];
+  const job = (mode, o = {}) => runJob(mode, { env: ENV, fetchImpl: f.fetchImpl, say: (s) => out.push(`${mode}: ${s}`), now: NOW, ...o });
+  // the archive as an old writer left it: P1's day 2 at about 1e42 USD of fees and 1e46 of TVL, its day 3's counters far above
+  // the volume, its day 4's fees 13× its TVL, an hour at 1e15; P2 sane. Each rule is counted on its own (day 2's fees are also
+  // far above its volume); fix applies them in the gates' order, so a field is nulled once
+  const clean = { [P1]: hpOf({ days: 6, src: 'x', fees: 2 }), [P2]: hpOf({ days: 6, src: 's' }) }; // P1's counters' days within 4× its volume × 0.3%
+  const ps = archivePools(clean, live, []);
+  for (const s of poolStatements(ps.map((p) => p.meta), nowS)) f.db.prepare(s.sql).run();
+  const rows = ps.flatMap((p) => dayRows(p.id, p.hp, p.rate, null, p.dyn));
+  const r1 = rows.filter((r) => r.pool_id === P1);
+  Object.assign(r1[2], { fees_usd: 6.8e42, tvl_usd: 2e46 });
+  Object.assign(r1[3], { fees_usd: 1000, volume_usd: 10000 });
+  Object.assign(r1[4], { fees_usd: 20000, volume_usd: 1e7, tvl_usd: 1500 });
+  for (const s of dayStatements(rows, nowS)) f.db.prepare(s.sql).run();
+  await sync(c, 'db-1', { history: clean, live, now: NOW, sweep: false });
+  const key = one(f, `SELECT pool_key k FROM pools WHERE pool_id = '${P1}'`).k;
+  f.db.prepare(`UPDATE pool_hour SET fees_usd = 1e15 WHERE pool_key = ${key} AND hour = (SELECT MAX(hour) FROM pool_hour WHERE pool_key = ${key})`).run();
+  // the gated history.json a pass of the new scanner wrote: day 2 at the edge (its counters' day refused, the estimate in its
+  // place; its TVL refused 'px') and day 5's TVL refused 'px' (D1 holds the figure the old pass read there)
+  const day2 = D0 + 2 * DAY, day5 = D0 + 5 * DAY, P1h = clean[P1];
+  const gated = { ...clean, [P1]: { ...P1h, y: P1h.y.map((r, i) => (i === 2 ? [r[0], 3.006, 'e'] : r)), yt: P1h.yt.map((r, i) => (i === 2 || i === 5 ? [null, null] : r)), yq: { f: [], v: [], t: [[day2, 'px'], [day5, 'px']] } } };
+  const load = async () => ({ history: gated, live, exclude: [] });
+  const before = all(f, 'SELECT * FROM pool_day ORDER BY pool_id, day_utc');
+  assert.equal(await job('audit', { load }), 0);
+  assert.deepEqual(all(f, 'SELECT * FROM pool_day ORDER BY pool_id, day_utc'), before, 'audit writes nothing');
+  const audit = out.filter((l) => l.startsWith('audit: '));
+  for (const l of ['fees above $50B: 1 rows in 1 pools', 'TVL above $50B: 1 rows in 1 pools', 'volume above $50B: 0 rows in 0 pools', 'counters far above the volume: 2 rows in 1 pools',
+    'fees above 10× the TVL: 1 rows in 1 pools', 'hour fees above $50B: 1 rows in 1 pools', 'audit only: nothing written']) assert.ok(audit.includes(`audit: ${l}`), audit.join('\n'));
+  assert.ok(audit.some((l) => /refused by the gated history\.json: \d+ pool-day fields asked, D1 holds a figure in 2 \(fees 0, volume 0, TVL 2\) in 1 pools$/.test(l)), audit.join('\n'));
+  // a budget too small: nothing past it is written
+  const small = await sanityFix(c, 'db-1', { write: true, now: NOW, budget: 0 });
+  assert.equal(small.cut, 'budget'); assert.equal(small.written, 0);
+  assert.equal(await job('fix', { load }), 0);
+  const d = (i) => one(f, `SELECT * FROM pool_day WHERE pool_id = '${P1}' AND day_utc = '${dayOf(D0 + i * DAY)}'`);
+  assert.deepEqual([d(2).fees_usd, d(2).fees_src, d(2).fees_rank, d(2).tvl_usd, d(2).tvl_rank, d(2).revisions], [null, null, 0, null, 0, 2], 'a revision a field nulled');
+  assert.equal(d(2).volume_usd, r1[2].volume_usd, 'only the refused fields');
+  assert.deepEqual([d(3).fees_usd, d(3).fees_rank, d(3).volume_usd], [null, 0, 10000]);
+  assert.deepEqual([d(4).fees_usd, d(4).tvl_usd], [null, null]);
+  assert.deepEqual([d(5).tvl_usd, d(5).tvl_rank, d(5).fees_usd], [null, 0, r1[5].fees_usd]);
+  assert.equal(one(f, 'SELECT COUNT(*) n FROM pool_hour WHERE fees_usd > 5e10').n, 0);
+  assert.deepEqual(all(f, `SELECT * FROM pool_day WHERE pool_id = '${P2}' ORDER BY day_utc`), before.filter((r) => r.pool_id === P2), 'a sane pool untouched');
+  assert.ok(out.includes('fix: written 6 rows; done'), out.join('\n'));
+  assert.ok(one(f, `SELECT n FROM meta WHERE k = 'w:${dayOf(NOW)}'`).n >= 6, 'counted in the day\'s write budget');
+  assert.equal(await job('fix', { load }), 0);
+  assert.ok(out.at(-1).startsWith('fix: written 0 rows'), 'idempotent');
+  // the gated history's own sweep (the loop's, after the pin) leaves the refused days null
+  await sync(c, 'db-1', { history: gated, live, now: NOW + DAY, sweep: true });
+  assert.deepEqual([d(2).fees_usd, d(2).fees_src, d(2).tvl_usd, d(5).tvl_usd], [3.006, 'e', null, null], 'the estimate fills the refused day; the refused TVL stays null');
+  // an old history.json once more (an import over a data branch not rewritten yet): the sweep's own gate keeps a figure no
+  // market could produce out (a 'px' day only the gated history knows: the loop's sweep uses that)
+  const old = { ...clean, [P1]: { ...clean[P1], y: clean[P1].y.map((r, i) => (i === 2 ? [r[0], 6.8e42, 'x'] : r)), yt: clean[P1].yt.map((r, i) => (i === 2 ? [2e46, 'b'] : r)) } };
+  await sync(c, 'db-1', { history: old, live, now: NOW + 2 * DAY, sweep: true });
+  assert.deepEqual([d(2).fees_usd, d(2).tvl_usd], [3.006, null], 'never back');
+  const text = out.join('\n');
+  assert.ok(!text.includes(ACCT) && !text.includes(TOKEN) && !/0x[0-9a-f]/i.test(text) && !/6\.8e|1e15|20,?000/.test(text), 'counts only');
 });

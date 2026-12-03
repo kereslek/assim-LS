@@ -4,11 +4,16 @@
 //   node scripts/d1.mjs import   the sweep over the restored history.json (publish-data --restore first): every pool's days
 //                                and settled hours D1 lacks or holds from a worse source, within the day's write budget
 //   node scripts/d1.mjs verify   row counts and date ranges per table; N random pool-days of history.json against D1
-// Needs CF_ACCOUNT_ID and CF_API_TOKEN (and LOCK_PASSPHRASE for import and verify). Prints yes/no, counts, dates and
-// category words only: never the account, the token, the database id, a pool, an amount or an API message.
+//   node scripts/d1.mjs audit    the history's sanity gates (lib/sanity.mjs) on the archive: how many rows hold a figure the
+//                                gates refuse (above $50B, the counters far above the volume, fees above 10× the TVL, and
+//                                with the restored history.json the days it refuses); read-only
+//   node scripts/d1.mjs fix      the same, nulling those fields (figure, source, rank) within the day's write budget; run
+//                                only on the owner's yes, after a pass of the gated scanner rewrote history.json
+// Needs CF_ACCOUNT_ID and CF_API_TOKEN (and LOCK_PASSPHRASE for import, verify, audit and fix). Prints yes/no, counts, dates
+// and category words only: never the account, the token, the database id, a pool, an amount or an API message.
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync } from '../lib/d1.mjs';
+import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines } from '../lib/d1.mjs';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const hourText = (h) => (h == null ? '—' : new Date(Number(h) * HOUR).toISOString().slice(0, 13) + ':00Z');
@@ -84,7 +89,7 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     const held = new Set((await c.raw(db, 'SELECT pool_id FROM pool_day GROUP BY pool_id')).rows.map((x) => x[0]));
     const ps = archivePools(m.history, m.live, m.exclude, m.gt);
     say(`coverage: D1 holds days of ${fmt(ps.filter((p) => held.has(p.id)).length)} of the ${fmt(ps.length)} pools in history.json${ps.every((p) => held.has(p.id)) ? '' : ' (the import resumes with its next run or the loop\'s daily sweep)'}`);
-    const cand = ps.filter((p) => held.has(p.id)).flatMap((p) => dayRows(p.id, p.hp, p.rate, p.valuedAt)).filter((r) => Date.parse(r.day_utc) < cutoff);
+    const cand = ps.filter((p) => held.has(p.id)).flatMap((p) => dayRows(p.id, p.hp, p.rate, p.valuedAt, p.dyn)).filter((r) => Date.parse(r.day_utc) < cutoff);
     for (let i = cand.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [cand[i], cand[j]] = [cand[j], cand[i]]; }
     const pick = cand.slice(0, sample), got = new Map();
     for (let i = 0; i < pick.length; i += 50) {
@@ -102,7 +107,18 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     say(ok ? 'PASS' : 'FAIL');
     return ok ? 0 : 1;
   }
-  say('mode is check, setup, import or verify: no');
+  if (mode === 'audit' || mode === 'fix') {
+    const db = await dbOf(c, say);
+    if (!db) return 1;
+    let m = null;
+    try { m = await load(); } catch (e) { say(`history.json: ${e instanceof D1Error ? e.category : 'unread'} (the SQL rules only)`); }
+    const pools = m ? archivePools(m.history, m.live, m.exclude, m.gt) : null;
+    const write = mode === 'fix';
+    const r = await sanityFix(c, db, { pools, write, now });
+    for (const l of sanityLines(r, { write })) say(l);
+    return write && r.cut ? 1 : 0;
+  }
+  say('mode is check, setup, import, verify, audit or fix: no');
   return 1;
 }
 

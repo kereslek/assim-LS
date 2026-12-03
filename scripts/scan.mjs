@@ -46,6 +46,7 @@ import { allWindows, gemWarnings, isHooked } from '../lib/windows.mjs';
 import { buildPairs } from '../lib/pairs.mjs';
 import { historyRows } from '../lib/charts.mjs';
 import { feeSpikes } from '../lib/spikes.mjs';
+import { marketBook, gatePool, emptyTally, addTally, gateLine } from '../lib/sanity.mjs';
 import { CHAINS, CHAIN_IDS, timeOfBlock, blockAtTime, blocksBack, ageOfBlocksBack, chainOn } from '../lib/chains.mjs';
 import { classifySwaps, retailShare, driftCorr, routingShare, sendersOf, txSample, dailyFlow, nextFlowDaily, FLOWQ } from '../lib/flowq.mjs';
 import { routerName } from '../lib/routers.mjs';
@@ -1076,13 +1077,19 @@ async function writeOutputs() {
     } catch (e) { console.error(e); return { chain: X.CH.id, broke: errWord(e), changed: false }; }
   }))) : [];
   const exChanged = exRuns.some((r) => r.changed);
+  // The history's sanity gates (lib/sanity.mjs, the owner's "audit all these figures", 3 Dec 2026): an exact day or a TVL
+  // reading is valued through the pool's own price at its end, which counts only within 10% of the market that day (rule
+  // 12). The market each day: the candle closes of the deepest pools holding each token as GeckoTerminal's base token.
+  const mktPool = (p) => ({ id: p.id, chain: p.chain, t0: p.t0, t1: p.t1, tvl: p.tvl ?? p.mapUsd ?? 0, weth: p.X.WETH });
+  const mktBook = marketBook(mapped.map(mktPool), gtCache);
+  const gateOf = (p, t0, t1) => { const P = mktPool(p); return { mkt: (t) => mktBook.pxOn(P, t), quotes: { q0: p.X.quoteAddrs.has(p.t0), q1: p.X.quoteAddrs.has(p.t1), usd0: t0.usd ?? null, usd1: t1.usd ?? null } }; };
   const fyOf = new Map();
   for (const p of mapped) {
     const s2 = snaps2.get(p.id), t0 = p.X.tok.get(p.t0) || {}, t1 = p.X.tok.get(p.t1) || {};
     if (!s2) continue;
     const x = out.find((o) => o.id === p.id), rate = x.feeTier && x.lpKeeps ? x.feeTier * x.lpKeeps : null;
     fyOf.set(p.id, feeYear({ series: s2, gt: gtCache.get(p.id) ?? null, sx: sxCache.p.get(p.id) ?? null, now: passT, reachMs: isNum(p.X.CH.archiveDays) ? p.X.CH.archiveDays * DAY : null,
-      pool: { d0: t0.decimals, d1: t1.decimals, rate, dyn: !!x.dynamicFee, usd0: t0.usd ?? null, usd1: t1.usd ?? null, pxNow: x.price ?? null, createdAt: x.createdAt } }));
+      pool: { d0: t0.decimals, d1: t1.decimals, rate, dyn: !!x.dynamicFee, usd0: t0.usd ?? null, usd1: t1.usd ?? null, pxNow: x.price ?? null, createdAt: x.createdAt }, gate: gateOf(p, t0, t1) }));
   }
   if (exRuns.length) {
     const ef = exactLine(exRuns, { xs: [...fyOf.values()].flatMap((f) => f.xs), sDays: [...fyOf.values()].reduce((a, f) => a + f.yp.sw, 0) });
@@ -1143,6 +1150,7 @@ async function writeOutputs() {
   let histWritten = false, histPools = null;
   const fh = { pools: 0, exact: 0, est: 0, rows: 0, xc: [], xcPools: 0, aged: 0, full: 0, left: 0, spikes: 0, backed: 0, bySwaps: 0, uPools: 0 };
   const tvTot = { pools: 0, days: 0, b: 0, r: 0, m: 0, gone: 0, goneV4: 0, goneReach: 0, open: 0, vs: 0, vg: 0, vNull: 0, vx: [], tl: [] };
+  const gT = emptyTally();
   if (snapsOk && (changed || exChanged || tvChanged || !fs.existsSync(`${store.outDir}/history.json`))) {
     // history.json's charts (lib/charts.mjs): 14 days hourly, 90 days daily, nothing before a pool existed
     // plus y, up to a year of daily LP fees (lib/feehist.mjs): exact from the fee counters, estimated from the day
@@ -1153,22 +1161,28 @@ async function writeOutputs() {
       if (!s2) continue;
       const x = out.find((o) => o.id === p.id), rate = x.feeTier && x.lpKeeps ? x.feeTier * x.lpKeeps : null;
       const fy = fyOf.get(p.id);
-      const hr = historyRows(windowSeries(s2), { d0: t0.decimals, d1: t1.decimals, usd0: t0.usd, usd1: t1.usd, rate });
-      // a day 20× its 30-day median or more stands only with the day's swaps or volume behind it; else it is listed
-      // in u (unconfirmed), which the page marks (lib/spikes.mjs)
-      const sp = feeSpikes({ d: hr.d, y: fy.y, gt: gtCache.get(p.id) ?? null, rate, su: fy.su });
-      fh.spikes += sp.spikes; fh.backed += sp.backedN; fh.bySwaps += sp.bySwaps; if (sp.u) fh.uPools++;
-      // yv and yt (lib/tvlhist.mjs): the day's volume and TVL, aligned to the y rows, valued as the fee days are
+      const hr0 = historyRows(windowSeries(s2), { d0: t0.decimals, d1: t1.decimals, usd0: t0.usd, usd1: t1.usd, rate });
+      // yv and yt (lib/tvlhist.mjs): the day's volume and TVL, aligned to the y rows, valued as the fee days are, each
+      // figure through the sanity gates as the fee days' are
       const reachMs = isNum(p.X.CH.archiveDays) ? p.X.CH.archiveDays * DAY : null;
       const vt = volTvlYear({ y: fy.y, gt: gtCache.get(p.id) ?? null, sx: sxCache.p.get(p.id) ?? null, tv: tvCache.get(p.id) ?? null, now: passT, reachMs,
-        pool: { v: p.v, d0: t0.decimals, d1: t1.decimals, usd0: t0.usd ?? null, usd1: t1.usd ?? null, pxNow: x.price ?? null } });
-      hp[p.id] = { ...hr, y: fy.y, yp: fy.yp, yv: vt.yv, yt: vt.yt, yvp: vt.yvp, ytp: vt.ytp, ...(sp.u ? { u: sp.u } : {}) };
-      tvTot.pools++; tvTot.days += fy.y.length; tvTot.b += vt.ytp.b; tvTot.r += vt.ytp.r; tvTot.m += vt.ytp.m; tvTot.gone += vt.gone; tvTot.open += vt.open;
+        pool: { v: p.v, d0: t0.decimals, d1: t1.decimals, usd0: t0.usd ?? null, usd1: t1.usd ?? null, pxNow: x.price ?? null }, gate: gateOf(p, t0, t1) });
+      // then the cross gates (the counters' day against its volume, the fees against the end TVL) and the chart rows'
+      // caps (lib/sanity.mjs): a refused figure is null, its reason in yq; the counts are taken from the rows that stand
+      const g = gatePool({ fy, vt, hr: hr0, rate, dyn: !!x.dynamicFee });
+      addTally(gT, g);
+      const hr = { ...hr0, d: g.d, h: g.h };
+      // a day 20× its 30-day median or more stands only with the day's swaps or volume behind it; else it is listed
+      // in u (unconfirmed), which the page marks (lib/spikes.mjs)
+      const sp = feeSpikes({ d: hr.d, y: g.y, gt: gtCache.get(p.id) ?? null, rate, su: g.su });
+      fh.spikes += sp.spikes; fh.backed += sp.backedN; fh.bySwaps += sp.bySwaps; if (sp.u) fh.uPools++;
+      hp[p.id] = { ...hr, y: g.y, yp: g.yp, yv: g.yv, yt: g.yt, yvp: g.yvp, ytp: g.ytp, ...(sp.u ? { u: sp.u } : {}), ...(g.yq ? { yq: g.yq } : {}) };
+      tvTot.pools++; tvTot.days += g.y.length; tvTot.b += g.ytp.b; tvTot.r += g.ytp.r; tvTot.m += g.ytp.m; tvTot.gone += vt.gone; tvTot.open += vt.open;
       if (p.v === 4) tvTot.goneV4 += vt.gone; else tvTot.goneReach += vt.gone;
-      tvTot.vs += vt.yvp.s; tvTot.vg += vt.yvp.g; tvTot.vNull += fy.y.length - vt.yvp.s - vt.yvp.g; tvTot.vx.push(...vt.vx);
-      if (p.v === 3 && vt.last != null && p.tvl > 0) tvTot.tl.push(vt.last / p.tvl);
-      fh.pools++; fh.exact += fy.yp.exact; fh.est += fy.yp.est; fh.rows += fy.y.length; fh.xc.push(...fy.xc); if (fy.xc.length) fh.xcPools++;
-      if (fy.yp.age != null) { fh.aged++; fh.left += fy.yp.age - fy.yp.exact; if (fy.yp.exact === fy.yp.age) fh.full++; }
+      tvTot.vs += g.yvp.s; tvTot.vg += g.yvp.g; tvTot.vNull += g.y.length - g.yvp.s - g.yvp.g; tvTot.vx.push(...vt.vx);
+      if (p.v === 3 && g.last != null && p.tvl > 0) tvTot.tl.push(g.last / p.tvl);
+      fh.pools++; fh.exact += g.yp.exact; fh.est += g.yp.est; fh.rows += g.y.length; fh.xc.push(...fy.xc); if (fy.xc.length) fh.xcPools++;
+      if (g.yp.age != null) { fh.aged++; fh.left += g.yp.age - g.yp.exact; if (g.yp.exact === g.yp.age) fh.full++; }
     }
     let ph = null;
     try { ph = store.get('history.json'); } catch { ph = null; }
@@ -1197,6 +1211,10 @@ async function writeOutputs() {
     pub(`tvl history: ${tl.tvl}`);
     say(tl.volOk, 'volume history', tl.vol);
     pub(`volume history: ${tl.vol}`);
+    // the sanity gates (lib/sanity.mjs) in the public log: counts only (never a pool, an amount or a token)
+    const gl = gateLine(gT);
+    say(true, 'history gates', gl);
+    pub(`history gates: ${gl}`);
   }
   say(snapsOk ? true : false, 'sealed outputs', `live.json written with ${out.length} pools; history.json ${histWritten ? 'written' : 'kept (no new hourly row)'}; snapshots ${snapsOk ? (changed ? 'updated' : 'unchanged') : 'stored copy did not open: left as it was'}`);
   // the permanent archive in Cloudflare D1 (lib/d1.mjs, docs/DATA.md "D1 archive"): history.json's market rows, after every
