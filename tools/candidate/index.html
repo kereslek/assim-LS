@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-e9RaSJlXYydXhgA3Xf3x+iELzSfPjxuqZ5ytmQtK9hw='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-G0ms3P0zj/D2Gkhi/YMUeaIyXnCffSHG3UNN0EkwFl8='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -7513,7 +7513,7 @@ function hsMarks2(v, i) {
     if (!mk) continue;
     if (!s) { mk.hidden = true; continue; }
     const Ht = +s.getAttribute('height') || 0;
-    mk.hidden = false; mk.style.left = x; mk.style.top = (box.offsetTop + HS_PT) + 'px'; mk.style.height = Math.max(0, Ht - HS_PT - 1) + 'px';
+    mk.hidden = false; mk.style.left = x; mk.style.top = (box.offsetTop + HS_PT + 2) + 'px'; mk.style.height = Math.max(0, Ht - HS_PT - 3) + 'px'; // clear of the title's tap box above the plot
   }
   const ax = v.st.querySelector('[data-svg="ax"]');
   if (ax && v.rows.length) ax.innerHTML = hsAxis(v.rows, v.Wd, i);

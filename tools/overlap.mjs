@@ -273,6 +273,14 @@ export const MARK_LINES = (opts = {}) => {
   if (!st) return { n: 0, bad: [] };
   const box = (e) => e.getBoundingClientRect(), on = (e) => e.getClientRects().length > 0 && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden';
   const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.25 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1; // a line is 1 px wide
+  // a button as drawn: its box when it paints one (a background or a border), else its text's lines (a title's word keeps a 44 px
+  // tap box that reaches into the plot under it, unseen)
+  const paint = (b) => {
+    const cs = getComputedStyle(b), solid = (c) => c && c !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(c);
+    if (solid(cs.backgroundColor) || cs.backgroundImage !== 'none' || parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0) return [box(b)];
+    const rg = document.createRange(); rg.selectNodeContents(b);
+    return [...rg.getClientRects()].filter((x) => x.width > 0.5 && x.height > 0.5);
+  };
   const thin = (e) => { const cs = getComputedStyle(e), r = box(e); return cs.position === 'absolute' && r.width <= 3 && r.height >= 12; };
   const lines = [...st.querySelectorAll('*')].filter((e) => !e.closest('svg') && on(e) && thin(e));
   const bad = [];
@@ -280,7 +288,7 @@ export const MARK_LINES = (opts = {}) => {
     const r = box(l), own = l.closest('.hs-ch');
     const pad = (x) => ({ left: x.left - 0.5, right: x.right + 0.5, top: x.top, bottom: x.bottom });
     for (const t of st.querySelectorAll('.hs-ct')) if (on(t) && hit(r, box(t))) bad.push({ kind: 'title' });
-    for (const b of st.querySelectorAll('button, [role="button"]')) if (on(b) && hit(r, box(b))) bad.push({ kind: 'button' });
+    for (const b of st.querySelectorAll('button, [role="button"]')) if (on(b) && paint(b).some((x) => hit(r, x))) bad.push({ kind: 'button', what: b.dataset.act || String(b.className).split(' ')[0] });
     for (const c of st.querySelectorAll('.hs-ch')) { const s = c.querySelector('.hs-svg'); if (c !== own && s && on(s) && hit(r, pad(box(s)))) bad.push({ kind: 'chart' }); }
     const ax = st.querySelector('.hs-ax'); if (ax && on(ax) && hit(r, box(ax))) bad.push({ kind: 'axis' });
   }

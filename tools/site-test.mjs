@@ -8093,7 +8093,7 @@ async function testLines(browser) {
     }
     const bad = res.filter((x) => x.m.bad.length);
     ok(`lines ${tag}: History's day marker never crosses a chart title, a button, the date axis or another chart (${res.length} days picked, ${res.reduce((a, x) => a + x.m.n, 0)} lines)`, res.length === 9 && bad.length === 0,
-      JSON.stringify(bad.slice(0, 2).map((x) => ({ R: x.R, kinds: [...new Set(x.m.bad.map((b) => b.kind))] }))));
+      JSON.stringify(bad.slice(0, 2).map((x) => ({ R: x.R, kinds: [...new Set(x.m.bad.map((b) => b.kind + (b.what ? ' ' + b.what : '')))] }))));
     const off = res.filter((x) => !(x.s.mk === 4 && x.s.inside && x.s.oneX <= 1 && x.s.cur));
     ok(`lines ${tag}: on the day picked, a thin marker inside each of the four plots, all on one x`, off.length === 0, JSON.stringify(off.slice(0, 2).map((x) => ({ R: x.R, ...x.s }))));
     const ax = res.filter((x) => !(x.s.axis && x.s.card.includes(x.s.axis) && x.s.axisDx <= 1.5));
