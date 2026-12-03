@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-ebrH2pvz84bEHju3L8znhjKP0fmH3MV7bwq9SmkNQ/g='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-G0ms3P0zj/D2Gkhi/YMUeaIyXnCffSHG3UNN0EkwFl8='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -1307,7 +1307,7 @@ html.m3d .ws-card{background:linear-gradient(180deg,#0E3E42 0%,#0C3438 50%) #0C3
 .hs-chip .sq{width:9px;height:9px;border-radius:2px;background:var(--c)}
 .hs-chip[aria-pressed="true"]>span{border-color:var(--c,var(--accent2));color:var(--fg);background:color-mix(in srgb,var(--c,#16C784) 22%,transparent)}
 .hs-chip:focus-visible{outline:none}.hs-chip:focus-visible>span{outline:2px solid var(--accent);outline-offset:2px}
-.hs-card{position:sticky;top:-12px;z-index:3;margin:0 -2px;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--head);display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;min-height:58px;box-shadow:0 8px 16px -12px rgba(0,0,0,.8)}
+.hs-card{position:relative;margin:0 -2px;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--head);display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;min-height:58px;box-shadow:0 8px 16px -12px rgba(0,0,0,.8)}
 html.m3d .hs-card{background:#0F4246}
 .hs-dd{font:700 12px/1.3 var(--mono);color:var(--fg);min-width:96px}
 .hs-dd small{display:block;font:500 10px/1.3 var(--mono);color:var(--muted)}
@@ -1332,12 +1332,19 @@ html.m3d .hs-card{background:#0F4246}
 .hs svg text,.ln svg text{font:500 10px var(--mono);fill:var(--muted)}
 .hs svg .grid{stroke:var(--grid)}
 .hs-ax{height:22px}
-.hs-x{position:absolute;top:6px;bottom:22px;width:0;margin-left:-.5px;border-left:1px solid rgba(230,237,243,.75);pointer-events:none;z-index:2} /* v0.6.2: centred on its day's bar */
+/* v0.8.5 (the owner, 3 Dec 2026: "a huge orange column … overlaps multiple charts"): the day picked is a thin line inside each
+   chart's plot only, centred on its day's bar; never across a title, a button or the gaps between the charts */
+.hs-mk{position:absolute;width:0;margin-left:-.5px;border-left:1px solid rgba(230,237,243,.42);pointer-events:none;z-index:1}
+.hs-ax .hs-axs{fill:var(--fg);font-weight:700}
+.hs-ax .hs-axt{stroke:var(--muted);stroke-width:1}
+.hs-ax .hs-axt.s{stroke:var(--fg)}
 .hs-leg i.pt{background:repeating-linear-gradient(45deg,rgba(139,150,163,.55) 0 2px,transparent 2px 5px);border:1px solid rgba(230,237,243,.45)}
 .hs-dv b.pt,.hst td.pt{color:var(--fg2)}
 .hs-dv.pt .q{white-space:normal;text-overflow:clip} /* a partial day says which tiers in full: "3 of 4 tiers · 0.30% v4 not recorded" */
-html.m3d .hs-x{border-left-color:rgba(255,181,71,.9)}
-.hs-x[hidden]{display:none}
+html.m3d .hs-mk{border-left-color:rgba(255,181,71,.5)}
+.hs-mk[hidden]{display:none}
+.hs-leg i.mk{width:0;height:11px;border-radius:0;border-left:1px solid rgba(230,237,243,.6);margin:0 6px 0 4px}
+html.m3d .hs-leg i.mk{border-left-color:rgba(255,181,71,.75)}
 .hs-sel{position:absolute;top:6px;bottom:22px;background:rgba(94,230,200,.14);border-left:1px solid var(--accent2);border-right:1px solid var(--accent2);pointer-events:none;z-index:1}
 .hs-note{font:500 11px/1.4 var(--sans);color:var(--muted)}
 .hs-note b{color:var(--fg2)}
@@ -1453,7 +1460,7 @@ table.hst{width:100%;border-collapse:collapse;font:500 11.5px/1.3 var(--mono);fo
   .ws-rail{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ws .ws-liqtab .liq{height:clamp(240px,50vh,420px)}
   .ws .liq{height:clamp(200px,40vh,320px)}
-  .hs-card{gap:4px 12px;padding:6px 8px;top:-12px}
+  .hs-card{gap:4px 12px;padding:6px 8px}
   .hs-dd{min-width:0;flex:1 1 100%}
   .hs-dv b{font-size:13px}
   .hs-dc{margin-left:0}
@@ -2541,7 +2548,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.8.4';
+const BUILD = 'v0.8.5';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -2693,8 +2700,14 @@ addEventListener('error', (e) => { if (e && e.target && e.target !== window) ret
 addEventListener('unhandledrejection', (e) => { const r = e && e.reason; ebNote(r, null, r && typeof r === 'object' && typeof r.name === 'string' ? null : 'Rejection'); });
 const full = (t) => (isNum(t) ? fFull.format(t).replace(',', '') : DASH);
 const dmhm = (t) => (isNum(t) ? (Date.now() - t < 20 * H ? hm(t) : dm(t) + ' ' + hm(t)) : DASH);
+// v0.8.5 (the owner, 3 Dec 2026: "$$1.8360000000000002e+24B" over History's fee chart, "$3e+26B" on its TVL axis): every money,
+// percent and count text goes through these formatters, axes included. Never an exponent, float noise or a doubled sign; money
+// in K, M, B and T; a value past any pool's (a raw token amount read as dollars: $1,000T and up, a rate of 10,000,000% and up, a
+// count of a quadrillion) reads "off the scale", a non-finite one "—": never a number
+const OFF_SCALE = 'off the scale', USD_MAX = 999.5e12, PCT_MAX = 1e5, INT_MAX = 1e15;
 function pct(x, o = {}) {
   if (!isNum(x)) return DASH;
+  if (Math.abs(x) >= PCT_MAX) return OFF_SCALE;
   const v = x * 100, a = Math.abs(v);
   const d = o.dp != null ? o.dp : a >= 9.95 ? 0 : a >= 0.095 ? 1 : 2;
   const s = a.toFixed(d), zero = Number(s) === 0;
@@ -2704,17 +2717,20 @@ function pct(x, o = {}) {
 function usd(x, o = {}) {
   if (!isNum(x)) return DASH;
   const a = Math.abs(x);
+  if (a >= USD_MAX) return OFF_SCALE;
   let s;
-  if (a >= 999.5e6) s = (a / 1e9).toFixed(a >= 9.95e9 ? 0 : 1) + 'B';
+  if (a >= 999.5e9) s = (a / 1e12).toFixed(a >= 9.95e12 ? 0 : 1) + 'T';
+  else if (a >= 999.5e6) s = (a / 1e9).toFixed(a >= 9.95e9 ? 0 : 1) + 'B';
   else if (a >= 999.5e3) s = (a / 1e6).toFixed(a >= 9.95e6 ? 0 : 1) + 'M';
   else if (a >= 9995) s = Math.round(a / 1e3) + 'K';
   else if (a >= 999.5) s = (a / 1e3).toFixed(1) + 'K';
   else if (a >= 9.995) s = String(Math.round(a));
   else s = a.toFixed(2);
-  const zero = Number(s.replace(/[KMB]$/, '')) === 0;
+  const zero = Number(s.replace(/[KMBT]$/, '')) === 0;
   return (x < 0 && !zero ? MINUS : o.sign && x > 0 && !zero ? '+' : '') + '$' + s;
 }
-const int = (n) => (isNum(n) ? Math.round(n).toLocaleString('en-US') : DASH);
+const int = (n) => (isNum(n) ? (Math.abs(n) >= INT_MAX ? OFF_SCALE : Math.round(n).toLocaleString('en-US')) : DASH);
+const usd2 = (x) => (!isNum(x) ? DASH : Math.abs(x) >= USD_MAX ? OFF_SCALE : '$' + x.toFixed(2)); // v0.8.5: $12.34 (fees per $1,000), never $1e+21
 // "$ per day at the ticket" (v0.4.7): next to every APR the page shows, one formatter. perDay = APR × ticket ÷ 365, the
 // ticket from live.json; aprPd() is the APR with its $/day (data-apr carries the rate for the tests).
 const ticketUsd = () => (notOwner() ? GUEST_TICKET : S.live && isNum(S.live.ticket) && S.live.ticket > 0 ? S.live.ticket : null); // v0.7.0: a guest's is a public example
@@ -2804,18 +2820,20 @@ function aprRoll() {
   put(0); ROLL.raf = requestAnimationFrame(frame);
 }
 function aprRollReset() { if (ROLL.raf) cancelAnimationFrame(ROLL.raf); ROLL.raf = 0; ROLL.sig = null; ROLL.last = {}; }
-const usdFull = (x) => (isNum(x) ? '$' + int(x) : DASH); // the ticket reads "$1,000", never "$1.0K"
-const times = (x) => (isNum(x) ? x.toFixed(2) + '×' : DASH);
+const usdFull = (x) => (isNum(x) ? (Math.abs(x) >= INT_MAX ? OFF_SCALE : '$' + int(x)) : DASH); // the ticket reads "$1,000", never "$1.0K"
+const times = (x) => (isNum(x) ? (Math.abs(x) >= INT_MAX ? OFF_SCALE : x.toFixed(2) + '×') : DASH);
 const rangeTxt = (r) => (isNum(r) ? '±' + (r >= 0.0995 ? Math.round(r * 100) : +(r * 100).toFixed(1)) + '%' : DASH);
 const feeTxt = (f) => (isNum(f) ? (f * 100).toFixed(2) + '%' : DASH);
-const pts = (x) => (isNum(x) ? (x < 0 ? MINUS : x > 0 ? '+' : '') + Math.abs(x * 100).toFixed(0) + ' pts' : DASH);
+const pts = (x) => (isNum(x) ? (Math.abs(x) >= PCT_MAX ? OFF_SCALE : (x < 0 ? MINUS : x > 0 ? '+' : '') + Math.abs(x * 100).toFixed(0) + ' pts') : DASH);
 function px(x) {
   if (!isNum(x)) return DASH;
   const a = Math.abs(x);
+  if (a >= INT_MAX) return OFF_SCALE;
   if (a >= 1000) return Math.round(x).toLocaleString('en-US');
   if (a >= 1) return String(+x.toPrecision(4));
   if (a >= 1e-6) return String(+x.toPrecision(3));
-  return x.toExponential(2);
+  if (a === 0) return '0';
+  return x.toFixed(Math.min(20, 2 - Math.floor(Math.log10(a)))); // v0.8.5: 0.00000000123, never 1.23e-9
 }
 const ageTxt = (ms) => (ms < 48 * H ? (ms / H).toFixed(1) + ' h' : (ms / D).toFixed(1) + ' d');
 // chains: a colour and a mark each, here only (owner's pick "A · colour stripe + chain glyph", 7 Nov 2026). The colour
@@ -4231,7 +4249,7 @@ function dailyStrip(p, w, id = 'daily-best') {
     caps: () => {
       const z = seen();
       return [`Fees per $1,000 · ${z.i1 - z.i0 < N ? `${dm(d[z.i0].t)} → ${dm(d[z.i1 - 1].t)}` : N + ' days'}`,
-        z.iMax >= 0 ? `median $${z.med.toFixed(2)} · max $${z.hi.toFixed(2)} on ${dm(d[z.iMax].t)}` : `no fees in ${z.i1 - z.i0} days`];
+        z.iMax >= 0 ? `median ${usd2(z.med)} · max ${usd2(z.hi)} on ${dm(d[z.iMax].t)}` : `no fees in ${z.i1 - z.i0} days`];
     },
   });
   return `<div class="daily chartbox" data-chartbox="${id}"><div class="pane-title">${pzCapsHtml(id)}<span class="pz-foot">${endMark}</span>${ztools(id, p.id)}</div>${pzShell(id, 'pz-bars')}${warn}</div>`;
@@ -4755,7 +4773,7 @@ const wallT = (t) => t + tzOff(t), fromWall = (w) => w - tzOff(w - tzOff(w));
 const dayName = (t) => (isNum(t) ? fDay.format(t).replace(',', '') : DASH); // "Fri 30 Oct"
 const dayHM = (t) => (isNum(t) ? dayName(t) + ' ' + hm(t) : DASH);
 const spanTxt = (a, b) => (b - a <= D + 60e3 && dm(a) === dm(b - 1) ? `${dayName(a)} ${hm(a)}–${hm(b)}` : `${dm(a)} ${hm(a)} → ${dm(b)} ${hm(b)}`);
-const xMed = (r) => (r >= 10 ? Math.round(r) : r.toFixed(1)) + '×';
+const xMed = (r) => (r >= 1e5 ? int(r) : r >= 10 ? Math.round(r) : r.toFixed(1)) + '×';
 // times at knots: ts[i] at u = i, a step `st` a unit past either end
 const kAt = (ts, u, st) => { const n = ts.length - 1; if (n < 1 || u <= 0) return ts[0] + u * st; if (u >= n) return ts[n] + (u - n) * st; const i = Math.floor(u); return ts[i] + (u - i) * (ts[i + 1] - ts[i]); };
 const kU = (ts, t, st) => { const n = ts.length - 1; if (n < 1 || t <= ts[0]) return (t - ts[0]) / st; if (t >= ts[n]) return n + (t - ts[n]) / st; let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ts[m] <= t) lo = m; else hi = m; } return lo + (t - ts[lo]) / ((ts[lo + 1] - ts[lo]) || st); };
@@ -4974,7 +4992,7 @@ function dailyTip(p, d, v, i, med) {
   if (i < 0 || i >= d.length) return null;
   const x = v[i], last = i === d.length - 1;
   return { u: i + 0.5, h: `<span class="tt">${dayName(d[i].t)}${last ? ' · last 24 h' : ''}</span>`
-    + (isNum(x) ? `fees <b>$${x.toFixed(2)}</b> per $1,000${isNum(med) && med > 0 ? ` · <b>${xMed(x / med)}</b> the median` : ''}` : `fees ${DASH} (not read)`)
+    + (isNum(x) ? `fees <b>${usd2(x)}</b> per $1,000${isNum(med) && med > 0 ? ` · <b>${xMed(x / med)}</b> the median` : ''}` : `fees ${DASH} (not read)`)
     + dayExtra(p, d[i].t) + (isNum(d[i].net) ? `<br>net APR <b>${aprPd(d[i].net)}</b>` : '') };
 }
 const mvTxt = (o) => { const e = Math.exp(o) - 1, a = Math.abs(e * 100); return (e < 0 ? MINUS : '+') + (a < 9.95 ? a.toFixed(1) : Math.round(a)) + '%'; };
@@ -5832,7 +5850,7 @@ function renderPair() {
   const tbl = `<div class="tbl-box" style="margin:0"><table class="pv"><thead><tr>${['Pool', 'Volume share', 'LP fees / day', 'Value at the price', 'Fees per $1,000 / day', 'Net APR', 'Shape'].map((h) => `<th><span class="lbl" style="display:block;padding:6px 8px">${h}</span></th>`).join('')}</tr></thead><tbody>`
     + rows.map((r) => `<tr class="row${r === best ? ' gold' : ''}" data-act="pair-row" data-id="${esc(r.p.id)}" tabindex="0"><td><span class="pn2">${label(r.p)}</span><span class="tags">${r === best ? '<span class="tag gold">BEST TO ENTER</span>' : ''}${tagsHtml(r.p, wk)}</span>${histBtn(r.p, { list: 'pair', cls: 'sm pch' })}</td>`
       + `<td><span class="share"><i style="width:${isNum(r.share) ? Math.max(2, Math.round(r.share * 60)) : 0}px"></i>${pct(r.share, { dp: 0 })}</span></td>`
-      + `<td>${usd(r.perDay)}</td><td>${usd(r.w && r.w.inRangeUsd)}</td><td>${isNum(r.per1k) ? '$' + r.per1k.toFixed(2) : DASH}</td>`
+      + `<td>${usd(r.perDay)}</td><td>${usd(r.w && r.w.inRangeUsd)}</td><td>${usd2(r.per1k)}</td>`
       + `<td class="${r.net < 0 ? 'neg' : ''}">${aprBadge(r.p, wk, aprPd(r.net, { block: true }), r.net)}</td><td>${shapeSpark(r.p, r.w)}</td></tr>`).join('') + '</tbody></table></div>';
   const hidNote = hid ? `<p class="caption hidnote">${hid} pool${hid === 1 ? '' : 's'} of this pair ${hid === 1 ? 'is' : 'are'} hidden: stablecoin pairs are off. <button type="button" class="linkbtn" data-act="stable-on">Show stablecoin pairs</button></p>` : '';
   if (!rows.length) { $('#sheet-main').innerHTML = `<div class="dsec">${hidNote}</div>`; return; }
@@ -6024,7 +6042,8 @@ function rateRows(rows, vi, unit) {
   const ok = (Array.isArray(rows) ? rows : []).filter((r) => Array.isArray(r) && isNum(r[0])).sort((a, b) => a[0] - b[0]), bars = [];
   for (let i = 1; i < ok.length; i++) {
     const a = ok[i - 1][0], b = ok[i][0], v = ok[i][vi];
-    if (b > a) bars.push({ a, b, v: isNum(v) && v >= 0 ? v / ((b - a) / unit) : null, r: ok[i] });
+    const x = isNum(v) && v >= 0 ? v / ((b - a) / unit) : null; // v0.8.5: a rate no pool reaches (raw units) is unreadable, never drawn
+    if (b > a) bars.push({ a, b, v: x != null && x <= HS_CAP.v ? x : null, r: ok[i], bad: (typeof v === 'number' && !Number.isFinite(v)) || (x != null && x > HS_CAP.v) });
   }
   return { t0: ok.length ? ok[0][0] : null, t1: ok.length ? ok[ok.length - 1][0] : null, bars };
 }
@@ -6043,9 +6062,9 @@ function fcDays(q) { // a pool's LP fees a UTC day: { m: day → { v, s, u }, y,
   const h = S.hist && S.hist.pools && S.hist.pools[q.id], m = new Map();
   if (!h) return null;
   const y = Array.isArray(h.y) && h.y.some((r) => Array.isArray(r) && isNum(r[0]));
-  if (y) { for (const r of h.y) if (Array.isArray(r) && isNum(r[0])) m.set(r[0], { v: isNum(r[1]) && r[1] >= 0 ? r[1] : null, s: isNum(r[1]) && r[1] >= 0 ? (r[2] === 'e' ? 'e' : 'x') : null, u: fcUnconf(h, 'y', r[0]) }); }
+  if (y) { for (const r of h.y) if (Array.isArray(r) && isNum(r[0])) { const z = hsSane(typeof r[1] === 'number' ? r[1] : null, null, null), v = isNum(z.f) && z.f >= 0 ? z.f : null; m.set(r[0], { v, s: v != null ? (r[2] === 'e' ? 'e' : 'x') : null, u: v != null && fcUnconf(h, 'y', r[0]), bad: !!z.bad }); } } // v0.8.5: unreadable is never drawn
   else if (Array.isArray(h.d)) {
-    for (const b of rateRows(h.d, 2, D).bars) for (let t = Math.ceil((b.a - D / 2) / D) * D; t + D / 2 < b.b; t += D) m.set(t, { v: b.v, s: isNum(b.v) ? (b.b - b.a > 1.5 * D ? 'g' : 'x') : null, u: fcUnconf(h, 'd', b.b) });
+    for (const b of rateRows(h.d, 2, D).bars) for (let t = Math.ceil((b.a - D / 2) / D) * D; t + D / 2 < b.b; t += D) m.set(t, { v: b.v != null && b.v <= HS_CAP.f ? b.v : null, s: b.v != null && b.v <= HS_CAP.f ? (b.b - b.a > 1.5 * D ? 'g' : 'x') : null, u: fcUnconf(h, 'd', b.b), bad: b.bad || (b.v != null && b.v > HS_CAP.f) });
   }
   if (!m.size) return null;
   const ks = [...m.keys()].sort((a, b) => a - b);
@@ -6080,7 +6099,7 @@ function fcScale(vals, log, Ht) { // the y-axis for the values in view: Y(v) in 
   for (let v = 0; v <= top + step * 1e-6; v += step) ticks.push({ v, y: Y(v) });
   return { Y, ticks, log: false, top };
 }
-const usdT = (v) => usd(v).replace(/\.0(?=[KMB]$)/, ''); // "$1K", never "$1.0K" (that reads as a rounded ticket)
+const usdT = (v) => usd(v).replace(/\.0(?=[KMBT]$)/, ''); // "$1K", never "$1.0K" (that reads as a rounded ticket)
 const fcAx = (v) => (v === 0 ? '$0' : usdT(v));
 const fcMed = (vals) => { const s = vals.filter(isNum).sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
 const fcSrc = (x) => (!x || !isNum(x.v) ? 'not read' : x.s === 'e' ? 'estimated' : x.s === 'g' ? 'a gap’s average' : 'exact');
@@ -6550,7 +6569,7 @@ function wsSummary(p, w) {
 // the key numbers (one list, the terms' own notes: the place hold-to-explain will read from)
 const WS_KEYS = [
   ['net', 'Net APR', (p, w) => (w ? aprPd(w.net) : DASH), (p, w) => !!w && w.net < 0],
-  ['room', 'Fees per $1k / day', (p, w) => { const d = (Array.isArray(p.daily) ? p.daily : []).filter((x) => x && isNum(x.feesPer1k)); const v = d.length ? d[d.length - 1].feesPer1k : w && isNum(w.lpFeesUsd) && w.days > 0 && isNum(w.inRangeUsd) ? ((w.lpFeesUsd / w.days) * 1000) / (w.inRangeUsd + 1000) : null; return isNum(v) ? '$' + v.toFixed(2) : DASH; }],
+  ['room', 'Fees per $1k / day', (p, w) => { const d = (Array.isArray(p.daily) ? p.daily : []).filter((x) => x && isNum(x.feesPer1k)); const v = d.length ? d[d.length - 1].feesPer1k : w && isNum(w.lpFeesUsd) && w.days > 0 && isNum(w.inRangeUsd) ? ((w.lpFeesUsd / w.days) * 1000) / (w.inRangeUsd + 1000) : null; return usd2(v); }],
   ['tvl', 'TVL', (p) => usd(p.tvlUsd)],
   [null, 'Volume 24h', (p) => { const w1 = W(p, '24h'); return w1 && isNum(w1.volUsd) && w1.days > 0 ? usd(w1.volUsd / w1.days) : DASH; }],
   ['edge', 'Edge', (p, w) => times(w && w.edge)],
@@ -6668,17 +6687,21 @@ async function arDaysGet(id) {
 function arMerge(id, m) {
   const a = AR.days.get(id), n = { n: 0, f: 0, v: 0, tv: 0 };
   if (!a || a.st !== 'ok') return n;
-  for (const x of a.rows) {
+  for (const x0 of a.rows) {
+    const z = hsSane(x0.f, x0.v, x0.tv), x = { ...x0, f: z.f, fs: z.f == null ? null : x0.fs, fu: z.f != null && x0.fu, v: z.v, vs: z.v == null ? null : x0.vs, tv: z.tv, ts: z.tv == null ? null : x0.ts }; // v0.8.5: the archive's rows can hold the same raw-unit values
     const cur = m.get(x.t);
     if (cur) {
       if (isNum(x.lr)) cur.lr = x.lr;
       if (cur.f == null && isNum(x.f)) { cur.f = x.f; cur.fs = x.fs; cur.fu = x.fu; cur.ar = true; }
       if (cur.v == null && isNum(x.v)) { cur.v = x.v; cur.vs = x.vs; cur.ar = true; }
       if (cur.tv == null && isNum(x.tv)) { cur.tv = x.tv; cur.ts = x.ts; cur.ar = true; }
+      if (isNum(cur.f) && isNum(cur.tv) && cur.tv > 0 && cur.f > cur.tv * HS_FTV) { cur.f = null; cur.fs = null; cur.fu = false; cur.bad = [...(cur.bad || []), 'f']; } // the merged pair too
+      const bad = [...new Set([...(cur.bad || []).filter((k) => cur[k] == null), ...(z.bad || []).filter((k) => cur[k] == null)])];
+      cur.bad = bad.length ? bad : null;
       cur.a = hsAprOf(cur.f, cur.tv);
       continue;
     }
-    m.set(x.t, { f: x.f, fs: x.fs, fu: x.fu, v: x.v, vs: x.vs, tv: x.tv, ts: x.ts, a: hsAprOf(x.f, x.tv), lr: x.lr, ar: true });
+    m.set(x.t, { f: x.f, fs: x.fs, fu: x.fu, v: x.v, vs: x.vs, tv: x.tv, ts: x.ts, a: hsAprOf(x.f, x.tv), lr: x.lr, ar: true, bad: z.bad });
     n.n++; if (isNum(x.f)) n.f++; if (isNum(x.v)) n.v++; if (isNum(x.tv)) n.tv++;
   }
   return n;
@@ -6858,6 +6881,20 @@ function arClick(act, el, e) { // History's archive controls (wsClick)
 const HSC = { h: null, m: new Map() };
 const HS_NR = Object.freeze({ f: null, fs: null, fu: false, v: null, vs: null, tv: null, ts: null, a: null, nr: true });
 const hsAprOf = (f, tv) => (isNum(f) && isNum(tv) && tv > 0 ? (f / tv) * 365 : null); // a day's fee APR: unread fees or TVL is a gap, never 0%
+// v0.8.5 (the owner, 3 Dec 2026: History's TVL axis read "$3e+26B", its fees "$1.8e+24B": raw token units read as dollars): a value
+// no pool's day can have is unreadable. TVL over $50B, fees over $5B or over 10× the day's TVL, volume over $500B, or a number
+// that isn't finite: never drawn, never on a scale, never in a total or an average; hatched like a day not read and said so
+// ("unreadable"), in the file's days and the archive's alike
+const HS_CAP = { f: 5e9, v: 5e11, tv: 5e10 }, HS_FTV = 10;
+function hsSane(f, v, tv) { // raw numbers (or null) in; { f, v, tv, bad } out, bad the keys it nulled (null when none)
+  const o = { f, v, tv }, bad = [];
+  for (const k of ['f', 'v', 'tv']) { const x = o[k]; if (typeof x === 'number' && (!Number.isFinite(x) || x > HS_CAP[k])) { o[k] = null; bad.push(k); } }
+  if (isNum(o.f) && isNum(o.tv) && o.tv > 0 && o.f > o.tv * HS_FTV) { o.f = null; bad.push('f'); }
+  o.bad = bad.length ? bad : null;
+  return o;
+}
+const hsBad = (x, k) => !!(x && x.bad && x.bad.includes(k)); // this pool's value that day is unreadable
+const HS_BTXT = 'unreadable: a value off any sane scale (raw token units or a broken price, a data error), never drawn or counted';
 function hsDays(q) {
   if (HSC.h !== S.hist || HSC.v !== AR.ver) { HSC.h = S.hist; HSC.v = AR.ver; HSC.m = new Map(); }
   if (HSC.m.has(q.id)) return HSC.m.get(q.id);
@@ -6870,12 +6907,13 @@ function hsDays(q) {
       h.y.forEach((r, i) => {
         if (!Array.isArray(r) || !isNum(r[0])) return;
         const a = yv && Array.isArray(yv[i]) ? yv[i] : null, b = yt && Array.isArray(yt[i]) ? yt[i] : null;
-        const f = ok(r[1]) ? r[1] : null, v = a && ok(a[0]) ? a[0] : null, tv = b && ok(b[0]) ? b[0] : null;
-        m.set(r[0], { f, fs: f == null ? null : r[2] === 'e' ? 'e' : r[2] === 's' ? 's' : 'x', fu: f != null && fcUnconf(h, 'y', r[0]), v, vs: v == null ? null : a[1] === 's' ? 's' : 'g', tv, ts: tv == null ? null : ['b', 'r', 'm'].includes(b[1]) ? b[1] : 'b', a: hsAprOf(f, tv) });
+        const num = (x) => (typeof x === 'number' ? x : null), z = hsSane(num(r[1]), a ? num(a[0]) : null, b ? num(b[0]) : null); // v0.8.5
+        const f = ok(z.f) ? z.f : null, v = ok(z.v) ? z.v : null, tv = ok(z.tv) ? z.tv : null;
+        m.set(r[0], { f, fs: f == null ? null : r[2] === 'e' ? 'e' : r[2] === 's' ? 's' : 'x', fu: f != null && fcUnconf(h, 'y', r[0]), v, vs: v == null ? null : a[1] === 's' ? 's' : 'g', tv, ts: tv == null ? null : ['b', 'r', 'm'].includes(b[1]) ? b[1] : 'b', a: hsAprOf(f, tv), bad: z.bad });
       });
     } else if (Array.isArray(h.d)) {
       const fd = fcDays(q);
-      if (fd) for (const [t, x] of fd.m) m.set(t, { f: isNum(x.v) ? x.v : null, fs: isNum(x.v) ? x.s : null, fu: !!x.u, v: null, vs: null, tv: null, ts: null, a: null });
+      if (fd) for (const [t, x] of fd.m) m.set(t, { f: isNum(x.v) ? x.v : null, fs: isNum(x.v) ? x.s : null, fu: !!x.u, v: null, vs: null, tv: null, ts: null, a: null, bad: x.bad ? ['f'] : null });
     }
   }
   const an = arMerge(q.id, m); // v0.8.3 · A: the archive's days the file doesn't hold
@@ -6915,7 +6953,8 @@ function hsAgg(xs, k) { // a day's total: undefined where no pool was there; nul
 }
 const hsTierName = (e) => `${feeTxt(e.q.feeTier)} v${e.q.v}`;
 function hsMissTxt(e, t, k) { // why a tier's value is missing on day t (a partial day's card)
-  const why = k === 'tv' ? ({ v4: 'not recorded', archive: 'past the archive' }[hsTvNote(e, t)] || 'not read') : k === 'f' && hsFeeNote(e, t) ? 'past the archive' : 'not read';
+  const x = hsAt(e, t);
+  const why = hsBad(x, k) ? 'unreadable' : k === 'tv' ? ({ v4: 'not recorded', archive: 'past the archive' }[hsTvNote(e, t)] || 'not read') : k === 'f' && hsFeeNote(e, t) ? 'past the archive' : 'not read';
   return `${hsTierName(e)} ${why}`;
 }
 const hsPart = (r, k) => (r[k] === null && r.p && r.p[k]) || null;
@@ -6928,10 +6967,22 @@ const hsUf = (x) => !!(x && x.fu && isNum(x.f)); // this tier's fees that day ar
 const hsUn = (r) => r.xs.filter(hsUf).length; // how many of the day's tiers are
 const hsUa = (r) => { const pt = hsPart(r, 'a'); return r.xs.some((x) => hsUf(x) && (!pt || (isNum(x.tv) && x.tv > 0))); }; // the day's fee APR reads unconfirmed fees
 const HS_UTXT = 'unconfirmed: the scanner found no trading volume or swaps to back these fees yet (drawn hatched, never setting the scale or an average)';
-const hsOffs = (offs, Wd, fmt) => { // ▲ over each column that runs off the top (unconfirmed), the tallest three with their value
+// ▲ over each column that runs off the top (unconfirmed: ⚠; v0.8.5: or towering over the days in view), the tallest three with their
+// value. v0.8.5: a label stays inside the plot and never lands on another label (busy: the x spans already taken on its line)
+const HS_CW = 6.2; // a 10 px mono glyph's width, about
+const hsOffs = (offs, Wd, fmt, busy = []) => {
   if (!offs.length) return '';
   let g = `<path class="hs-off" d="${offs.map((o) => `M${(o.cx - 4).toFixed(2)} ${HS_PT + 1}L${o.cx.toFixed(2)} ${HS_PT - 6}L${(o.cx + 4).toFixed(2)} ${HS_PT + 1}z`).join('')}"/>`;
-  for (const o of offs.slice().sort((a, b) => b.v - a.v).slice(0, 3)) { const r = o.cx + 64 < Wd - HS_PR; g += `<text class="hs-offl" x="${(r ? o.cx + 6 : o.cx - 6).toFixed(1)}" y="${HS_PT + 9}" text-anchor="${r ? 'start' : 'end'}">⚠ ${fmt(o.v)}</text>`; }
+  const taken = busy.slice(), L = HS_AX + 2, R = Wd - HS_PR - 1;
+  for (const o of offs.slice().sort((a, b) => b.v - a.v).slice(0, 3)) {
+    const t = (o.u ? '⚠ ' : '') + fmt(o.v), w = [...t].length * HS_CW + (o.u ? 4 : 0);
+    if (w > R - L) continue;
+    let x = o.cx + 6 + w <= R ? o.cx + 6 : o.cx - 6 - w; // beside its ▲, the right side first
+    x = clamp(x, L, R - w);
+    if (taken.some(([a, b]) => x < b + 4 && x + w > a - 4)) continue; // never text on text: the next one waits for its own room
+    taken.push([x, x + w]);
+    g += `<text class="hs-offl" x="${x.toFixed(1)}" y="${HS_PT + 9}" text-anchor="start">${esc(t)}</text>`;
+  }
   return g;
 };
 const hsUcDefs = (k, cols) => [...cols].map((c) => `<pattern id="hs-uc-${k}-${c.slice(1)}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="5" height="5" fill="${c}" fill-opacity=".18"/><rect width="2" height="5" fill="${c}"/></pattern>`).join('');
@@ -6956,6 +7007,8 @@ function hsModel(p) {
     r.fe = xs.some((x) => x && x.fs === 'e');
     r.fNa = r.f === null && tiers.every((e, j) => !xs[j] || isNum(xs[j].f) || hsFeeNote(e, t)) ? 'archive' : null; // fees past Base's archive: not readable
     r.pre = r.f === undefined && r.v === undefined && r.tv === undefined; // before the pool (every pool shown) existed
+    for (const k of ['f', 'v', 'tv']) if (r[k] === null && xs.some((x) => hsBad(x, k))) (r.ub ||= {})[k] = true; // v0.8.5: unreadable, not just not read
+    if (r.ub && (r.ub.f || r.ub.tv)) r.ub.a = true;
     // v0.6.2 (the owner): combined, a day with some tiers read and some not is partial: the tiers read are drawn, stacked, and
     // said as "x of y tiers"; r[k] stays null (no total of that day: never a smaller sum shown as the whole)
     if (comb) for (const k of ['f', 'v', 'tv']) {
@@ -6986,8 +7039,23 @@ const hsRate = (r) => (isNum(r.f) && isNum(r.v) && r.v > 0 ? (r.fe ? '≈ ' : ''
 const hsDayTxt = (t) => `${dayName(t)} ${new Date(t).getUTCFullYear()}`;
 // ---------- History: drawing (three charts in one SVG pass each; the crosshair is a line laid over them) ----------
 const HS_AX = 50, HS_PR = 10, HS_PT = 6;
+// v0.8.5 (the owner, 3 Dec 2026: "Fee APR a day: around 30,000% early on squashes the rest"): the scale's reach. The highest day
+// sets it (v0.7.4: a real spike shows whole), unless it towers over the days in view: above 100× their median and 1.6× their 95th
+// percentile (a pool's first days on a sliver of TVL), it runs off the top under a ▲ with its value, so every other day still reads
+const HS_TALL = 100;
+function hsReach(vals) {
+  const pos = vals.filter((v) => isNum(v) && v > 0).sort((a, b) => a - b);
+  if (!pos.length) return 0;
+  const mx = pos[pos.length - 1];
+  if (pos.length < 8) return mx;
+  const med = pos[pos.length >> 1], p95 = pos[Math.min(pos.length - 1, Math.floor(pos.length * 0.95))], cap = Math.max(HS_TALL * med, 1.6 * p95);
+  if (mx <= cap) return mx;
+  let k = pos.length - 1;
+  while (k > 0 && pos[k] > cap) k--;
+  return pos[k];
+}
 function hsScale(vals, Ht) {
-  const pos = vals.filter((v) => isNum(v) && v > 0), mx = pos.length ? Math.max(...pos) : 0;
+  const mx = hsReach(vals);
   const step = fcNice((mx || 1) / 3), top = Math.max(step, Math.ceil(mx / step - 1e-9) * step), ph = Ht - HS_PT - 1;
   const Y = (v) => HS_PT + ph - clamp(v / top, 0, 1) * ph, ticks = [];
   for (let v = 0; v <= top + step * 1e-6; v += step) ticks.push({ v, y: Y(v) });
@@ -7025,7 +7093,7 @@ function hsBars(m, k, Wd, Ht, kind, fr = null) {
     }
     if (hasU) uN++;
     if (k === 'f' && m.bk && m.bk.has(r.t) && cum > 0) { const yt = Y(cum), yb = Y(m.bk.get(r.t).vr); bkd += `M${xb.toFixed(2)} ${yt.toFixed(2)}h${bw.toFixed(2)}`; bkv += `M${(xb - 1).toFixed(2)} ${yb.toFixed(2)}h${(bw + 2).toFixed(2)}`; bkN++; } // v0.8.3 · F
-    if (hasU && cum > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v: cum });
+    if (cum > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v: cum, u: hasU }); // v0.8.5: a towering confirmed day too (its ▲ without ⚠)
     if (pt && cum > 0) { const yc = Y(cum); cap += `M${xb.toFixed(2)} ${(yc - 4).toFixed(2)}h${bw.toFixed(2)}v4H${xb.toFixed(2)}z`; partN++; } // partial: a hatched cap
     if (kind === 'area' && cum > 0) { const y = Y(cum).toFixed(2); line += prevEnd === i ? `V${y}H${(x0 + slot).toFixed(2)}` : `M${x0.toFixed(2)} ${y}H${(x0 + slot).toFixed(2)}`; prevEnd = i + 1; } else if (kind === 'area') prevEnd = null;
   });
@@ -7034,7 +7102,8 @@ function hsBars(m, k, Wd, Ht, kind, fr = null) {
   if (pre) g += `<path class="hs-pre" d="${pre}" fill="rgba(139,150,163,.07)"/>`;
   if (nr) g += `<path class="hs-nr" d="${nr}" fill="url(#hs-nr-${k})"/>`;
   if (na) g += `<path class="hs-na" d="${na}" fill="url(#hs-na-${k})"/>`;
-  const band = (a, b2, t) => (b2 - a >= 120 ? `<text class="hs-bl" x="${((a + b2) / 2).toFixed(1)}" y="${(HS_PT + 14).toFixed(1)}" text-anchor="middle">${esc(t)}</text>` : '');
+  const busy = []; // v0.8.5: the band labels' room, kept clear of the off-the-top labels
+  const band = (a, b2, t) => { if (b2 - a < 120) return ''; const c = (a + b2) / 2, w = [...t].length * HS_CW; busy.push([c - w / 2, c + w / 2]); return `<text class="hs-bl" x="${c.toFixed(1)}" y="${(HS_PT + 14).toFixed(1)}" text-anchor="middle">${esc(t)}</text>`; };
   if (k === 'f' && pre) { const bt = hsBorn(m); g += band(preA, preB, bt ? `pool created ${dm(bt)} · nothing before` : 'before the pool existed'); }
   if (na && naB - naA >= 120) g += band(naA, naB, k === 'tv' && m.tiers.some((e) => e.d.ytp && e.d.ytp.lim === 'v4') ? 'v4: TVL before recording · not readable' : 'older than Base’s 90-day archive · not readable');
   for (const [key, d] of paths) {
@@ -7043,10 +7112,10 @@ function hsBars(m, k, Wd, Ht, kind, fr = null) {
   }
   if (cap) g += `<path class="hs-pt" d="${cap}" fill="url(#hs-nr-${k})" stroke="rgba(230,237,243,.45)" stroke-width=".6"/>`;
   if (bkd) g += `<path class="ar-bkt" d="${bkd}" fill="none" stroke="#FAB219" stroke-width="1.6" stroke-dasharray="3 2"/><path class="ar-bkv" d="${bkv}" fill="none" stroke="#FAB219" stroke-width="1" stroke-opacity=".7"/>`; // v0.8.3 · F: the top dashed, a tick where the volume reaches
-  g += hsOffs(offs, Wd, fcAx);
   if (line) g += `<path class="hs-l" d="${line}" fill="none" stroke="${m.tiers.length === 1 ? m.tiers[0].col : '#E6EDF3'}" stroke-width="1.6"/>`;
+  g += hsOffs(offs, Wd, fcAx, busy); // v0.8.5: over the line, its labels inside the plot
   g += `<line x1="${HS_AX}" x2="${Wd - HS_PR}" y1="${base + 0.5}" y2="${base + 0.5}" stroke="#3B4756" stroke-width="1"/>`;
-  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="${k}" data-n="${n}" data-gaps="${(nr.match(/M/g) || []).length}" data-na="${(na.match(/M/g) || []).length}" data-pre="${preN}" data-part="${partN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" data-bk="${bkN}" aria-hidden="true">${g}</svg>`;
+  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="${k}" data-n="${n}" data-gaps="${(nr.match(/M/g) || []).length}" data-na="${(na.match(/M/g) || []).length}" data-pre="${preN}" data-part="${partN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" data-bk="${bkN}" data-bad="${rows.filter((r) => r.ub && r.ub[k]).length}" aria-hidden="true">${g}</svg>`;
 }
 // v0.7.1 · E: "Fee APR a day": each day's fees ÷ TVL × 365 as a bar on its own % axis from 0, with a 7-day average line; a day
 // with its fees or TVL not read is a hatched gap labelled "not read" (never 0%); a partial combined day carries the same cap.
@@ -7061,8 +7130,8 @@ function hsAprSvg(m, Wd, Ht) {
   const kn = (r) => { const pt = hsPart(r, 'a'); return r.xs.filter((x) => x && isNum(x.f) && (!pt || (isNum(x.tv) && x.tv > 0))); }; // the tiers the day's APR reads
   const vals = rows.map(val), us = rows.map((r, i) => isNum(vals[i]) && hsUa(r));
   const vcs = rows.map((r, i) => { if (!us[i]) return vals[i]; const xs = kn(r), F = sum(xs.map((x) => x.f)); return F > 0 ? vals[i] * (sum(xs.filter((x) => !hsUf(x)).map((x) => x.f)) / F) : 0; }); // the confirmed share
-  const pos = (a) => a.filter((v) => isNum(v) && v > 0), top = pos(vcs).length ? Math.max(...pos(vcs)) : pos(vals).length ? Math.max(...pos(vals)) : null;
-  const sc = hsScale(top != null ? [top] : [], Ht), Y = sc.Y;
+  const pos = (a) => a.filter((v) => isNum(v) && v > 0);
+  const sc = hsScale(pos(vcs).length ? vcs : vals, Ht), Y = sc.Y; // v0.8.5: the robust reach (hsReach) over the confirmed share of every day
   let pre = '', preN = 0, nr = '', nrN = 0, na = '', naN = 0, bars = '', est = '', part = '', capd = '', ub = '', partN = 0, uN = 0, runs = [], run = null;
   const bw = Math.max(0.6, slot - Math.min(1.2, slot * 0.24)), offs = [];
   rows.forEach((r, i) => {
@@ -7073,7 +7142,8 @@ function hsAprSvg(m, Wd, Ht) {
     if (v === null) { if (gap) { nr += box; nrN++; } else { na += box; naN++; } return; }
     const xb = x0 + (slot - bw) / 2, y1 = Y(v), yc = us[i] ? Y(vcs[i]) : y1, seg = (ya, yb) => (yb - ya > 0.05 ? `M${xb.toFixed(2)} ${ya.toFixed(2)}h${bw.toFixed(2)}V${yb.toFixed(2)}H${xb.toFixed(2)}z` : ''), d = seg(yc, base);
     if (pt) { capd += `M${xb.toFixed(2)} ${(y1 - 4).toFixed(2)}h${bw.toFixed(2)}v4H${xb.toFixed(2)}z`; partN++; }
-    if (us[i]) { ub += seg(y1, yc); uN++; if (v > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v }); }
+    if (us[i]) { ub += seg(y1, yc); uN++; if (v > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v, u: true }); }
+    else if (v > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v, u: false }); // v0.8.5: towering, confirmed
     if (pt) part += d; else if (r.fe) est += d; else bars += d;
   });
   if (run) runs.push(run);
@@ -7091,16 +7161,17 @@ function hsAprSvg(m, Wd, Ht) {
   if (pre) g += `<path class="hs-pre" d="${pre}" fill="rgba(139,150,163,.07)"/>`;
   if (nr) g += `<path class="hs-nr" d="${nr}" fill="url(#hs-nr-a)"/>`;
   if (na) g += `<path class="hs-na" d="${na}" fill="url(#hs-na-a)"/>`;
-  for (const [a, b] of runs) if (b - a >= 52) g += `<text class="hs-bl hs-nrl" x="${((a + b) / 2).toFixed(1)}" y="${(HS_PT + 14).toFixed(1)}" text-anchor="middle">not read</text>`;
+  const busy = [];
+  for (const [a, b] of runs) if (b - a >= 52) { const c = (a + b) / 2; busy.push([c - 26, c + 26]); g += `<text class="hs-bl hs-nrl" x="${c.toFixed(1)}" y="${(HS_PT + 14).toFixed(1)}" text-anchor="middle">not read</text>`; }
   if (bars) g += `<path class="hs-b" d="${bars}" fill="${col}" fill-opacity=".62"/>`;
   if (est) g += `<path class="hs-b e" d="${est}" fill="${col}" fill-opacity=".3"/>`;
   if (part) g += `<path class="hs-b p" d="${part}" fill="${col}" fill-opacity=".45"/>`;
   if (ub) g += `<path class="hs-b u" d="${ub}" fill="url(#hs-uc-a-${col.slice(1)})" stroke="${col}" stroke-width="1"/>`;
   if (capd) g += `<path class="hs-pt" d="${capd}" fill="url(#hs-nr-a)" stroke="rgba(230,237,243,.45)" stroke-width=".6"/>`;
   if (line) g += `<path class="hs-avg" d="${line}" fill="none" stroke-width="1.8" stroke-linejoin="round"/>`;
-  g += hsOffs(offs, Wd, (v) => pct(v));
+  g += hsOffs(offs, Wd, (v) => pct(v), busy);
   g += `<line x1="${HS_AX}" x2="${Wd - HS_PR}" y1="${base + 0.5}" y2="${base + 0.5}" stroke="#3B4756" stroke-width="1"/>`;
-  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="a" data-n="${n}" data-gaps="${nrN}" data-na="${naN}" data-pre="${preN}" data-part="${partN}" data-avg="${avgN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" aria-hidden="true">${g}</svg>`;
+  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="a" data-n="${n}" data-gaps="${nrN}" data-na="${naN}" data-pre="${preN}" data-part="${partN}" data-avg="${avgN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" data-bad="${rows.filter((r) => r.ub && r.ub.a).length}" aria-hidden="true">${g}</svg>`;
 }
 function hsTierApr(m) { // each tier's fee APR over the days in view: Σ fees ÷ Σ TVL × 365 over its days with both read
   if (m.ta) return m.ta;
@@ -7122,17 +7193,28 @@ function hsAprDv(m, r) { // the day card's Fee APR
   const pt = hsPart(r, 'a'), u = hsUa(r); // v0.7.4: it reads unconfirmed fees: said so
   if (pt) return `<span class="hs-dv pt${u ? ' uc' : ''}" data-k="a"${u ? ` title="${esc(HS_UTXT)}"` : ''}><span class="lbl">Fee APR</span><b class="pt">${u ? '<span class="uw">⚠ </span>' : ''}${pct(pt.v)}</b><span class="q" title="${esc('Partial: only the tiers read that day; ' + hsPartTxt(pt) + (u ? '; ' + HS_UTXT : ''))}">${esc(hsPartTxt(pt))}</span></span>`;
   const v = r.a, na = !r.pre && v === null && (r.tvNa || r.fNa);
-  const q = r.pre ? '' : v === null ? (na ? 'not readable' : 'gap: fees or TVL not read') : u ? '⚠ unconfirmed fees' : 'fees ÷ TVL × 365';
-  return `<span class="hs-dv${isNum(v) && u ? ' uc' : ''}" data-k="a"><span class="lbl">Fee APR</span><b class="${isNum(v) ? 'apr-d' : 'nr'}">${r.pre || na || v === undefined ? DASH : isNum(v) ? (r.fe ? '≈ ' : '') + pct(v) : 'not read'}</b><span class="q">${esc(q)}</span></span>`;
+  const bad = !r.pre && v === null && !na && r.ub && r.ub.a; // v0.8.5
+  const q = r.pre ? '' : v === null ? (na ? 'not readable' : bad ? 'fees or TVL unreadable' : 'gap: fees or TVL not read') : u ? '⚠ unconfirmed fees' : 'fees ÷ TVL × 365';
+  return `<span class="hs-dv${isNum(v) && u ? ' uc' : ''}" data-k="a"${bad ? ` data-bad="1" title="${esc(HS_BTXT)}"` : ''}><span class="lbl">Fee APR</span><b class="${isNum(v) ? 'apr-d' : 'nr'}">${r.pre || na || v === undefined ? DASH : isNum(v) ? (r.fe ? '≈ ' : '') + pct(v) : bad ? 'unreadable' : 'not read'}</b><span class="q">${esc(q)}</span></span>`;
 }
-function hsAxis(ts, Wd) { // the one date axis under the three charts
+// v0.8.5 (the owner saw the day card on 1 Nov while the line sat by "2 Dec"): each date sits where its day is, a tick under the
+// day; a label too close to an edge is anchored at its tick instead of being slid onto another day (at All, 22 px was a month).
+// sel: the day picked, its date drawn bright (dates it would cover give way)
+function hsAxis(ts, Wd, sel = -1) { // the one date axis under the charts
   const n = ts.length, PW = Wd - HS_AX - HS_PR, slot = PW / Math.max(1, n), most = Math.max(2, Math.floor(PW / 74));
   const step = [1, 2, 3, 5, 7, 10, 14, 15, 30, 61, 91, 122, 183].find((s) => Math.ceil(n / s) <= most) || Math.ceil(n / most);
+  const at = (i) => HS_AX + (i + 0.5) * slot;
+  const box = (i) => { const x = at(i), w = [...dm(ts[i])].length * HS_CW, a = x - w / 2 < 1 ? 'start' : x + w / 2 > Wd - 1 ? 'end' : 'middle', x0 = a === 'start' ? x - 3 : a === 'end' ? x + 3 : x;
+    return { x, x0, a, l: a === 'start' ? x0 : a === 'end' ? x0 - w : x0 - w / 2, r: a === 'start' ? x0 + w : a === 'end' ? x0 : x0 + w / 2 }; };
+  const sb = sel >= 0 && sel < n ? box(sel) : null;
   let s = '';
   for (let i = n - 1; i >= 0; i -= step) {
-    const x = clamp(HS_AX + (i + 0.5) * slot, HS_AX + 22, Wd - HS_PR - 22);
-    s += `<text x="${x.toFixed(1)}" y="14" text-anchor="middle">${dm(ts[i])}</text>`;
+    if (i === sel) continue;
+    const b = box(i);
+    if (sb && b.l < sb.r + 6 && b.r > sb.l - 6) continue;
+    s += `<line class="hs-axt" x1="${b.x.toFixed(1)}" x2="${b.x.toFixed(1)}" y1="0" y2="3"/><text x="${b.x0.toFixed(1)}" y="14" text-anchor="${b.a}">${dm(ts[i])}</text>`;
   }
+  if (sb) s += `<line class="hs-axt s" x1="${sb.x.toFixed(1)}" x2="${sb.x.toFixed(1)}" y1="0" y2="4"/><text class="hs-axs" x="${sb.x0.toFixed(1)}" y="14" text-anchor="${sb.a}">${dm(ts[sel])}</text>`;
   return `<svg width="${Wd}" height="22" viewBox="0 0 ${Wd} 22" aria-hidden="true">${s}</svg>`;
 }
 function hsLines(series, rows, k, Wd, Ht) { // Compare and Pair: one line per pool on the same axes; a gap breaks its line
@@ -7153,7 +7235,8 @@ function hsLines(series, rows, k, Wd, Ht) { // Compare and Pair: one line per po
       d += `${on ? 'L' : 'M'}${cx.toFixed(2)} ${y}`;
       const nx = i + 1 < n ? s.at(rows[i + 1]) : null;
       if (!on && !(nx && isNum(nx[k]))) dots += `<circle cx="${cx.toFixed(2)}" cy="${y}" r="2" fill="${s.col}"/>`;
-      if (uP(x)) { dots += `<circle class="ln-u" cx="${cx.toFixed(2)}" cy="${y}" r="3.5"/>`; if (v > sc.top * (1 + 1e-6)) offs.push({ cx, v }); }
+      if (uP(x)) { dots += `<circle class="ln-u" cx="${cx.toFixed(2)}" cy="${y}" r="3.5"/>`; if (v > sc.top * (1 + 1e-6)) offs.push({ cx, v, u: true }); }
+      else if (v > sc.top * (1 + 1e-6)) offs.push({ cx, v, u: false }); // v0.8.5: towering, confirmed
       on = true;
     });
     g += `<path class="ln-l" d="${d}" fill="none" stroke="${s.col}" stroke-width="1.7" stroke-linejoin="round"/>${dots}`;
@@ -7165,8 +7248,8 @@ function hsLines(series, rows, k, Wd, Ht) { // Compare and Pair: one line per po
 const hsHt = (k) => { const ph = innerWidth < 700, b = ph ? 92 : 128; return WS.big ? (WS.big === k ? Math.round(b * 2.3) : Math.round(b * 0.62)) : b; };
 function hsStackHtml(label, n) {
   return `<div class="hs-stack" tabindex="0" role="group" aria-label="${esc(label)}: ← → steps a day, F V T makes one chart big; drag across the dates to zoom, double-click to reset" data-n="${n}">`
-    + HS_CH.map(([k, name, long, key]) => `<div class="hs-ch" data-k="${k}"><div class="hs-ct"><span class="lbl">${termB({ f: 'hsfees', v: 'hsvol', tv: 'hstvl', a: 'hsapr' }[k], esc(long))}</span>${k === 'a' ? '<span class="hs-a7">7-day avg</span>' : ''}<span class="tgrp hs-bg"><button type="button" class="tbtn hs-big" data-act="ws-big" data-v="${k}" aria-pressed="${WS.big === k}" aria-label="${WS.big === k ? 'Back to three equal charts' : 'Make the ' + name + ' chart big'} (${key})" title="${WS.big === k ? 'Back to three equal charts' : name + ' big'} (${key})">${tbIco(WS.big === k ? 'shrink' : 'open')}</button></span></div><div class="hs-svg" data-svg="${k}"></div></div>`).join('')
-    + '<div class="hs-ax" data-svg="ax"></div><div class="hs-x" hidden></div><div class="hs-sel" hidden></div></div>';
+    + HS_CH.map(([k, name, long, key]) => `<div class="hs-ch" data-k="${k}"><div class="hs-ct"><span class="lbl">${termB({ f: 'hsfees', v: 'hsvol', tv: 'hstvl', a: 'hsapr' }[k], esc(long))}</span>${k === 'a' ? '<span class="hs-a7">7-day avg</span>' : ''}<span class="tgrp hs-bg"><button type="button" class="tbtn hs-big" data-act="ws-big" data-v="${k}" aria-pressed="${WS.big === k}" aria-label="${WS.big === k ? 'Back to three equal charts' : 'Make the ' + name + ' chart big'} (${key})" title="${WS.big === k ? 'Back to three equal charts' : name + ' big'} (${key})">${tbIco(WS.big === k ? 'shrink' : 'open')}</button></span></div><div class="hs-svg" data-svg="${k}"></div><i class="hs-mk" hidden aria-hidden="true"></i></div>`).join('')
+    + '<div class="hs-ax" data-svg="ax"></div><div class="hs-sel" hidden></div></div>';
 }
 function hsRangeSeg() {
   const R = wsRange();
@@ -7192,7 +7275,7 @@ function hsHtml(p) {
     }
   }
   const prog = one && one.d.yp ? (() => { const yp = one.d.yp, vp = one.d.yvp, tp = one.d.ytp; return `exact fees <b>${int(yp.exact)}</b>${isNum(yp.age) ? ` of <b>${int(yp.age)}</b>` : ''} days${yp.est ? ` · ${int(yp.est)} estimated` : ''}${vp ? ` · volume ${int((vp.s || 0) + (vp.g || 0))} days (${int(vp.s || 0)} swaps, ${int(vp.g || 0)} candles)` : ''}${tp ? ` · TVL ${int((tp.b || 0) + (tp.r || 0) + (tp.m || 0))} days` : ''}`; })() : '';
-  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
+  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.ub) ? `<span class="hs-bk" title="${esc(HS_BTXT)}"><i class="nr"></i>unreadable: off any scale (a data error)</span>` : ''}${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}<span data-x="hsDay"><i class="mk"></i>the day picked</span>${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
   WS.mod = m;
   return `<div class="hs" data-ms="" data-rows="${m.rows.length}" data-mode="${m.comb ? (m.tiers.length === m.all.length ? 'all' : 'some') : 'one'}" data-ph="end"><div class="hs-main">`
     + `<div class="hs-ctl">${hsRangeSeg()}${hsAprHead(m)}${chips}</div>`
@@ -7234,7 +7317,7 @@ function hsMarks(rows) {
   }
   return { med, rmed, by, n, days: cf.length };
 }
-const sdX = (x) => (x >= 10 ? String(Math.round(x)) : x >= 1 ? String(+x.toFixed(1)) : x >= 0.1 ? x.toFixed(1) : x > 0 ? x.toFixed(2) : '0');
+const sdX = (x) => (x >= 1e5 ? int(x) : x >= 10 ? String(Math.round(x)) : x >= 1 ? String(+x.toFixed(1)) : x >= 0.1 ? x.toFixed(1) : x > 0 ? x.toFixed(2) : '0');
 const SD_WORD = { h: 'high', g: 'good', l: 'low', o: 'outlier' };
 const SD_TIP = { h: 'high: 10× the median of the confirmed days in view or more', g: 'good: 3× the median or more', l: 'low: a third of the median or less', o: 'outlier: big, but unconfirmed or its fee÷vol doesn’t fit the other days (likely a data error)' };
 const sdChip = (z) => (!z || !z.k ? '' : `<span class="sdc ${z.k}" data-sd="${z.k}" title="${esc(SD_TIP[z.k])}">${{ h: '★ ', l: '↓ ', o: '⚠ ', g: '' }[z.k]}${sdX(z.x)}×${z.k === 'o' ? ' ?' : ''}</span>`);
@@ -7244,7 +7327,7 @@ function hsCell(r, k) {
   const pt = hsPart(r, k), un = k === 'f' ? hsUn(r) : 0; // v0.7.4: the table marks an unconfirmed day as the chart does
   const uw = un ? `<span class="uw" title="${esc((r.xs.length > 1 ? `${un} of ${r.xs.filter((x) => x && isNum(x.f)).length} tiers ` : '') + HS_UTXT)}">⚠ </span>` : '';
   if (pt) return `<td class="pt${un ? ' uc' : ''}" title="${esc(hsPartTxt(pt))}">${uw}${usd(pt.v)}<span class="s">${pt.n}/${pt.of}</span></td>`; // partial: never shown as the day's total
-  if (!isNum(v)) return `<td class="nr">${(k === 'tv' && r.tvNa) || (k === 'f' && r.fNa) ? DASH : 'not read'}</td>`;
+  if (!isNum(v)) return `<td class="nr">${(k === 'tv' && r.tvNa) || (k === 'f' && r.fNa) ? DASH : r.ub && r.ub[k] ? `<span title="${esc(HS_BTXT)}">unreadable</span>` : 'not read'}</td>`;
   const z = k === 'f' && WS.mod && WS.mod.sd ? WS.mod.sd.by.get(r.t) : null, cl = [un ? 'uc' : '', z ? 'sb' : ''].filter(Boolean).join(' '); // v0.7.7: the fee cell's bar
   const bk = k === 'f' && WS.mod && WS.mod.bk ? WS.mod.bk.get(r.t) : null; // v0.8.3 · F: "~", the volume backs only part of it
   return `<td${cl ? ` class="${cl}"` : ''}${z ? ` style="--w:${(z.w * 100).toFixed(1)}%"` : ''}>${uw}${k === 'f' && r.fe ? '≈ ' : ''}${bk ? `<span class="ar-ap" data-x="arBacks" data-bk="${bk.b.toFixed(4)}">~${usd(v)}</span>` : usd(v)}${src ? `<span class="s">${src}</span>` : ''}</td>`;
@@ -7285,16 +7368,17 @@ function hsCardHtml(m, r) {
     if (r.pre) q = ''; // said once, in the card's own line below (three times over made the card jump on a phone)
     else if (v === null && k === 'f' && r.fNa) q = HS_NA.archive;
     else if (v === null && k === 'tv' && r.tvNa) q = HS_NA[r.tvNa[0]] || 'not readable';
+    else if (v === null && r.ub && r.ub[k]) q = m.comb ? `${r.xs.filter((x) => hsBad(x, k)).length} of ${r.xs.filter(Boolean).length} unreadable` : 'unreadable: a data error';
     else if (v === null) q = m.comb ? `${r.xs.filter((x) => x && !isNum(x[k])).length} of ${r.xs.filter(Boolean).length} pools not read` : 'gap: never counted as 0';
     else if (v === undefined) q = 'the pool wasn’t there yet';
     const tt = s.map((x) => (map[x] ? map[x][2] : '')).filter(Boolean).join('; ') + (un ? `; ${HS_UTXT}` : '');
     if (uq && isNum(v)) q = uq;
     const bk = k === 'f' && m.bk ? m.bk.get(r.t) : null; // v0.8.3 · F
     if (bk) return `<span class="hs-dv ar-bk" data-k="f" data-x="arBacks" data-bk="${bk.b.toFixed(4)}"><span class="lbl">${label}</span><b class="ar-ap">~${usd(v)}</b><span class="q">volume backs ${arPct(bk.b)}</span></span>`;
-    const naV = (v === null && ((k === 'tv' && r.tvNa) || (k === 'f' && r.fNa))) || r.pre;
-    return `<span class="hs-dv${uq && isNum(v) ? ' uc' : ''}" data-k="${k}"><span class="lbl">${label}</span><b class="${isNum(v) ? '' : 'nr'}">${naV ? DASH : hsMoney(v, k === 'f' && r.fe)}</b><span class="q${naV ? ' na' : ''}" title="${esc(tt || q)}">${esc(q)}</span></span>`;
+    const naV = (v === null && ((k === 'tv' && r.tvNa) || (k === 'f' && r.fNa))) || r.pre, bad = v === null && !naV && r.ub && r.ub[k];
+    return `<span class="hs-dv${uq && isNum(v) ? ' uc' : ''}" data-k="${k}"${bad ? ` data-bad="1" title="${esc(HS_BTXT)}"` : ''}><span class="lbl">${label}</span><b class="${isNum(v) ? '' : 'nr'}">${naV ? DASH : bad ? 'unreadable' : hsMoney(v, k === 'f' && r.fe)}</b><span class="q${naV ? ' na' : ''}" title="${esc(tt || q)}">${esc(q)}</span></span>`;
   };
-  return `<span class="hs-dd">${hsDayTxt(r.t)}${m.sd ? sdChip(m.sd.by.get(r.t)) : ''}<small>${m.comb ? `${m.tiers.length} tiers combined` : esc(feeTxt(m.tiers[0].q.feeTier) + ' · ' + chainOf(m.tiers[0].q.chain).name)}</small></span>`
+  return `<span class="hs-dd" data-x="hsDay">${hsDayTxt(r.t)}${m.sd ? sdChip(m.sd.by.get(r.t)) : ''}<small>${m.comb ? `${m.tiers.length} tiers combined` : esc(feeTxt(m.tiers[0].q.feeTier) + ' · ' + chainOf(m.tiers[0].q.chain).name)}</small></span>`
     + dv('f', 'Fees') + dv('v', 'Volume') + dv('tv', 'TVL') + hsAprDv(m, r) + `<span class="hs-dv" data-k="r"><span class="lbl">Fee ÷ vol</span><b>${hsRate(r)}</b><span class="q">${isNum(r.f) && isNum(r.v) ? 'the fee the LPs kept' : DASH}</span></span>`
     + (r.pre ? `<span class="hs-pre">${(() => { const bt = hsBorn(m); return bt ? `before the pool existed (created ${dm(bt)}): nothing to read, never 0` : 'before the pool existed: nothing to read, never 0'; })()}</span>` : '')
     + `<button type="button" class="linkbtn hs-dc" data-act="ws-day" data-t="${r.t}" aria-label="Every pool of the pair on ${hsDayTxt(r.t)}">Day detail ▸</button>`;
@@ -7408,8 +7492,7 @@ function hsCursor(i, scrollRow = true) {
   if (!v || !v.rows.length) { const c = $('#hs-card'); if (c) c.innerHTML = hsCardHtml(WS.mod, null); return; }
   i = clamp(i, 0, v.rows.length - 1);
   v.i = i; WS.cur = v.rows[i];
-  const x = v.st.querySelector('.hs-x');
-  x.hidden = false; x.style.left = (HS_AX + (i + 0.5) * v.slot).toFixed(1) + 'px';
+  hsMarks2(v, i); // v0.8.5: the day picked, a thin line inside each plot, and bright on the date axis
   const c = $('#hs-card') || $('#ln-card');
   if (c) c.innerHTML = v.cardOf(i);
   const bn = $('#ar-bkn'); if (bn && WS.mod) { const tx = arBkLine(WS.mod, WS.cur); if (bn.textContent !== tx) bn.textContent = tx; } // v0.8.3 · F
@@ -7422,6 +7505,18 @@ function hsCursor(i, scrollRow = true) {
       if (scrollRow) { const top = now.offsetTop - tb.querySelector('thead').offsetHeight; if (top < tb.scrollTop || top + now.offsetHeight > tb.scrollTop + tb.clientHeight - 4) tb.scrollTop = Math.max(0, top - tb.clientHeight / 2); }
     }
   }
+}
+function hsMarks2(v, i) {
+  const x = (HS_AX + (i + 0.5) * v.slot).toFixed(1) + 'px';
+  for (const ch of v.st.querySelectorAll('.hs-ch')) {
+    const mk = ch.querySelector('.hs-mk'), box = ch.querySelector('.hs-svg'), s = box && box.querySelector('svg');
+    if (!mk) continue;
+    if (!s) { mk.hidden = true; continue; }
+    const Ht = +s.getAttribute('height') || 0;
+    mk.hidden = false; mk.style.left = x; mk.style.top = (box.offsetTop + HS_PT + 2) + 'px'; mk.style.height = Math.max(0, Ht - HS_PT - 3) + 'px'; // clear of the title's tap box above the plot
+  }
+  const ax = v.st.querySelector('[data-svg="ax"]');
+  if (ax && v.rows.length) ax.innerHTML = hsAxis(v.rows, v.Wd, i);
 }
 const hsIdx = (v, cx) => clamp(Math.floor((cx - v.st.getBoundingClientRect().left - HS_AX) / v.slot), 0, v.rows.length - 1);
 function hsSel(a, b) {
@@ -7536,7 +7631,7 @@ function wsPair(p) {
   });
   const tot = sum(rows.map((r) => r.vol)), cols = [wsSelf(), ...MG_COL];
   const tbl = `<div class="tbl-box" style="margin:0"><table class="ws-pt"><thead><tr><th>Pool</th><th>Volume share</th><th>LP fees / day</th><th>Per $1k / day</th><th>Net APR</th><th>TVL</th><th>History</th></tr></thead><tbody>`
-    + rows.map((r) => `<tr class="${r.q.id === p.id ? 'self' : ''}"><td><i class="sq" style="--c:${cols[r.i % cols.length]}"></i>${chainMark(r.q.chain)}${feeTxt(r.q.feeTier)} · ${esc(dexV(r.q))}${r.q.id === p.id ? ' · this' : ''}</td><td>${tot > 0 && r.vol != null ? pct(r.vol / tot, { dp: 0 }) : DASH}</td><td>${usd(r.perDay)}</td><td>${isNum(r.per1k) ? '$' + r.per1k.toFixed(2) : DASH}</td><td class="${r.net < 0 ? 'neg' : ''}">${aprBadge(r.q, wk, aprPd(r.net, { block: true }), r.net)}</td><td>${usd(r.q.tvlUsd)}</td><td>${histBtn(r.q, { list: 'wspair', cls: 'sm' })}</td></tr>`).join('') + '</tbody></table></div>';
+    + rows.map((r) => `<tr class="${r.q.id === p.id ? 'self' : ''}"><td><i class="sq" style="--c:${cols[r.i % cols.length]}"></i>${chainMark(r.q.chain)}${feeTxt(r.q.feeTier)} · ${esc(dexV(r.q))}${r.q.id === p.id ? ' · this' : ''}</td><td>${tot > 0 && r.vol != null ? pct(r.vol / tot, { dp: 0 }) : DASH}</td><td>${usd(r.perDay)}</td><td>${usd2(r.per1k)}</td><td class="${r.net < 0 ? 'neg' : ''}">${aprBadge(r.q, wk, aprPd(r.net, { block: true }), r.net)}</td><td>${usd(r.q.tvlUsd)}</td><td>${histBtn(r.q, { list: 'wspair', cls: 'sm' })}</td></tr>`).join('') + '</tbody></table></div>';
   WS.mod = null;
   return `<div class="card"><span class="lbl">${esc(pairName(key))} · every pool of the pair · ${WIN_LABEL[wk]}</span><div style="margin-top:8px">${tbl}</div></div>` + lnBlock(lnModel(pools, cols), `Fees, volume and TVL a day: every pool of ${pairName(key)}`);
 }
@@ -7664,6 +7759,8 @@ document.addEventListener('auxclick', (e) => {
 });
 document.addEventListener('dblclick', (e) => { const b = e.target.closest && e.target.closest('#ws .hs-chip[data-act="ws-tier"]'); if (!b || b.dataset.v === 'all') return; WS.tiers = [b.dataset.v]; WS.zoom = null; wsRender(); refocus(`#ws [data-act="ws-tier"][data-v="${b.dataset.v}"]`); }); // keep one tier alone
 if (window.__lpsHooks) window.__lpsHooks.ws = () => ({ open: WS.open, id: WS.id, tab: WS.tab, lvl: WS.lvl && WS.lvl.kind, list: WS.list.length, tiers: WS.tiers ? WS.tiers.slice() : null, range: wsRange(), cur: WS.cur, zoom: WS.zoom, ms: WS.ms, big: WS.big, cmp: WS.cmp.slice(), dead: WS.dead, full: WS.full }); // the browser tests only
+// v0.8.5: the audits walk every pool's History (the live audit prints counts only): the pools' ids, and the workspace opened on one
+if (window.__lpsHooks) { window.__lpsHooks.ids = () => (S.live && Array.isArray(S.live.pools) ? S.live.pools.map((q) => q.id) : []); window.__lpsHooks.wsGo = (id, tab = 'history') => wsOpen(id, tab, null, { list: [id] }); }
 // /v060-js
 // ---------- jumps that land with the heading in view ----------
 let settle = 0;
@@ -7966,7 +8063,7 @@ const whyLegend = () => Object.keys(WI).map((k) => `<div>${wiSvg(k)}<span><b>${W
 
 // ---------- the top strip: Ethereum gas against its own range, three prices, the next pass (all from live.json) ----------
 const GAS_BANDS = ['cheap', 'normal', 'busy', 'expensive'];
-const gwei = (x) => (isNum(x) && x > 0 ? (x >= 99.5 ? String(Math.round(x)) : x.toPrecision(2)) : DASH); // 2 significant digits: 0.042, 0.40, 12
+const gwei = (x) => (isNum(x) && x > 0 ? (x >= 99.5 ? int(x) : x < 1e-6 ? '<0.000001' : x.toPrecision(2)) : DASH); // 2 significant digits: 0.042, 0.40, 12
 function gasArc(g) {
   let f = null;
   if (isNum(g.gwei) && g.gwei > 0 && isNum(g.p10) && isNum(g.p90) && g.p10 > 0 && g.p90 > g.p10) f = clamp(Math.log(g.gwei / g.p10) / Math.log(g.p90 / g.p10), 0, 1);
@@ -7986,7 +8083,7 @@ function gasPop() {
     + `<p>Typical: p10 <b>${gwei(g.p10)}</b> · median <b>${gwei(g.p50)}</b> · p90 <b>${gwei(g.p90)}</b> gwei</p>`
     + `<p>${basis ? 'Compared with ' + basis + ': cheap below p25, normal to p60, busy to p90, expensive above.' : 'Not enough history yet to call it cheap or busy.'}</p>`;
 }
-function mkt(x) { if (!isNum(x) || x <= 0) return DASH; return x >= 1e4 ? '$' + (x / 1e3).toFixed(1) + 'K' : x >= 1000 ? '$' + Math.round(x).toLocaleString('en-US') : x >= 100 ? '$' + Math.round(x) : '$' + x.toFixed(2); }
+function mkt(x) { if (!isNum(x) || x <= 0) return DASH; if (x >= 1e6) return usd(x); return x >= 1e4 ? '$' + (x / 1e3).toFixed(1) + 'K' : x >= 1000 ? '$' + Math.round(x).toLocaleString('en-US') : x >= 100 ? '$' + Math.round(x) : '$' + x.toFixed(2); }
 function pxChip(c, q0) {
   const q = q0 || {}, ch = isNum(q.ch24) ? q.ch24 : null, dir = ch == null ? 'na' : ch > 0 ? 'up' : ch < 0 ? 'dn' : 'na';
   const SRC = { defillama: 'DefiLlama', coinbase: 'Coinbase', coingecko: 'CoinGecko' }, src = SRC[q.src] ? ' · ' + SRC[q.src] : '';
@@ -8894,7 +8991,7 @@ const gwCap = (s) => { const t = String(s); return t.charAt(0).toUpperCase() + t
 const gwLab = (p, id) => { const c = (Array.isArray(p.checks) ? p.checks : []).find((x) => x && x.id === id); return c && c.label ? String(c.label) : String(id).replace(/-/g, ' '); };
 const gwList = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
 const gwQ = (p, ids) => gwList(ids.map((id) => `“${esc(gwLab(p, id))}”`)); // check names, quoted (already escaped)
-const gwUsd = (x) => '$' + Math.abs(x).toFixed(2);
+const gwUsd = (x) => usd2(Math.abs(x));
 const gwPct = (x) => (!isNum(x) ? DASH : x > 0 && x < 0.0001 ? 'under 0.01%' : pct(x, { dp: Math.abs(x) < 0.1 ? 2 : 0 }));
 // the parts: v is shown (null: a dash), c is what the score counted (staying power not measured shows a dash and counts 0)
 function gwParts(g, y) {
@@ -9494,6 +9591,9 @@ const XG = {
   hsapr: { title: 'Fee APR a day', meaning: 'Each UTC day’s LP fees as a yearly rate on everything the pool held that day.',
     how: 'The day’s LP fees ÷ the pool’s TVL at the day’s end × 365, before LVR and costs (inside a tight range it is higher). The gold line is its 7-day average. A day with its fees or TVL not read is a gap, never 0%; unconfirmed fees never set the axis or the average.',
     valueLine: (el) => xJoin(xNum(el.matches('.hs-dv') && el.querySelector('b') ? el.querySelector('b') : el), xDay(el)) },
+  hsDay: { title: 'The day picked', meaning: 'The thin line inside each History chart, and the bright date under them, mark the day the card above shows.',
+    how: 'Hover, or tap and hold and slide, or press ← → on the charts to move it; a row of the day table puts it on that day. It stays inside each chart’s plot, never across a title or a button. A value off any sane scale (raw token units or a broken price) reads “unreadable” and is never drawn; a real day far above the others runs off the top under a ▲ with its value.',
+    valueLine: (el) => xDay(el) || xText(el) },
   srcFees: { title: 'Where a day’s fees come from', meaning: 'The small letter after the amount names the reading behind it.',
     how: 's = the day’s own swaps, summed (exact) · x = the pool’s fee counters (exact) · e = estimated as the day’s volume × the fee (≈) · g = a gap average, a stretch not split into days yet. Swaps win over the counters, the counters over an estimate.',
     valueLine: (el) => xJoin(`source: ${xSrc('f', el.textContent)}`, xDay(el)) },
