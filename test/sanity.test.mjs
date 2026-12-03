@@ -145,6 +145,15 @@ test('rate: the counters\' day far above its volume × the fee rate falls back t
   assert.equal(g.why.f.get(t), 'rate');
   for (const src of ['s', 'e']) assert.deepEqual(crossGate({ y: [[t, 1000, src]], yv: [[10000, 'g']], rate: RATE }).y[0], [t, 1000, src], `${src} never judged by rate`);
   assert.deepEqual(crossGate({ y: [[t, 9, 'x']], yv: [[0, 'g']], rate: RATE }).y[0], [t, 9, 'x'], 'a day under $10 is never judged');
+  // the neighbours: a counters' day in line with the pool's exact days around it keeps its figure (the candle may miss
+  // volume); one far above them (an LP pulled liquidity during the day) gives way to the estimate
+  const days = DAYS.slice(-11), around = (f) => days.map((d, i) => [d, i === 10 ? f : 1000, 'x']), vols = days.map(() => [10000, 'g']);
+  g = crossGate({ y: around(1100), yv: vols, rate: RATE });
+  assert.deepEqual(g.y.at(-1), [t, 1100, 'x'], 'above 4× its volume × the rate but in line with its neighbours: stands');
+  assert.equal(g.why.f.size, 0, 'none refused');
+  g = crossGate({ y: around(5000), yv: vols, rate: RATE });
+  assert.deepEqual(g.y.at(-1), [t, 100, 'e'], '5× its neighbours and 12× its volume × the rate: the estimate');
+  assert.equal(g.why.f.get(t), 'rate', 'listed with its reason though a source stands in');
   // a dynamic fee: only fees above the volume itself
   assert.deepEqual(crossGate({ y: [[t, 900, 'x']], yv: [[1000, 'g']], rate: RATE, dyn: true }).y[0], [t, 900, 'x']);
   assert.deepEqual(crossGate({ y: [[t, 1500, 'x']], yv: [[1000, 'g']], rate: RATE, dyn: true }).y[0], [t, 10, 'e'], 'its estimate at today\'s rate');
@@ -180,7 +189,8 @@ test('gatePool: yq lists the refused days and their reasons; the counts are the 
   const gp = gatePool({ fy: g.fy, vt: g.vt, hr: { d: [[DAYS[0], 1, 7e10, 7e12, 0.1]], h: [[DAYS[0], 1, 1, -5, 0]] }, rate: RATE });
   assert.equal(gp.yq.t.length, BAD.size);
   assert.ok(gp.yq.t.every(([t, c]) => BAD.has(t) && c === 'px'));
-  assert.deepEqual(gp.yq.f, [], 'fee days fell back to the estimate: not null, so not in yq');
+  assert.ok(gp.yq.f.length === BAD.size && gp.yq.f.every(([t, c]) => BAD.has(t) && c === 'px'), 'fee days fell back to the estimate, listed with the reason the counters\' day was refused');
+  for (const [t] of gp.yq.f) assert.equal(gp.y.find((r) => r[0] === t)[2], 'e');
   assert.equal(gp.ytp.b, gp.yt.filter((r) => r[1] === 'b').length);
   assert.equal(gp.yp.est, gp.y.filter((r) => r[2] === 'e').length);
   assert.deepEqual(gp.d[0].slice(2, 4), [null, null], 'the daily chart\'s figures above $50B: null');

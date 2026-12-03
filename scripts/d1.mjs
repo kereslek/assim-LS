@@ -5,8 +5,8 @@
 //                                and settled hours D1 lacks or holds from a worse source, within the day's write budget
 //   node scripts/d1.mjs verify   row counts and date ranges per table; N random pool-days of history.json against D1
 //   node scripts/d1.mjs audit    the history's sanity gates (lib/sanity.mjs) on the archive: how many rows hold a figure the
-//                                gates refuse (above $50B, the counters far above the volume, fees above 10× the TVL, and
-//                                with the restored history.json the days it refuses); read-only
+//                                gates refuse (above $50B, fees above 10× the TVL, and with the restored history.json the
+//                                days it refused a figure on: a pool price off market, the counters far above the volume); read-only
 //   node scripts/d1.mjs fix      the same, nulling those fields (figure, source, rank) within the day's write budget; run
 //                                only on the owner's yes, after a pass of the gated scanner rewrote history.json
 // Needs CF_ACCOUNT_ID and CF_API_TOKEN (and LOCK_PASSPHRASE for import, verify, audit and fix). Prints yes/no, counts, dates
