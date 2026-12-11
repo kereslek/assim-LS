@@ -72,4 +72,13 @@ test('the scan: a watched thin pool at the lowest tick never reaches history.jso
     for (const d of l.match(/\$[0-9][0-9a-zA-Z,.]*[0-9a-zA-Z]/g) || []) assert.ok(['$1e12', '$50B', '$1,000', '$10'].includes(d), `only the constant thresholds carry a $: ${d}`);
     assert.ok(!/\d{4}-\d{2}-\d{2}/.test(l), 'no date');
   }
+  // the market-valuation probe (scripts/mktaudit.mjs, diag.yml part "market") on the same files: counts only
+  const mk = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'mktaudit.mjs')], { cwd: dir, encoding: 'utf8', env: ENV(dir), timeout: 120e3 });
+  assert.equal(mk.status, 0, mk.stdout + mk.stderr);
+  const ml = mk.stdout.split('\n').filter((l) => l.trim());
+  assert.ok(ml.some((l) => /^TVL 'px' days: \d+ in 1 pools/.test(l)) && ml.some((l) => /^summary: 'px' days \d+;/.test(l)), ml.join('\n'));
+  for (const l of ml) {
+    assert.ok(!/0x[0-9a-f]{4,}/i.test(l) && !l.toLowerCase().includes(SYM4.toLowerCase()) && !/\b(ONE|TWO|THREE|UNI|WETH|USDC)\b/.test(l), `no address or ticker: ${l}`);
+    assert.ok(!/\$\d/.test(l) && !/\d{4}-\d{2}-\d{2}/.test(l), `no amount, no date: ${l}`);
+  }
 });
