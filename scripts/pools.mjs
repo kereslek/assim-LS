@@ -7,7 +7,9 @@
 // Base (Uniswap v3 and v4, PancakeSwap v3; lib/discover.mjs), whose ages come from the last 72 hours of
 // creation events and whose cross-check is DexScreener (GeckoTerminal's spacing would cost minutes).
 // Those parts run within read caps (lib/chains.mjs caps, lib/budget.mjs): a part that reaches its time or call
-// limit stops, what it did not read is null ("not read"), and the log says which cap stopped it.
+// limit stops, what it did not read is null ("not read"), and the log says which cap stopped it. The v3 factory's
+// creation events (since May 2021) are kept in out/cache between rebuilds (lib/evcache.mjs): each rebuild reads only
+// the blocks since the last one, within caps.v3events (uncapped, a slow full read ate the loop's whole pass, 4-7 Dec 2026).
 // Public market data only: the log shows counts, ratios, dates, venue names and quote symbols, never an address.
 // The owner's watch list (lib/watch.mjs), read only with the lock (the loop's passes, whose output is sealed; pools.yml builds
 // the list without it): its tokens join the universe whatever their rank and its pools are added as they are, on Ethereum
@@ -24,6 +26,7 @@ import { buildUniverse, cachedUniverse, priceTokens } from '../lib/universe.mjs'
 import { makeApiCounter } from '../lib/apicount.mjs';
 import { geckoTokenPools, dexScreenerTokenPairs, eachSpaced } from '../lib/aggregators.mjs';
 import { pageLogs, rpcLogs } from '../lib/logs.mjs';
+import { loadCreations, readCreations, saveCreations } from '../lib/evcache.mjs';
 import { logsAdaptive } from '../lib/logs-adaptive.mjs';
 import { BASE, PANCAKE_V3, V3_FEES } from '../lib/pools.mjs';
 import { CHAINS, timeOfBlock, blockAtTime, blocksBack, chainOn } from '../lib/chains.mjs';
@@ -198,18 +201,31 @@ const logStats = {};
 const head = await rpc.call('eth_getBlockByNumber', [tag, false]);
 const nowTs = head?.timestamp ? parseInt(head.timestamp, 16) : Math.floor(Date.now() / 1000);
 const timeOf = (b) => nowTs - (block - b) * 12; // post-merge slots are 12 s (missed slots make this slightly late)
-const ev = SKIP.has('events') ? { logs: [], complete: false, calls: 0, reason: 'skipped', reached: block } : await timed('v3 events', () => pageLogs(getJson, { base: 'https://eth.blockscout.com/api', address: C.v3Factory, fromBlock: C.v3FactoryBlock, toBlock: block, tries: 5, spacingMs: 1500 }));
-const created = ev.logs.map(decodePoolCreated).filter(Boolean);
-let eventsComplete = ev.complete, via = `Blockscout ${ev.calls} pages`;
-if (!ev.complete && !SKIP.has('events')) {
-  const rest = await timed('v3 events rpc', () => logsAdaptive(logRpc, { address: C.v3Factory, topics: [TOPICS.poolCreated] }, ev.reached, block, { step: 9000, maxStep: 9000, minStep: 500, segments: 3, retries: 3, waitMs: 3000, confirmEmpty: true, stats: logStats }));
-  if (rest) {
-    const seen = new Set(created.map((e) => e.id));
-    for (const e of rest.map(decodePoolCreated).filter(Boolean)) if (!seen.has(e.id)) { seen.add(e.id); created.push(e); }
-    eventsComplete = true;
-  }
-  via += ` stopped (${ev.reason}) at block ${ev.reached}; RPCs ${rest ? 'read the rest' : 'could not read the rest'}; empty answers confirmed by a second node ${logStats.emptyChecked || 0}, of which wrong ${logStats.emptyWrong || 0}`;
-}
+// The record is kept in out/cache between rebuilds (lib/evcache.mjs): a rebuild reads only from its last block on (256
+// blocks again, for reorgs and an indexer running behind), through RPC chunks; a missing or corrupt file means the full
+// read (Blockscout pages, then RPC chunks where they stop). All of it within caps.v3events: on the cap what was read
+// is kept (the file moves forward) and the list says INCOMPLETE until a later rebuild reads the rest.
+const EV_FILE = 'out/cache/v3-created-ethereum.json';
+const evCap = makeBudget(CHAINS.ethereum.caps.v3events);
+const evCache = SKIP.has('events') ? { rec: null, why: 'skipped' } : loadCreations(EV_FILE, { chain: 'ethereum', address: C.v3Factory, fromBlock: C.v3FactoryBlock });
+const evr = SKIP.has('events')
+  ? { events: [], complete: false, reached: C.v3FactoryBlock, handoff: false, via: { warm: false, pages: null, rpcBlocks: 0, rpcRanges: 0, stopped: 'skipped', saved: 0, saveFailed: false } }
+  : await timed('v3 events', () => readCreations({
+    cache: evCache.rec, fromBlock: C.v3FactoryBlock, head: block, overlap: 256, step: CHAINS.ethereum.logMax, chunks: 60, budget: evCap, decode: decodePoolCreated,
+    pages: (a, b) => pageLogs(getJson, { base: 'https://eth.blockscout.com/api', address: C.v3Factory, fromBlock: a, toBlock: b, tries: 5, spacingMs: 1500, budget: evCap }),
+    rpcRange: (a, b) => logsAdaptive(logRpc, { address: C.v3Factory, topics: [TOPICS.poolCreated] }, a, b, { step: CHAINS.ethereum.logMax, maxStep: CHAINS.ethereum.logMax, minStep: 500, segments: 3, retries: 3, waitMs: 3000, confirmEmpty: true, stats: logStats, budget: evCap }),
+    save: (r) => saveCreations(EV_FILE, { chain: 'ethereum', address: C.v3Factory, fromBlock: C.v3FactoryBlock, ...r }),
+  }));
+const created = evr.events.map((e) => ({ ...e }));
+const eventsComplete = evr.complete;
+const via = [
+  evr.via.warm ? `kept record to block ${evr.via.cachedTo}, read again from ${evr.via.from}` : `no kept record (${evCache.why})`,
+  evr.via.pages ? `Blockscout ${evr.via.pages.calls} pages${evr.via.pages.complete ? '' : ` stopped (${evr.via.pages.reason}) at block ${evr.via.pages.reached}`}` : null,
+  evr.via.rpcRanges ? `RPC chunks ${evr.via.rpcBlocks} blocks; empty answers confirmed by a second node ${logStats.emptyChecked || 0}, of which wrong ${logStats.emptyWrong || 0}` : null,
+  evr.complete ? null : `stopped (${evr.via.stopped}) at block ${evr.reached}, the next rebuild goes on from there`,
+  `reads ${evCap.note()}`,
+  `record ${evr.via.saved ? 'saved' : evr.via.saveFailed ? 'NOT saved' : 'unchanged'}`,
+].filter(Boolean).join('; ');
 for (const e of created) if (e.time == null) e.time = timeOf(e.block);
 say(eventsComplete ? true : null, 'v3 events', eventsComplete ? `${created.length} pools created since May 2021 (${via})` : `${created.length} creation events read, then INCOMPLETE (${via})`);
 const candKey = new Set(cand3.map((c) => `${c.t0}:${c.t1}:${c.fee}`));
@@ -220,7 +236,7 @@ const onlyEvents = ours.filter((e) => !byId3.has(e.id)).length, onlyLookups = v3
 // A known gap (runs of 7 and 8 Nov 2026, both with Blockscout stopped at block 16,410,882): when Blockscout stops early
 // and the RPCs read the rest, one pool of the lookups has had no creation event in the list. Exactly that, and only
 // then, is tolerated: N/A (never a pass), and the pool keeps no creation time (its creation-events check stays failed).
-const handoffGap = eventsComplete && !ev.complete && onlyEvents === 0 && onlyLookups === 1;
+const handoffGap = eventsComplete && evr.handoff && onlyEvents === 0 && onlyLookups === 1;
 say(eventsComplete ? (onlyEvents === 0 && onlyLookups === 0 ? true : handoffGap ? null : false) : null, 'v3 cross-check', `our pairs in the factory's events ${ours.length}, in the lookups ${v3.length}; events only ${onlyEvents}, lookups only ${onlyLookups}${handoffGap ? ' (tolerated: Blockscout stopped early and the RPCs read the rest, the known one-pool hand-off gap)' : ''}`);
 for (const e of ours) { const p = byId3.get(e.id); if (p) { p.createdBlock = e.block; p.createdAt = e.time; } }
 const WIN = 50000;
