@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { initLock } from '../lib/lock.mjs';
 import { openStore } from '../lib/store.mjs';
-import { HOUR, MIN, DAY, seedState, recordPass, markPass, healthOf, runLoop, rehearsalPass, watchdogDecision, watchdog } from '../scripts/loop.mjs';
+import { HOUR, MIN, DAY, seedState, recordPass, markPass, healthOf, runLoop, rehearsalPass, watchdogDecision, watchdog, listIsStale } from '../scripts/loop.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DUMMY = 'loop test dummy passphrase, not a secret';
@@ -112,6 +112,58 @@ test('a live run loops until its deadline, then asks for a successor; a short-li
   assert.ok(none.refused && none.passes === 0 && e.markers.every((m) => m === 'no'), 'no live pass wired: nothing runs, no successor');
   // planted fault: a successor asked for at the start is caught by the marker check
   assert.notEqual(['yes', ...q.markers].every((m) => m === 'no'), true);
+});
+
+test('a pass that rebuilds the pool list gets the longer limit; a list slower than the plain limit no longer fails every pass', async () => {
+  // made-up timings: the list takes 55 minutes and is written only at its end, a scan 8; the plain limit is 50 minutes
+  const sim = (store, opts) => {
+    const f = fakes(store);
+    let list = false;
+    const limits = [];
+    f.deps.needsList = () => !list;
+    f.deps.runPass = async (cmd, { timeoutMs }) => {
+      limits.push(timeoutMs);
+      const need = list ? 8 * MIN : 63 * MIN, t = Math.min(need, timeoutMs);
+      f.set(f.at() + t);
+      if (!list && t >= 55 * MIN) list = true;
+      return t < need ? { ok: false, code: null, timedOut: true } : { ok: true, code: 0, timedOut: false };
+    };
+    return { f, limits, run: () => runLoop({ passCmd: 'made-up pass', mode: 'live', spacing: 360, deadlineMs: 320 * MIN, passTimeoutMs: 50 * MIN, ...opts }, f.deps) };
+  };
+  const a = sim(setup().store, { listTimeoutMs: 90 * MIN });
+  const r = await a.run();
+  assert.equal(a.limits[0], 90 * MIN, 'the first pass builds the list: 90 minutes');
+  assert.ok(a.limits.slice(1).every((l) => l <= 50 * MIN), 'once the list is there: the plain limit');
+  assert.equal(r.ok, r.passes, 'every pass done');
+  assert.equal(r.exitCode, 0);
+  assert.ok(a.f.lines.some((l) => /^pass 1: ok \(builds the pool list: 90 min limit\)/.test(l)), 'the public line says which limit');
+  assert.ok(publicOnly(a.f.lines));
+  // planted fault: the old behaviour (one limit for every pass) stops the list each time and no pass is ever done (4-7 Dec 2026)
+  const old = sim(setup().store, {});
+  const o = await old.run();
+  assert.equal(o.ok, 0);
+  assert.equal(o.exitCode, 1);
+  // the deadline still bounds a list pass: with 20 minutes to the deadline it gets 20 + 15 minutes of grace, not 90
+  const late = sim(setup().store, { listTimeoutMs: 90 * MIN, deadlineMs: 20 * MIN });
+  const lr = await late.run();
+  assert.ok(late.limits.every((l) => l <= 35 * MIN), `bounded by deadline + grace: ${late.limits.map((l) => l / MIN)}`);
+  assert.ok(lr.passes >= 1);
+  // a broken staleness test counts as a list to build (never a shorter limit than the list needs)
+  const b = sim(setup().store, { listTimeoutMs: 90 * MIN, maxPasses: 1 });
+  b.f.deps.needsList = () => { throw new Error('made-up'); };
+  await b.run();
+  assert.equal(b.limits[0], 90 * MIN);
+});
+
+test('the pool list is stale when missing, unreadable or past its age (the scan sets its time back to 1970 on a watch change)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-list-'));
+  const file = path.join(dir, 'pools-made-up.json');
+  assert.equal(listIsStale(file, 360 * MIN), true, 'missing');
+  fs.writeFileSync(file, '{}');
+  assert.equal(listIsStale(file, 360 * MIN), false, 'just written');
+  assert.equal(listIsStale(file, 360 * MIN, Date.now() + 361 * MIN), true, 'over 6 hours old');
+  fs.utimesSync(file, new Date(0), new Date(0));
+  assert.equal(listIsStale(file, 360 * MIN), true, 'time set back');
 });
 
 test('counters persist between runs inside the sealed live.json; the watchdog start and the gap between runs count', async () => {

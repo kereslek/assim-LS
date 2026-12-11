@@ -3,10 +3,16 @@
 //
 //   node scripts/loop.mjs --pass "<command>" [--mode live|rehearsal] [--by manual|self|watchdog|schedule]
 //        [--spacing 360] [--deadline-min 320] [--max-passes N] [--pass-timeout-min 45] [--dry-run] [--no-restore]
+//        [--list-file out/pools-ethereum.json --list-max-age-min 360 --list-timeout-min 90]
 //   node scripts/loop.mjs rehearsal-pass       a dummy pass: a sealed made-up live.json through lib/store.mjs
 //   node scripts/loop.mjs watchdog [--dry-run] [--stale-min 20]
 //
 // - A failed pass never ends the loop; the process exits 1 only if every pass failed.
+// - A pass that must rebuild the pool list (--list-file missing, or older than --list-max-age-min: the same test the
+//   live pass command makes before it runs scripts/pools.mjs) gets --list-timeout-min instead of --pass-timeout-min.
+//   The list takes about 35-55 minutes and is written only at its end, so under the plain pass limit a slow list was
+//   stopped before it was written, and every later pass started it again from nothing (4-7 Dec 2026: 10 runs in a row
+//   with no pass done). Each run's first pass always rebuilds it (a fresh runner has no list).
 // - After each pass: the loop's health counters go into the sealed live.json (health.loop), then the sealed
 //   files are published (--dry-run: checked, nothing pushed). Counters persist between runs inside that
 //   sealed file: at start the data branch is restored (publish-data --restore) and they are read back.
@@ -99,7 +105,7 @@ export function injectHealth(store, state, { now, next = null, sealedLog = null 
 // guests(phase, ctx): the keys step; phase 'start' (ctx: { remoteRead, remoteKeys }) may migrate, 'pass' never does.
 // apiAuth(phase): the archive API's token hashes after the keys step (async; never fails a pass: a throw is one line).
 export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spacing = 360, deadlineMs = 320 * MIN, maxPasses = null,
-  passTimeoutMs = 45 * MIN, dryRun = true, restore = true }, deps) {
+  passTimeoutMs = 45 * MIN, listTimeoutMs = null, dryRun = true, restore = true }, deps) {
   const { say, now, sleep, runPass, publish, store, marker } = deps;
   const t0 = now(), timing = { restore: 0, pass: 0, health: 0, publish: 0, rest: 0 };
   marker('no');
@@ -132,7 +138,10 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
     i++;
     const s = now();
     let r;
-    try { r = await runPass(passCmd, { pass: i, mode, timeoutMs: Math.max(MIN, Math.min(passTimeoutMs, deadline + GRACE - s)) }); } catch { r = { ok: false, code: null, timedOut: false }; }
+    let list = false;
+    if (isNum(listTimeoutMs) && deps.needsList) { try { list = deps.needsList() === true; } catch { list = true; } }
+    const limit = list ? Math.max(passTimeoutMs, listTimeoutMs) : passTimeoutMs;
+    try { r = await runPass(passCmd, { pass: i, mode, timeoutMs: Math.max(MIN, Math.min(limit, deadline + GRACE - s)) }); } catch { r = { ok: false, code: null, timedOut: false }; }
     const a = now() - s;
     state = recordPass(state, { t: s, ok: r.ok }, now());
     const h0 = now();
@@ -152,7 +161,7 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
     const passOk = r.ok && pubOk;
     if (passOk) ok++;
     timing.pass += a; timing.health += b; timing.publish += c;
-    say(`pass ${i}: ${passOk ? 'ok' : 'FAILED'}${r.timedOut ? ' (stopped at its time limit)' : ''}${inj === 'ok' ? '' : ` (counters not written: live.json ${inj})`} · pass ${secs(a)}s, health ${secs(b)}s, publish ${secs(c)}s`);
+    say(`pass ${i}: ${passOk ? 'ok' : 'FAILED'}${r.timedOut ? ' (stopped at its time limit)' : ''}${list ? ` (builds the pool list: ${secs(limit) / 60} min limit)` : ''}${inj === 'ok' ? '' : ` (counters not written: live.json ${inj})`} · pass ${secs(a)}s, health ${secs(b)}s, publish ${secs(c)}s`);
     if (mode === 'live' && now() - t0 >= HANDOVER_AFTER) marker('yes');
     if (maxPasses != null && i >= maxPasses) break;
     const rest = Math.max(minRest, spacing * 1000 - (now() - s));
@@ -191,6 +200,12 @@ export function runPassCommand(cmd, { pass, mode, timeoutMs }) {
     child.on('error', () => { clearTimeout(timer); resolve({ ok: false, code: null, timedOut }); });
     child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0 && !timedOut, code, timedOut }); });
   });
+}
+
+// Whether the next pass rebuilds the pool list: the file is missing, unreadable or older than maxAgeMs (the live pass
+// command's own test, which also catches the scan setting the file's time back to 1970 when the watch list changed).
+export function listIsStale(file, maxAgeMs, now = Date.now()) {
+  try { return now - fs.statSync(file).mtimeMs > maxAgeMs; } catch { return true; }
 }
 
 function writeMarker(value) {
@@ -270,13 +285,16 @@ async function main(argv) {
   const store = openStore({ keys });
   const mode = arg('--mode', 'rehearsal') === 'live' ? 'live' : 'rehearsal';
   const dryRun = mode !== 'live' || argv.includes('--dry-run');
+  const listFile = arg('--list-file', '') || null;
   const doneFiles = new Set(); // inbox files whose requests were applied or refused: removed after the next publish
   const auth = { state: {}, last: null }; // the archive API's token sync: what this process last synced, and its last line
   const res = await runLoop({
     passCmd: arg('--pass', ''), mode, by: arg('--by', 'manual'), dryRun, restore: !argv.includes('--no-restore'),
     spacing: num('--spacing', 'SPACING', 360), deadlineMs: num('--deadline-min', 'DEADLINE_MIN', 320) * MIN,
     maxPasses: argv.includes('--max-passes') ? num('--max-passes', '', 3) : null, passTimeoutMs: num('--pass-timeout-min', 'PASS_TIMEOUT_MIN', 45) * MIN,
+    listTimeoutMs: listFile ? num('--list-timeout-min', 'LIST_TIMEOUT_MIN', 90) * MIN : null,
   }, {
+    needsList: listFile ? () => listIsStale(listFile, num('--list-max-age-min', 'LIST_MAX_AGE_MIN', 360) * MIN) : null,
     say, store, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), runPass: runPassCommand, marker: writeMarker,
     publish: ({ dryRun: d }) => publishData({ dryRun: d, say, ownKeys: true }), restore: () => restoreData({ say }),
     sealedLog: () => ({ lines: stats().lines, errors: stats().errors, categories: stats().categories }),
