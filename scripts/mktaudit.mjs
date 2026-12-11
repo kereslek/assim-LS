@@ -66,10 +66,16 @@ function splitDay(a, b) {
   return { r0, r1, px: sp == null ? null : (Number(sp) / 2 ** 96) ** 2 };
 }
 
-const F = () => ({ px: 0, stands: new Map(), ref: 0, coarse: 0, split: 0, splitMatch: 0, exactOk: 0, exactFail: new Map(), naiveOk: 0, naiveFail: new Map(), far: new Map(), age: new Map(), pools: new Set(), refPools: new Set(), exactPools: new Set(), refBy: new Map(), reread: new Map(), exactState: new Map() });
+const F = () => ({ px: 0, stands: new Map(), ref: 0, coarse: 0, split: 0, splitMatch: 0, exactOk: 0, exactFail: new Map(), naiveOk: 0, naiveFail: new Map(), far: new Map(), age: new Map(), pools: new Set(), refPools: new Set(), exactPools: new Set(), refBy: new Map(), reread: new Map(), exactState: new Map(), pxGold: 0, exactGold: 0, naiveGold: 0 });
 const S = { f: F(), v: F(), t: F() };
 const hidden = { f: new Map(), v: new Map(), t: new Map() };
 const naiveVsExact = new Map();
+// golden days (the owner's "are we dropping golden days as outliers?", 11 Dec 2026): a pool-day whose volume (the row that
+// stands, swaps or candle, sane) is in the pool's top 5% of read days and at least 3× the median of its read days in the 30
+// days before (5 of them at least)
+const GD = { days: 0, pools: new Set(), all: { f: new Map(), v: new Map(), t: new Map() }, gold: { f: new Map(), v: new Map(), t: new Map() },
+  rate: { n: 0, e: 0, nul: 0, other: 0, gold: 0, rG: [], rN: [] }, tvl: { n: 0, low: 0, notLow: 0, noMed: 0, gold: 0 } };
+const med = (a) => { const x = a.filter(isNum).sort((p, q) => p - q); return x.length ? (x.length % 2 ? x[(x.length - 1) / 2] : (x[x.length / 2 - 1] + x[x.length / 2]) / 2) : null; };
 let pools = 0, skipped = 0, judgedPx = 0;
 const farOf = (k) => (k > 10 || k < 0.1 ? 'over 10×' : k > 2 || k < 0.5 ? '2–10×' : Math.abs(k - 1) > 0.2 ? '20–100%' : '10–20%');
 const ageOf = (t) => (now - t <= 15 * DAY ? 'last 14 days' : now - t <= 91 * DAY ? '15–90 days' : 'older');
@@ -93,6 +99,39 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
   for (const [b, r] of byDay) { const x = exactDay(r, byDay.get(b + 1)); if (x) ex.set(b * DAY, x); }
   const exQ = (t) => splitDay(byDay.get(t / DAY), byDay.get(t / DAY + 1));
   const idx = new Map(cg.y.map((r, i) => [r[0], i]));
+  // golden volume days and the refusals on them
+  const sane = (r) => (r && isNum(r[0]) && !absurd(r[0]) ? r[0] : null);
+  const vols = (cg.yv || []).map(sane), tvls = (cg.yt || []).map(sane);
+  const rd = vols.filter((x) => x != null).sort((a, b) => b - a), thr = rd.length ? rd[Math.max(0, Math.ceil(rd.length * 0.05) - 1)] : null;
+  const trail = (arr, i) => { const t = cg.y[i][0], xs = []; for (let j = i - 1; j >= 0 && cg.y[j][0] >= t - 30 * DAY; j--) if (arr[j] != null) xs.push(arr[j]); return xs.length >= 5 ? med(xs) : null; };
+  const goldMemo = new Map();
+  const golden = (i) => {
+    if (i == null) return false;
+    if (!goldMemo.has(i)) { const v = vols[i], m30 = v != null && thr != null && v >= thr ? trail(vols, i) : null; goldMemo.set(i, m30 != null && v >= 3 * m30); }
+    return goldMemo.get(i);
+  };
+  for (let i = 0; i < cg.y.length; i++) if (golden(i)) { GD.days++; GD.pools.add(id); }
+  for (const k of ['f', 'v', 't']) for (const [t, c] of cg.yq?.[k] || []) { inc(GD.all[k], c); if (golden(idx.get(t))) inc(GD.gold[k], c); }
+  for (const [t, c] of cg.yq?.f || []) {
+    if (c !== 'rate') continue;
+    const i = idx.get(t);
+    if (i == null) continue;
+    GD.rate.n++;
+    const r = cg.y[i];
+    if (r[1] == null) GD.rate.nul++; else if (r[2] === 'e') GD.rate.e++; else GD.rate.other++;
+    const f0 = fy.y[i]?.[2] === 'x' ? fy.y[i][1] : null, v0 = vt.yv?.[i]?.[0];
+    const ratio = isNum(f0) && isNum(v0) && v0 > 0 && rate ? f0 / (v0 * rate) : null;
+    if (golden(i)) { GD.rate.gold++; if (ratio != null) GD.rate.rG.push(ratio); } else if (ratio != null) GD.rate.rN.push(ratio);
+  }
+  const tvlDays = new Set([...(cg.yq?.f || []), ...(cg.yq?.t || [])].filter(([, c]) => c === 'tvl').map(([t]) => t));
+  for (const t of tvlDays) {
+    const i = idx.get(t);
+    if (i == null) continue;
+    GD.tvl.n++;
+    if (golden(i)) GD.tvl.gold++;
+    const end = vt.yt?.[i]?.[0], m30 = trail(tvls, i);
+    if (!isNum(end) || m30 == null || !(m30 > 0)) GD.tvl.noMed++; else if (end < 0.1 * m30) GD.tvl.low++; else GD.tvl.notLow++;
+  }
   const exact = { Y: cg.y.map((r) => [...r]), V: cg.yv ? cg.yv.map((r) => [...r]) : null, T: cg.yt ? cg.yt.map((r) => [...r]) : null, put: [] };
   const naive = { Y: cg.y.map((r) => [...r]), V: cg.yv ? cg.yv.map((r) => [...r]) : null, T: cg.yt ? cg.yt.map((r) => [...r]) : null, put: [] };
   for (const [k, list] of [['f', cg.yq?.f], ['v', cg.yq?.v], ['t', cg.yq?.t]]) {
@@ -101,6 +140,8 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
       const X = S[k], i = idx.get(t);
       if (i == null) continue;
       X.px++; X.pools.add(id); inc(X.age, ageOf(t));
+      const gold = golden(i);
+      if (gold) X.pxGold++;
       const row = k === 'f' ? cg.y[i] : k === 'v' ? cg.yv[i] : cg.yt[i], at = k === 'f' ? 1 : 0;
       inc(X.stands, row[at] != null ? `stands on ${row[at + 1]}` : 'null');
       const mk = book.pxOn(P, t);
@@ -124,7 +165,7 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
       if (!(isNum(u0) && isNum(u1))) continue;
       // split-less: q at the market's USD per token1 (token0's side still at the pool's own price): for scale only
       const nUsd = fig && isNum(fig[0]) && Number.isInteger(d1) ? (fig[0] / 10 ** d1) * u1 : null;
-      if (nUsd != null) naive.put.push({ k, i, t, usd: nUsd, src });
+      if (nUsd != null) naive.put.push({ k, i, t, usd: nUsd, src, gold });
       // exact: the token amounts one by one (a counters' day with its raw rows still in the tiers)
       // (a swaps' day refused: the same day's counters, when their raw rows are held)
       if (k === 'f' && Number.isInteger(d0) && Number.isInteger(d1)) {
@@ -134,7 +175,7 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
           const qRaw = sd.r0 * (sd.px ?? 0) + sd.r1;
           if (xf && isNum(xf[0]) && xf[0] > 0 && Math.abs(qRaw / xf[0] - 1) < 1e-3) X.splitMatch++;
           const eUsd = (sd.r0 / 10 ** d0) * u0 + (sd.r1 / 10 ** d1) * u1;
-          exact.put.push({ k, i, t, usd: eUsd, src: 'x', state });
+          exact.put.push({ k, i, t, usd: eUsd, src: 'x', state, gold });
           if (src === 'x' && nUsd != null && eUsd > 0) { const r = nUsd / eUsd; inc(naiveVsExact, Math.abs(r - 1) <= 0.02 ? 'within 2%' : Math.abs(r - 1) <= 0.1 ? '2–10%' : Math.abs(r - 1) <= 0.5 ? '10–50%' : 'over 50%'); }
         }
       }
@@ -153,7 +194,7 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
     for (const p of R.put) {
       const X = S[p.k];
       const c = own.get(p) ?? g.why[p.k].get(p.t) ?? null;
-      if (c) inc(X[failKey], c); else { X[okKey]++; if (okKey === 'exactOk') inc(X.exactState, p.state); }
+      if (c) inc(X[failKey], c); else { X[okKey]++; if (okKey === 'exactOk') inc(X.exactState, p.state); if (p.gold) X[okKey === 'exactOk' ? 'exactGold' : 'naiveGold']++; }
     }
   }
   judgedPx += fy.n.px + (vt.n.v?.px || 0) + (vt.n.t?.px || 0);
@@ -170,4 +211,11 @@ for (const k of ['f', 'v', 't']) {
 }
 say(`split-less ÷ exact market value on the counters' days with both: ${show(naiveVsExact)}`);
 say(`summary: 'px' days ${all}; with a market reference ${allRef} (${pct(allRef, all)}); recoverable with the token amounts known one by one ${allExact} (${pct(allExact, all)}); split-less recoverable (would still use the pool's own price for token0's side) ${allNaive} (${pct(allNaive, all)})`);
+const codes = (m) => show(m);
+say(`golden days (a day's volume, read and sane, in the pool's top 5% of read days and at least 3× the median of its read days in the 30 before, 5 at least): ${GD.days} pool-days in ${GD.pools.size} pools`);
+say(`golden days, refused figures on them by field and code: fees ${codes(GD.gold.f)} (of all refused ${codes(GD.all.f)}); volume ${codes(GD.gold.v)} (of ${codes(GD.all.v)}); TVL ${codes(GD.gold.t)} (of ${codes(GD.all.t)})`);
+const f2 = (x) => (x == null ? '—' : x.toFixed(2));
+say(`golden days, rate: ${GD.rate.n} fee refusals; fell back to the estimate (volume × rate) ${GD.rate.e}, null ${GD.rate.nul}, other ${GD.rate.other}; on golden volume days ${GD.rate.gold} (refused fee ÷ volume × rate: median ${f2(med(GD.rate.rG))} over ${GD.rate.rG.length}), elsewhere median ${f2(med(GD.rate.rN))} over ${GD.rate.rN.length}`);
+say(`golden days, tvl: ${GD.tvl.n} pool-days refused (fees and TVL); end TVL under 10% of its 30-day median ${GD.tvl.low}, not ${GD.tvl.notLow}, no median or no TVL ${GD.tvl.noMed}; on golden volume days ${GD.tvl.gold}`);
+say(`golden days, px: ${['f', 'v', 't'].map((k) => `${name[k]} ${S[k].pxGold} of ${S[k].px} on golden volume days (market-valued with the token amounts known ${S[k].exactGold}, split-less ${S[k].naiveGold})`).join('; ')}`);
 done(0);
