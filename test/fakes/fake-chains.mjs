@@ -21,6 +21,9 @@
 // tick (a thin pool any small swap runs to the edge), while its candles still close at the token's made-up USD price, and
 // its token1 fee counter grows by about 0.001 WETH of LP fees a day: the fee history must never value a day through that
 // price (lib/sanity.mjs 'px'; before the gates those days read about 1e36 USD of fees and 1e39 USD of TVL).
+// FAULT=off-market-ref: the same, with the v4 ETH pool's wall raised so its map holds more than the watched pool: the market
+// book then has a reference for both tokens on those days (the watched pool's own close for its token, the v4 pool's for
+// ETH), so the scan values them at the market's price where it knows each token's amount (lib/sanity.mjs marketValue).
 import fs from 'node:fs';
 import { selector } from '../../lib/keccak.mjs';
 import { amountsInRange, sqrtAtTick, amount0Delta } from '../../lib/v3math.mjs';
@@ -56,7 +59,7 @@ const NET = {
 const pools = [
   { chain: 'ethereum', dex: 'uniswap', v: 3, id: A('a'), t0: T1, t1: WETH, fee: 3000, ts: 60, tick: tickOf(2 / 2250), wall: 10n ** 23n, fp: 0x44 },
   { chain: 'ethereum', dex: 'uniswap', v: 3, id: '0x1d42064fc4beb5f8aaf85f4617ae8b3b5b8bd801', t0: UNI, t1: WETH, fee: 3000, ts: 60, tick: tickOf(7 / 2250), wall: 10n ** 19n, fp: 0 },
-  { chain: 'ethereum', dex: 'uniswap', v: 4, id: '0x' + 'c'.repeat(64), t0: ZERO, t1: T1, fee: 3000, ts: 60, tick: tickOf(2250 / 2), wall: 10n ** 20n, sw: [1n, 100n] },
+  { chain: 'ethereum', dex: 'uniswap', v: 4, id: '0x' + 'c'.repeat(64), t0: ZERO, t1: T1, fee: 3000, ts: 60, tick: tickOf(2250 / 2), wall: process.env.FAULT === 'off-market-ref' ? 10n ** 21n : 10n ** 20n, sw: [1n, 100n] },
   { chain: 'ethereum', dex: 'pancakeswap', v: 3, id: A('d'), t0: T2, t1: USDC, fee: 2500, ts: 50, tick: tickOf(0.5), wall: 0n, k: 2n * 10n ** 8n, fp: FP_PCS },
   { chain: 'base', dex: 'uniswap', v: 3, id: A('e'), t0: T3, t1: BWETH, fee: 3000, ts: 60, tick: tickOf(4 / 2250), wall: 10n ** 23n, fp: 0x44 },
   { chain: 'base', dex: 'pancakeswap', v: 3, id: A('f'), t0: T3, t1: BWETH, fee: 500, ts: 10, tick: tickOf(4 / 2250), wall: 3n * 10n ** 22n, fp: FP_PCS, young: true },
@@ -119,7 +122,8 @@ const S = { bal: selector('balanceOf(address)'), ts: selector('getCurrentBlockTi
 const BASE_FG = 10n ** 40n;
 const ageDays = (chain, tag) => Math.round((NOW - NET[chain].ts(parseInt(tag, 16))) / 86400);
 const MIN_SQRT = 4295128740n; // just above v3's MIN_SQRT_RATIO: the pool's price at the lowest tick
-const offMarket = (p, k) => process.env.FAULT === 'off-market' && p.id === A('9') && k >= 3 && k <= 60;
+const OFF = ['off-market', 'off-market-ref'].includes(process.env.FAULT);
+const offMarket = (p, k) => OFF && p.id === A('9') && k >= 3 && k <= 60;
 const sqrtX96 = (p, tag) => { const k = tag ? ageDays(p.chain, tag) : 0; return k === 0 ? p.sim.end : offMarket(p, k) ? MIN_SQRT : wobble(p, k); };
 function answer(chain, target, data, tag) {
   const t = target.toLowerCase(), sel = data.slice(0, 10), v4 = [S.s4, S.l4, S.bm4, S.t4, S.fg4].includes(sel), b = parseInt(tag, 16);
@@ -139,7 +143,7 @@ function answer(chain, target, data, tag) {
   const arg = () => Number(BigInt.asIntN(256, BigInt('0x' + (v4 ? data.slice(74, 138) : data.slice(10, 74)))));
   const isNow = b === NOW_POOL(p);
   if (sel === S.fg0) return W(BASE_FG + (isNow ? p.sim.fg : 0n));
-  if (sel === S.fg1) return W(BASE_FG + (process.env.FAULT === 'off-market' && p.id === A('9') ? BigInt(400 - ageDays(chain, tag)) * ((10n ** 15n << 128n) / p.L) : 0n));
+  if (sel === S.fg1) return W(BASE_FG + (OFF && p.id === A('9') ? BigInt(400 - ageDays(chain, tag)) * ((10n ** 15n << 128n) / p.L) : 0n));
   if (sel === S.fg4) return W(BASE_FG + (isNow ? p.sim.fg : 0n)) + W(BASE_FG);
   if (sel === S.s0) return W(sqrtX96(p, tag)) + W(p.tick) + W(0) + W(1) + W(1) + W(p.fp ?? 0) + W(1);
   if (sel === S.s4) return W(sqrtX96(p, tag)) + W(p.tick) + W(0) + W(p.fee);

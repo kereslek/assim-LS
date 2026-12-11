@@ -146,7 +146,7 @@ say(`absurd figures, valued again from the caches: ${B.recomputed} (the stored f
 say(`absurd figures' pool price: at an extreme tick (beyond ±800,000) ${B.extreme}; over 100× from the pool's price now ${B.farNow}; a market reference that day ${B.ref} (more than 10% off it ${B.refOff}, within ${B.refIn}); a quote token valued at over 10× or under a tenth of its price today ${B.coarse}`);
 
 // ---- C. the gates on every pool: the same caches valued again, as the scan does with lib/sanity.mjs ---------------------
-const C = { pools: 0, skipped: 0, touched: 0, touchedAbsurd: 0, f: tally(), v: tally(), t: tally(), fell: 0, judged: 0, refDays: 0, left: 0, rebuilt: 0, same: 0, sameGated: 0, refused: 0, refusedElsewhere: 0, poolsElsewhere: 0 };
+const C = { mv: 0, pools: 0, skipped: 0, touched: 0, touchedAbsurd: 0, f: tally(), v: tally(), t: tally(), fell: 0, judged: 0, refDays: 0, left: 0, rebuilt: 0, same: 0, sameGated: 0, refused: 0, refusedElsewhere: 0, poolsElsewhere: 0 };
 const dev = { n: 0, in2: 0, in10: 0, in50: 0, over50: 0 };
 for (const [id, h] of Object.entries(hist.pools || {})) {
   const m = meta.get(id), s = snaps.get(id);
@@ -155,7 +155,8 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
   const reachMs = isNum(CHAINS[m.chain]?.archiveDays) ? CHAINS[m.chain].archiveDays * DAY : null, rate = rateOf(m), q = quotesOf.get(m.chain) || new Set();
   const pool = { d0: m.t0?.dec, d1: m.t1?.dec, usd0: m.t0?.usd ?? null, usd1: m.t1?.usd ?? null, pxNow: m.price ?? null };
   const P = bookPool(m), mkt = (t) => book.pxOn(P, t);
-  const gate = { mkt: (t) => { const x = mkt(t); return x; }, quotes: { q0: q.has(m.t0?.addr), q1: q.has(m.t1?.addr), usd0: pool.usd0, usd1: pool.usd1 } };
+  // the scan's gate, market valuation included (a 'px' figure with its split and a reference: lib/sanity.mjs marketValue)
+  const gate = { mkt: (t) => { const x = mkt(t); return x; }, usd: (t) => book.usdPair(P, t), quotes: { q0: q.has(m.t0?.addr), q1: q.has(m.t1?.addr), usd0: pool.usd0, usd1: pool.usd1 } };
   // without the gates first: does the probe rebuild what the loop stored?
   const fy0 = feeYear({ series: s, gt: gt.get(id) ?? null, sx: sx.p.get(id) ?? null, now, reachMs, pool: { ...pool, rate, dyn: !!m.dynamicFee, createdAt: m.createdAt } });
   const same = (rows) => rows.filter((r, i) => { const o = h.y[i]; return o && o[0] === r[0] && o[2] === r[2] && ((o[1] == null && r[1] == null) || (isNum(o[1]) && isNum(r[1]) && Math.abs(o[1] - r[1]) <= 1e-3 * Math.max(1, Math.abs(o[1])))); }).length;
@@ -169,7 +170,7 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
     const f = cg.n.f[c] || 0, v = cg.n.v[c] || 0, t = cg.n.t[c] || 0;
     inc(C.f, c, f); inc(C.v, c, v); inc(C.t, c, t); refused += f + v + t;
   }
-  C.fell += cg.n.fell; C.judged += cg.n.judged; C.refDays += cg.n.refDays;
+  C.fell += cg.n.fell; C.judged += cg.n.judged; C.refDays += cg.n.refDays; C.mv += cg.n.mv.f + cg.n.mv.v + cg.n.mv.t;
   if (refused) { C.touched++; C.refused += refused; if (absurdPools.has(id)) C.touchedAbsurd++; else { C.poolsElsewhere++; C.refusedElsewhere += refused; } }
   for (const [rows, at] of [[cg.y, 1], [cg.yv, 0], [cg.yt, 0]]) for (const r of rows || []) if (r[at] != null && (!isNum(r[at]) || r[at] > CAP)) C.left++;
   // how far the exact figures' pool prices sit from the market that day, where there is a reference
@@ -187,7 +188,7 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
 }
 say(`gates on every pool (the caches valued again): ${C.pools} pools (${C.skipped} not scored or no snapshots); the stored fee rows match the rebuild without gates on ${C.same} of ${C.rebuilt} days, with the gates on ${C.sameGated}`);
 say(`gates refuse: fees ${show(C.f)}; volume ${show(C.v)}; TVL ${show(C.t)}; ${C.fell} days fell back to the next source; in ${C.touched} pools (${C.touchedAbsurd} of them with an absurd stored figure; ${C.poolsElsewhere} others, ${C.refusedElsewhere} figures)`);
-say(`after the gates: figures above $50B or not finite ${C.left}; exact figures judged ${C.judged}, with a market reference that day ${C.refDays}`);
+say(`after the gates: figures above $50B or not finite ${C.left}; exact figures judged ${C.judged}, with a market reference that day ${C.refDays}; market-valued ${C.mv}`);
 say(`exact figures' pool price against the market that day (${dev.n} with a reference): within 2% ${dev.in2}, 2–10% ${dev.in10}, 10–50% ${dev.in50}, over 50% ${dev.over50}`);
 
 // ---- E. the refusals outside the absurd pools, by kind: is the gate right there? ----------------------------------------

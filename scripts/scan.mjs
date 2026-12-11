@@ -41,7 +41,7 @@ import { DAY, parseStore, serializeStore, mergeStore, pastBlockAnswer } from '..
 import { BACKFILL, blockClock, storePoints, planBackfill, runBudgeted, retryJobs, readBackfill, probeMoments, oldestMissing } from '../lib/backfill.mjs';
 import { FEEHIST, DEEP_RANK, deepMoments, foldDeep, feeYear, fetchVolumes, packGt, unpackGt, windowSeries, median as midOf } from '../lib/feehist.mjs';
 import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine } from '../lib/exactfees.mjs';
-import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines } from '../lib/tvlhist.mjs';
+import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines, splitWanted } from '../lib/tvlhist.mjs';
 import { allWindows, gemWarnings, isHooked } from '../lib/windows.mjs';
 import { buildPairs } from '../lib/pairs.mjs';
 import { historyRows } from '../lib/charts.mjs';
@@ -588,9 +588,18 @@ async function writeOutputs() {
   // first hour ('m')
   const rows = new Map();
   const tvPass = { r: 0, m: 0, b: 0, unread: 0 };
+  // the split re-read (lib/tvlhist.mjs splitWanted, the owner's "1+2", 11 Dec 2026): pool-days queued, readings replaced
+  const tvSplit = { queued: 0, read: 0 };
   let tvChanged = false;
   touchTv(tvCache, mapped, passT);
-  const tvKeep = (p, day, reading, src, now) => { if (day != null && reading && recordTv(tvCache, p.id, { day, reading, src, now, chain: p.chain })) { tvPass[src]++; tvChanged = true; } };
+  const tvKeep = (p, day, reading, src, now, resplit = false) => {
+    if (day == null || !reading || !recordTv(tvCache, p.id, { day, reading, src, now, chain: p.chain, resplit })) return;
+    if (resplit) tvSplit.read++; else tvPass[src]++;
+    tvChanged = true;
+  };
+  // the market each day (lib/sanity.mjs marketBook): the candle closes of the deepest pools holding each token as
+  // GeckoTerminal's base token; built from the candles held when the reads start (the split re-read), and again below
+  const mktPool = (p) => ({ id: p.id, chain: p.chain, t0: p.t0, t1: p.t1, tvl: p.tvl ?? p.mapUsd ?? 0, weth: p.X.WETH });
   for (const X of ctxs) {
     const endDay = endOfDay(X.passT);
     const balPools = endDay == null ? [] : X.mapped.filter((p) => p.v === 3 && !tvHeld(tvCache, p.id, endDay));
@@ -639,6 +648,18 @@ async function writeOutputs() {
       const tvAt = new Map(X.mapped.map((p) => [p.id, new Set(tvCache.get(p.id)?.d.keys() || [])]));
       const reachMs = isNum(X.CH.archiveDays) ? X.CH.archiveDays * DAY : null;
       const tvFirst = Math.max((Math.floor(X.passT / DAY) - TVLHIST.days) * DAY, reachDay(X.passT, reachMs) ?? -Infinity);
+      // the split re-read: a reading held without its two balances, on a day the pool's own price was more than 10% off
+      // a market reference, is read again at its 00:05 block (first among the pool's deep moments, in the same batches and
+      // time budget) and replaced, so the market's price can value it (lib/sanity.mjs marketValue). v4 maps, days past
+      // the archive's reach: never.
+      const book0 = marketBook(mapped.map(mktPool), gtCache), redoOf = new Map();
+      for (const p of X.mapped) {
+        if (p.v !== 3 || !keepChains.has(X.CH.id)) continue;
+        const P = mktPool(p), w = splitWanted(tvCache.get(p.id), { v: p.v, d0: p.X.tok.get(p.t0)?.decimals, d1: p.X.tok.get(p.t1)?.decimals, pxOn: (t) => book0.pxOn(P, t), from: tvFirst });
+        if (!w.size) continue;
+        redoOf.set(p.id, w); tvSplit.queued += w.size;
+        for (const d of w) tvAt.get(p.id).delete(d);
+      }
       const balAt = (p, T) => { const d = p.v === 3 ? endOfDay(T) : null; return d != null && d >= tvFirst && !tvAt.get(p.id).has(d); };
       const callsAt = (p, T) => (balAt(p, T) ? [...bfCalls(p), ...balanceCalls(p)] : bfCalls(p));
       const byId = new Map(X.mapped.map((p) => [p.id, p]));
@@ -652,8 +673,10 @@ async function writeOutputs() {
       const deepMax = keepChains.has(X.CH.id) ? (eth ? FEEHIST.deep.batches : bfc?.deep ?? 0) : 0;
       // the deep moments: the fee history's and the days a v3-style pool's TVL is missing, both back to the chain's
       // archive reach (Base), newest first, at most FEEHIST.deep.perPool a pool
+      // (the split re-read's days first: lib/tvlhist.mjs unionMoments)
       const deepOf = (s, o, p) => unionMoments(deepMoments(s, { ...o, reachMs, perPool: FEEHIST.deep.perPool }),
-        p?.v === 3 ? tvlMoments(s, { ...o, have: tvAt.get(p.id), reachMs, perPool: FEEHIST.deep.perPool }) : null, FEEHIST.deep.perPool);
+        p?.v === 3 ? tvlMoments(s, { ...o, have: tvAt.get(p.id), reachMs, perPool: FEEHIST.deep.perPool, redo: redoOf.get(p.id) }) : null, FEEHIST.deep.perPool,
+        redoOf.has(p?.id) ? (T) => redoOf.get(p.id).has(endOfDay(T)) : null);
       let plan = { jobs: [], wanted: 0, planned: 0 }, deep = { jobs: [], wanted: 0, planned: 0 }, jobs = [], run = { results: [], started: 0, skipped: 0, retried: 0 };
       await timed(X.CH.prefix + 'backfill', async () => {
         let clock, known = anchors;
@@ -715,7 +738,10 @@ async function writeOutputs() {
             rows.get(id).push({ t: Number(ts) * 1000, block: job.block, ...r.row, parked: null }); bf.rows++; if (isDeep) bf.deepRows++;
             // the balances count only with the pool there at that block (its row), and only at a day's end (a batch that
             // landed outside the hour is read again at a corrected block)
-            if (bal) { const reading = holdings(readBalances(bal), r.row.sqrtPriceX96); if (!reading) tvPass.unread++; else tvKeep(p, endOfDay(Number(ts) * 1000), reading, 'b', X.passT); }
+            if (bal) {
+              const reading = holdings(readBalances(bal), r.row.sqrtPriceX96), day = endOfDay(Number(ts) * 1000);
+              if (!reading) tvPass.unread++; else tvKeep(p, day, reading, 'b', X.passT, !!redoOf.get(id)?.has(day));
+            }
           }
           else if (r.kind === 'unborn') {
             const m = isDeep ? deepUnborn : unborn;
@@ -1080,9 +1106,13 @@ async function writeOutputs() {
   // The history's sanity gates (lib/sanity.mjs, the owner's "audit all these figures", 3 Dec 2026): an exact day or a TVL
   // reading is valued through the pool's own price at its end, which counts only within 10% of the market that day (rule
   // 12). The market each day: the candle closes of the deepest pools holding each token as GeckoTerminal's base token.
-  const mktPool = (p) => ({ id: p.id, chain: p.chain, t0: p.t0, t1: p.t1, tvl: p.tvl ?? p.mapUsd ?? 0, weth: p.X.WETH });
+  // A figure refused so with its two token amounts known (the caches' split) is valued at the market's price instead and
+  // marked (history.json ym; lib/sanity.mjs marketValue): the pool's own price values nothing.
   const mktBook = marketBook(mapped.map(mktPool), gtCache);
-  const gateOf = (p, t0, t1) => { const P = mktPool(p); return { mkt: (t) => mktBook.pxOn(P, t), quotes: { q0: p.X.quoteAddrs.has(p.t0), q1: p.X.quoteAddrs.has(p.t1), usd0: t0.usd ?? null, usd1: t1.usd ?? null } }; };
+  const gateOf = (p, t0, t1) => {
+    const P = mktPool(p);
+    return { mkt: (t) => mktBook.pxOn(P, t), usd: (t) => mktBook.usdPair(P, t), quotes: { q0: p.X.quoteAddrs.has(p.t0), q1: p.X.quoteAddrs.has(p.t1), usd0: t0.usd ?? null, usd1: t1.usd ?? null } };
+  };
   const fyOf = new Map();
   for (const p of mapped) {
     const s2 = snaps2.get(p.id), t0 = p.X.tok.get(p.t0) || {}, t1 = p.X.tok.get(p.t1) || {};
@@ -1176,7 +1206,7 @@ async function writeOutputs() {
       // in u (unconfirmed), which the page marks (lib/spikes.mjs)
       const sp = feeSpikes({ d: hr.d, y: g.y, gt: gtCache.get(p.id) ?? null, rate, su: g.su });
       fh.spikes += sp.spikes; fh.backed += sp.backedN; fh.bySwaps += sp.bySwaps; if (sp.u) fh.uPools++;
-      hp[p.id] = { ...hr, y: g.y, yp: g.yp, yv: g.yv, yt: g.yt, yvp: g.yvp, ytp: g.ytp, ...(sp.u ? { u: sp.u } : {}), ...(g.yq ? { yq: g.yq } : {}) };
+      hp[p.id] = { ...hr, y: g.y, yp: g.yp, yv: g.yv, yt: g.yt, yvp: g.yvp, ytp: g.ytp, ...(sp.u ? { u: sp.u } : {}), ...(g.yq ? { yq: g.yq } : {}), ...(g.ym ? { ym: g.ym } : {}) };
       tvTot.pools++; tvTot.days += g.y.length; tvTot.b += g.ytp.b; tvTot.r += g.ytp.r; tvTot.m += g.ytp.m; tvTot.gone += vt.gone; tvTot.open += vt.open;
       if (p.v === 4) tvTot.goneV4 += vt.gone; else tvTot.goneReach += vt.gone;
       tvTot.vs += g.yvp.s; tvTot.vg += g.yvp.g; tvTot.vNull += g.y.length - g.yvp.s - g.yvp.g; tvTot.vx.push(...vt.vx);
@@ -1215,6 +1245,10 @@ async function writeOutputs() {
     const gl = gateLine(gT);
     say(true, 'history gates', gl);
     pub(`history gates: ${gl}`);
+    // the split re-read (lib/tvlhist.mjs splitWanted): pool-days queued this pass, readings replaced, TVL days market-valued
+    const sl = `queued ${tvSplit.queued}, read ${tvSplit.read}, market-valued ${gT.mv.t}`;
+    say(true, 'tvl split re-read', sl);
+    pub(`tvl split re-read: ${sl}`);
   }
   say(snapsOk ? true : false, 'sealed outputs', `live.json written with ${out.length} pools; history.json ${histWritten ? 'written' : 'kept (no new hourly row)'}; snapshots ${snapsOk ? (changed ? 'updated' : 'unchanged') : 'stored copy did not open: left as it was'}`);
   // the permanent archive in Cloudflare D1 (lib/d1.mjs, docs/DATA.md "D1 archive"): history.json's market rows, after every

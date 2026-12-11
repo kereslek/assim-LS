@@ -43,6 +43,8 @@ const gtOf = ({ close = () => USD0, vol = () => 5e5, from = TODAY - 366 * DAY } 
   return { t: NOW, b: 0, days };
 };
 const tvOf = (entries) => ({ c: 'ethereum', t: NOW, d: new Map(entries) });
+// a reading as the cache keeps it: [q, px, src] and, with the split (holdings' b0, b1), [q, px, src, b0, b1]
+const tvE = (h, src) => (h.length > 2 ? [h[0], h[1], src, h[2], h[3]] : [h[0], h[1], src]);
 // a pool watched for months: an hourly row 5 minutes past each hour (14 days) and a daily one (91 days), so the daily
 // and hourly backfill ask nothing of it (skip: days whose daily row is missing)
 function watched({ skip = [] } = {}) {
@@ -97,7 +99,7 @@ test('balances at a day\'s end → TVL at that day\'s prices (the close for the 
   const today = (d) => 2500 * (close(TODAY / DAY) / USD0) + 4000 * (close(TODAY / DAY) / PX);
   assert.ok(days.some((d) => !near(today(d), yt[(d - (TODAY - 10 * DAY)) / DAY][0])));
   // a pool holding nothing (both balances read as 0) is a real 0
-  assert.deepEqual(holdings([0n, 0n], SQRT), [0, Number(((Number(SQRT) / 2 ** 96) ** 2).toPrecision(6))]);
+  assert.deepEqual(holdings([0n, 0n], SQRT), [0, Number(((Number(SQRT) / 2 ** 96) ** 2).toPrecision(6)), 0, 0], 'the split: both balances as read');
 });
 
 test('a failed read or an unpriced token gives null, never 0 (planted fault: a failed balance read as 0)', () => {
@@ -114,7 +116,7 @@ test('a failed read or an unpriced token gives null, never 0 (planted fault: a f
   assert.equal(recordTv(cache, P3, { day: TODAY - DAY, reading: [-1, 1], src: 'b', now: NOW }), false);
   assert.equal(recordTv(cache, P3, { day: TODAY - DAY, reading: [1, 1], src: 'x', now: NOW }), false, 'an unknown source');
   // a reading the day can't be priced for: token decimals unknown, or no close and no price at all → null, never 0
-  const tv = tvOf([[TODAY - DAY, [...holdings(BAL, SQRT), 'b']]]);
+  const tv = tvOf([[TODAY - DAY, tvE(holdings(BAL, SQRT), 'b')]]);
   assert.deepEqual(volTvlYear({ y: yRows(TODAY - DAY), tv, pool: { ...POOL, d1: undefined }, now: NOW }).yt, [[null, null]]);
   assert.deepEqual(volTvlYear({ y: yRows(TODAY - DAY), tv, pool: { v: 3, d0: D0, d1: D1 }, now: NOW }).yt, [[null, null]]);
   // no reading at all: null, and counted as still to read (Ethereum v3)
@@ -213,7 +215,7 @@ test('alignment and precedence: yv and yt are the y rows\' days; the swaps over 
   const gap = gtOf(); gap.days.delete(TODAY - 4 * DAY);
   assert.deepEqual(volTvlYear({ y, gt: gap, pool: POOL, now: NOW }).yv[at(TODAY - 4 * DAY)], [null, null]);
   // the y rows decide the days: a reading before the pool's first y row is not shown
-  const late = volTvlYear({ y: y.slice(3), gt, tv: tvOf([[TODAY - 5 * DAY, [...q, 'b']]]), pool: POOL, now: NOW });
+  const late = volTvlYear({ y: y.slice(3), gt, tv: tvOf([[TODAY - 5 * DAY, tvE(q, 'b')]]), pool: POOL, now: NOW });
   assert.equal(late.yt.length, 3);
   assert.ok(late.yt.every((x) => x[0] == null));
   // the swaps÷candle ratio: only candle days of at least $1,000
@@ -257,7 +259,9 @@ test('the readings round-trip through snapshots.json; malformed entries dropped;
   assert.equal(packed[P3].s, 'b..r', 'one source a day, "." for none');
   assert.deepEqual(packed[P3].q, [q[0], null, null, q[0]]);
   const back = unpackTv(packed);
-  assert.deepEqual([...back.get(P3).d], [[TODAY - 4 * DAY, [...q, 'b']], [TODAY - DAY, [...q, 'r']]]);
+  assert.deepEqual([...back.get(P3).d], [[TODAY - 4 * DAY, tvE(q, 'b')], [TODAY - DAY, tvE(q, 'r')]], 'the split rides along (b0, b1)');
+  assert.deepEqual(packed[P3].b0, [q[2], null, null, q[2]]);
+  assert.equal(packed[V4ID].b0, undefined, 'no split held (a map reading): no column');
   assert.equal(back.get(V4ID).d.get(TODAY - 2 * DAY)[2], 'm');
   const bad = unpackTv({ a: { t: NOW, d0: 5, q: [1], px: [1], s: 'b' }, b: { t: NOW, d0: TODAY, q: [-1, 'x', 2], px: [1, 1, 1], s: 'bbz' }, c: { t: NOW, d0: TODAY, q: [1], px: [1], s: 'bb' } });
   assert.equal(bad.has('a'), false, 'a d0 off a UTC day: dropped');

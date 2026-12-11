@@ -24,7 +24,7 @@ const DUMMY = 'sanity scan test dummy passphrase, not a secret';
 const T4 = '0x' + '4'.repeat(40), W = '0x' + '9'.repeat(40), SYM4 = 'MADEUPWX';
 const ENV = (dir) => ({ PATH: process.env.PATH, HOME: process.env.HOME, LOCK_PASSPHRASE: DUMMY });
 const sane = (rows, at) => rows.every((r) => r[at] == null || (Number.isFinite(r[at]) && r[at] >= 0 && r[at] <= SANE.maxUsd));
-const GATE_LINE = /^history gates: \d+ figures refused in \d+ of \d+ pools: fees \d+ \(([a-z]+ \d+(, [a-z]+ \d+)*|none); \d+ fell back to the next source\), volume \d+ \(([a-z]+ \d+(, [a-z]+ \d+)*|none)\), TVL \d+ \(([a-z]+ \d+(, [a-z]+ \d+)*|none)\); daily and hourly chart figures \d+; exact figures judged against a market reference that day \d+ of \d+$/;
+const GATE_LINE = /^history gates: \d+ figures refused in \d+ of \d+ pools: fees \d+ \(([a-z]+ \d+(, [a-z]+ \d+)*|none); \d+ fell back to the next source\), volume \d+ \(([a-z]+ \d+(, [a-z]+ \d+)*|none)\), TVL \d+ \(([a-z]+ \d+(, [a-z]+ \d+)*|none)\); daily and hourly chart figures \d+; exact figures judged against a market reference that day \d+ of \d+; market-valued \d+ in \d+ pools \(fees \d+, volume \d+, TVL \d+\)$/;
 
 test('the scan: a watched thin pool at the lowest tick never reaches history.json as 1e36 USD; other pools untouched; counts only in the logs', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-sanity-'));

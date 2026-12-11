@@ -199,7 +199,7 @@ test('gatePool: yq lists the refused days and their reasons; the counts are the 
   assert.equal(gp.touched, true);
   const T = addTally(addTally(emptyTally(), gp), gatePool({ fy: year({ gate: { mkt: () => MKT, quotes }, c: caches({ bad: new Set() }) }).fy, vt: year({ gate: { mkt: () => MKT, quotes }, c: caches({ bad: new Set() }) }).vt, rate: RATE }));
   const line = gateLine(T);
-  assert.match(line, /^\d+ figures refused in 1 of 2 pools: fees \d+ \(px 6; 6 fell back to the next source\), volume 0 \(none\), TVL 6 \(px 6\); daily and hourly chart figures 3; exact figures judged against a market reference that day \d+ of \d+$/);
+  assert.match(line, /^\d+ figures refused in 1 of 2 pools: fees \d+ \(px 6; 6 fell back to the next source\), volume 0 \(none\), TVL 6 \(px 6\); daily and hourly chart figures 3; exact figures judged against a market reference that day \d+ of \d+; market-valued \d+ in \d+ pools \(fees \d+, volume \d+, TVL \d+\)$/);
   assert.ok(!/0x|\$\d|SMALL|WETH/i.test(line), 'counts only');
 });
 
