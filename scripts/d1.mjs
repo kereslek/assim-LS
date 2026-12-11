@@ -9,11 +9,30 @@
 //                                days it refused a figure on: a pool price off market, the counters far above the volume); read-only
 //   node scripts/d1.mjs fix      the same, nulling those fields (figure, source, rank) within the day's write budget; run
 //                                only on the owner's yes, after a pass of the gated scanner rewrote history.json
-// Needs CF_ACCOUNT_ID and CF_API_TOKEN (and LOCK_PASSPHRASE for import, verify, audit and fix). Prints yes/no, counts, dates
-// and category words only: never the account, the token, the database id, a pool, an amount or an API message.
+// The archive's sealed copy (lib/d1backup.mjs, docs/RESTORE.md "The D1 archive"):
+//   node scripts/d1.mjs backup --out <staged backup folder> [--lock lock]
+//                                every table (schema and rows) read in key order within the read cap, sealed with the lock
+//                                under the folder's keys.json (its owner slot: the private key) into <folder>/d1/archive.json,
+//                                opened and checked again before it is written (backup.yml); read-only on D1
+//   node scripts/d1.mjs restore-check --backup <dated folder> [--offline] [--max-age-d N] [--db assim-ls-archive] [--lock lock]
+//                                opens the folder's copy, recomputes every table's rows and checksum; without --offline also
+//                                reads the database again and compares row by row (lib/d1backup.mjs compareLive); read-only
+//   node scripts/d1.mjs restore --backup <dated folder> [--db assim-ls-archive] [--apply --confirm "RESTORE D1 <stamp> INTO <db>"]
+//                                writes only the rows the database lacks (never overwrites), within the day's write budget;
+//                                a dry run unless --apply with the exact confirmation; creates an assim-ls* database first if
+//                                missing (with --apply). Never automatic: only on the owner's yes (d1.yml dispatch)
+// Needs CF_ACCOUNT_ID and CF_API_TOKEN (not for restore-check --offline), and LOCK_PASSPHRASE for import, verify, audit, fix and
+// the archive's copy. Prints yes/no, counts, dates, sizes and category words only: never the account, the token, the database
+// id, a pool, an amount or an API message.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines } from '../lib/d1.mjs';
+import { BACKUP, D1_DIR, D1_FILE, checkArchive, compareLive, exportArchive, openArchive, restoreArchive, sealArchive } from '../lib/d1backup.mjs';
+import { isEnvelope, passphraseFrom, readLock } from '../lib/lock.mjs';
+import { openVault, readKeysFile, ringOf } from '../lib/keyring.mjs';
+import { stampTime } from './backup.mjs';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const hourText = (h) => (h == null ? '—' : new Date(Number(h) * HOUR).toISOString().slice(0, 13) + ':00Z');
@@ -39,8 +58,137 @@ async function dbOf(c, say) {
   return db;
 }
 
-export async function run(mode, { env = process.env, say = (s) => console.log(`d1 ${mode}: ${s}`), fetchImpl, load = market, sample = Number(env.D1_SAMPLE) > 0 ? Math.min(2000, Number(env.D1_SAMPLE)) : 1000, now = Date.now() } = {}) {
+// ---- the archive's sealed copy -------------------------------------------------------------------------------------
+const kb = (bytes) => Math.round(bytes / 1024);
+export const DB_NAME_RE = /^assim-ls[a-z0-9-]{0,40}$/;   // only ever an assim-ls* database
+export const restoreConfirm = (stamp, db) => `RESTORE D1 ${stamp} INTO ${db}`;
+// The keys for a dated folder: its own keys.json (the day's owner slots), opened with the passphrase; else the lock's own check.
+// A wrong passphrase throws here, before anything is read or written.
+export function folderRing(folder, { lockDir = 'lock', env = process.env } = {}) {
+  const kf = readKeysFile(folder);
+  return ringOf(openVault(readLock(lockDir), passphraseFrom(env), kf), kf);
+}
+const archivePath = (folder) => path.join(folder, D1_DIR, D1_FILE);
+const tableLine = (tables) => tables.map((t) => `${t.name} ${fmt(t.n)}`).join(', ');
+// Opens a folder's copy and checks it without D1: { archive, check, stamp, at, ok, lines }
+export function openFolderCopy(folder, { lockDir = 'lock', env = process.env, now = Date.now(), maxAgeD = null } = {}) {
+  const file = archivePath(folder ?? '');
+  if (!folder || !fs.existsSync(file)) return { ok: false, lines: ['archive copy in the folder: no'] };
+  const ring = folderRing(folder, { lockDir, env });
+  let envl = null;
+  try { envl = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { envl = null; }
+  if (!isEnvelope(envl)) return { ok: false, lines: ['archive copy: not a sealed envelope: FAIL'] };
+  const archive = openArchive(envl, ring.openers(D1_FILE));
+  const check = checkArchive(archive);
+  const stamp = path.basename(path.resolve(folder)), at = stampTime(stamp);
+  const lines = [`archive copy: ${kb(fs.statSync(file).size).toLocaleString('en-US')} KB sealed; opens with the lock: yes; read ${new Date(archive.t).toISOString().slice(0, 16)}Z, schema version ${archive.schemaVersion}`];
+  for (const t of check.tables) lines.push(`${t.name}: ${fmt(t.n ?? 0)} rows; checksum recomputed from the rows: ${t.ok ? 'match' : 'FAIL'}`);
+  if (check.problems.length) lines.push(`problems: ${check.problems.length} (${check.problems.join('; ')})`);
+  const checks = [['every table there, its rows and checksum as recorded', check.ok], ['the sealed time is the copy\'s own', envl.t === archive.t]];
+  if (at != null) checks.push(['read within 30 min after the backup\'s stamp', archive.t >= at - 60e3 && archive.t <= at + 30 * 60e3]);
+  if (maxAgeD != null) checks.push([`the copy is at most ${maxAgeD} days old`, archive.t <= now + 10 * 60e3 && now - archive.t <= maxAgeD * DAY]);
+  for (const [n, ok] of checks) lines.push(`${n}: ${ok ? 'pass' : 'FAIL'}`);
+  return { ok: checks.every(([, ok]) => ok), archive, check, stamp, at, lines, ageD: Math.round((now - archive.t) / DAY * 10) / 10 };
+}
+async function dbNamed(c, name, say) {
+  const db = await c.findDb(name);
+  say(`database ${name} exists: ${db ? 'yes' : 'no'}`);
+  return db;
+}
+
+export async function run(mode, { env = process.env, say = (s) => console.log(`d1 ${mode}: ${s}`), fetchImpl, load = market, sample = Number(env.D1_SAMPLE) > 0 ? Math.min(2000, Number(env.D1_SAMPLE)) : 1000, now = Date.now(), args = {}, clock = Date.now } = {}) {
+  const lockDir = args.lock || 'lock';
+  if (mode === 'restore-check' && args.offline) {
+    const r = openFolderCopy(args.backup, { lockDir, env, now, maxAgeD: args.maxAgeD ?? null });
+    for (const l of r.lines) say(l);
+    say(`offline (no D1 reads): ${r.ok ? 'PASS' : 'FAIL'}`);
+    return r.ok ? 0 : 1;
+  }
+  if ((mode === 'restore-check' || mode === 'restore') && !DB_NAME_RE.test(args.db || DB_NAME)) { say('database name: not an assim-ls* name'); return 1; }
   const c = makeClient({ accountId: env.CF_ACCOUNT_ID, token: env.CF_API_TOKEN, ...(fetchImpl ? { fetchImpl } : {}) });
+  if (mode === 'backup') {
+    const out = args.out;
+    if (!out || !fs.existsSync(path.join(out, 'lock', 'lock.json'))) { say('staged backup folder: missing'); return 1; }
+    const dest = archivePath(out);
+    if (fs.existsSync(path.join(out, D1_DIR))) { say('refusing: the folder holds an archive copy already; nothing written'); return 1; }
+    const ring = folderRing(out, { lockDir, env });   // a wrong passphrase stops here: nothing read, nothing written
+    const db = await dbOf(c, say);
+    if (!db) return 1;
+    let x;
+    try { x = await exportArchive(c, db, { clock }); } catch (e) {
+      if (e instanceof D1Error && e.category === 'cap') {
+        say(`${e.estimate != null ? `about ${fmt(e.estimate)} rows to read: ` : 'the read reached '}over the copy's cap of ${fmt(BACKUP.readCap)} rows read (30% of the free plan's ${fmt(BACKUP.freeReads)} a day); nothing written (the owner's call: docs/RESTORE.md "The D1 archive")`);
+        return 1;
+      }
+      throw e;
+    }
+    const a = x.archive;
+    say(`schema version ${a.schemaVersion}; ${a.tables.length} tables: ${tableLine(a.tables)} rows`);
+    say(`rows read ${fmt(x.stats.read)} (D1's count; estimate ${fmt(x.stats.estimate)}; cap ${fmt(BACKUP.readCap)} of the free plan's ${fmt(BACKUP.freeReads)} a day), ${x.stats.calls} requests, ${Math.round(x.stats.ms / 1000)} s`);
+    const text = JSON.stringify(sealArchive(a, ring.keyFor(D1_FILE)));
+    const size = kb(Buffer.byteLength(text));
+    if (size > BACKUP.maxKB) { say(`sealed copy ${fmt(size)} KB: over the ${fmt(BACKUP.maxKB)} KB cap; nothing written`); return 1; }
+    // opened and checked again before it is written: the lock's keys open it, every table's rows and checksum are the read's
+    const back = checkArchive(openArchive(JSON.parse(text), ring.openers(D1_FILE)));
+    const same = back.ok && a.tables.every((t, i) => back.tables[i]?.name === t.name && back.tables[i].n === t.n && back.tables[i].sha256 === t.sha256);
+    if (!same) { say(`sealed copy read back: FAIL (${back.problems.length} problems); nothing written`); return 1; }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, text, { flag: 'wx' });
+    if (fs.readFileSync(dest, 'utf8') !== text) { fs.rmSync(path.join(out, D1_DIR), { recursive: true, force: true }); say('written copy reads back: FAIL; removed'); return 1; }
+    say(`sealed copy: ${fmt(size)} KB; opens with the lock and reads back (rows and checksums of ${back.tables.length} of ${a.tables.length} tables): pass`);
+    return 0;
+  }
+  if (mode === 'restore-check') {
+    const r = openFolderCopy(args.backup, { lockDir, env, now, maxAgeD: args.maxAgeD ?? null });
+    for (const l of r.lines) say(l);
+    if (!r.archive) { say('FAIL'); return 1; }
+    const name = args.db || DB_NAME, db = await dbNamed(c, name, say);
+    if (!db) { say('FAIL'); return 1; }
+    let cmp;
+    try { cmp = await compareLive(c, db, r.archive); } catch (e) {
+      if (e instanceof D1Error && e.category === 'cap') { say(`the read reached the cap of ${fmt(BACKUP.readCap)} rows read; nothing compared: FAIL`); return 1; }
+      throw e;
+    }
+    for (const t of cmp.tables) {
+      say(`${t.name}: copy ${fmt(t.copy)}, live ${fmt(t.live)} rows: ${fmt(t.same)} the same, ${fmt(t.newSince)} new since the copy, ${fmt(t.revisedSince)} revised since, `
+        + `${fmt(t.filledSince)} filled since, ${fmt(t.bookkeeping)} bookkeeping moved; missing from live ${fmt(t.missing)}, absent from the copy ${fmt(t.absent)}, differ ${fmt(t.differ)}; `
+        + `counts match (copy = live − new since): ${t.countsMatch ? 'yes' : 'no'}; checksum of the rows the same, copy = live: ${t.shaSame ? 'yes' : 'no'}: ${t.ok ? 'pass' : 'FAIL'}`);
+    }
+    say(`rows read ${fmt(cmp.read)} (D1's count), ${cmp.calls} requests; nothing written`);
+    const ok = r.ok && cmp.ok;
+    say(`restore check: ${cmp.tables.filter((t) => t.ok).length} of ${cmp.tables.length} tables pass; ${ok ? 'PASS' : 'FAIL'}`);
+    return ok ? 0 : 1;
+  }
+  if (mode === 'restore') {
+    const r = openFolderCopy(args.backup, { lockDir, env, now });
+    for (const l of r.lines) say(l);
+    if (!r.ok) { say('the copy failed its checks: nothing restored'); return 1; }
+    const name = args.db || DB_NAME, want = restoreConfirm(r.stamp, name);
+    const apply = !!args.apply;
+    if (apply && args.confirm !== want) { say('refusing: the confirmation does not match; nothing restored'); return 1; }
+    let db = await dbNamed(c, name, say);
+    if (!db) {
+      if (!apply) { say(`dry run: would create ${name}, apply db/schema.sql, then write every row of the copy; written: nothing`); return 0; }
+      db = await c.createDb(name);
+      const m = await migrate(c, db);
+      say(`database ${name}: created; schema version ${m.version}`);
+    }
+    // the write budget is the account's: what this database and the archive counted today both come off it
+    const today = dayOf(now), wq = `SELECT n FROM meta WHERE k = ${sqlStr('w:' + today)}`;
+    let written = Number((await c.raw(db, wq)).rows[0]?.[0]) || 0;
+    if (name !== DB_NAME) { const main = await c.findDb(DB_NAME); if (main) written += Number((await c.raw(main, wq)).rows[0]?.[0]) || 0; }
+    const budget = Math.max(0, LIMITS.daily - LIMITS.reserve - written);
+    const res = await restoreArchive(c, db, r.archive, { apply, budget, now });
+    for (const t of res.tables) say(`${t.name}: copy ${fmt(t.copy)}, database ${fmt(t.target)} rows; it lacks ${fmt(t.missing)}${apply ? `; written ${fmt(t.written)}` : ''}`);
+    const need = res.tables.reduce((n, t) => n + t.missing, 0);
+    if (!apply) {
+      say(need ? `dry run: would write ${fmt(need)} rows, ${fmt(budget)} of them today (the day's write budget left), in about ${Math.ceil(need / Math.max(1, LIMITS.daily - LIMITS.reserve))} day(s) at the free plan's; written: nothing (to restore: confirm "${want}")`
+        : 'dry run: would write 0 rows (the database lacks none of the copy\'s); written: nothing');
+      return 0;
+    }
+    say(`written ${fmt(res.written)} rows${res.cut ? `; stopped by the day's write budget: run restore again after 00:00 UTC, it resumes` : need === res.written ? '; complete' : ''}; rows read ${fmt(res.read)}`);
+    return 0;
+  }
   if (mode === 'check') {
     const ok = await c.verify();
     say(`token works: ${ok ? 'yes' : 'no'}`);
@@ -118,15 +266,27 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     for (const l of sanityLines(r, { write })) say(l);
     return write && r.cut ? 1 : 0;
   }
-  say('mode is check, setup, import, verify, audit or fix: no');
+  say('mode is check, setup, import, verify, audit, fix, backup, restore-check or restore: no');
   return 1;
+}
+
+// --out, --backup, --lock, --db, --confirm take a value; --offline and --apply are flags; --max-age-d a number of days
+export function parseArgs(argv) {
+  const a = {}, val = (k) => { const i = argv.indexOf(k); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined; };
+  for (const [k, f] of [['--out', 'out'], ['--backup', 'backup'], ['--lock', 'lock'], ['--db', 'db'], ['--confirm', 'confirm']]) if (val(k) !== undefined) a[f] = val(k);
+  if (val('--max-age-d') !== undefined) a.maxAgeD = Number(val('--max-age-d'));
+  a.offline = argv.includes('--offline');
+  a.apply = argv.includes('--apply');
+  return a;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const mode = process.argv[2];
-  run(mode).then((code) => process.exit(code), (e) => {
-    const lock = /^(missing|bad|wrong) /.exec(String(e?.message))?.[1]; // the lock's own words (lib/lock.mjs), never a value
-    console.log(`d1 ${mode}: error ${e instanceof D1Error ? e.category : lock ? `lock ${lock}` : 'internal'}`);
+  run(mode, { args: parseArgs(process.argv.slice(3)) }).then((code) => process.exit(code), (e) => {
+    const m = String(e?.message);
+    const lock = /^(missing|bad|wrong) /.exec(m)?.[1]; // the lock's own words (lib/lock.mjs), never a value
+    const own = /^refusing: [^\n]{0,200}$/.test(m) ? m : null; // lib/d1backup.mjs's and the keyring's fixed sentences (counts only)
+    console.log(`d1 ${mode}: ${own || `error ${e instanceof D1Error ? e.category : lock ? `lock ${lock}` : 'internal'}`}`);
     process.exit(1);
   });
 }

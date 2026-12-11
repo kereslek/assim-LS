@@ -8,8 +8,13 @@ name: backup
 #   - when the backup branch holds no folder of this UTC day yet, puts the copy there too (the day's first), in
 #     a normal commit that also drops what scripts/backup.mjs planRetention lets go (48 hours, the day's first
 #     for 90 days, the week's first for a year, the newest). Only the branch's trees are fetched, never its files.
+# The D1 archive (docs/RESTORE.md "The D1 archive"): once an ISO week, in the run that adds the day's first copy while
+# the week has no archive copy on the backup branch yet (so a failed one is tried again the next day), and in every run
+# started by hand, scripts/d1.mjs backup reads every table of assim-ls-archive (read-only, within a read cap) and seals it
+# with the lock into <stamp>/d1/archive.json, which then travels with the copy (artifact and branch). That step is the only
+# one with the passphrase and the Cloudflare secrets; a failed archive copy never stops the data copy, and the run ends red.
 # Then a structural rehearsal of the copy (no decryption; the weekly restore-drill.yml decrypts).
-# Public log: dates, counts and pass/fail only.
+# Public log: dates, counts, sizes and pass/fail only.
 on:
   schedule:
     - cron: '17 */2 * * *'   # 2-hourly fallback (best-effort)
@@ -28,7 +33,7 @@ concurrency:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Check out the scripts and the lock files
         uses: actions/checkout@v5
@@ -37,8 +42,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Backup tests first (planted faults, e.g. an unsealed file must be refused; the retention's rules)
-        run: node --test test/backup.test.mjs
+      - name: Backup tests first (planted faults, e.g. an unsealed file must be refused; the retention's rules; the archive's copy)
+        run: node --test test/backup.test.mjs test/d1backup.test.mjs
       - name: Check out the data branch (as published)
         uses: actions/checkout@v5
         with:
@@ -56,15 +61,6 @@ jobs:
           echo "started by $BY; stamp $stamp"
           node scripts/backup.mjs make --data data-branch --lock lock --out stage --stamp "$stamp" --no-prune
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
-      - name: Upload the hourly copy (kept 2 days)
-        uses: actions/upload-artifact@v4
-        with:
-          name: backup-${{ steps.stage.outputs.stamp }}
-          path: stage/${{ steps.stage.outputs.stamp }}
-          retention-days: 2
-          if-no-files-found: error
-      - name: Rehearse the copy (never decrypts; pass/fail and counts only)
-        run: node scripts/backup.mjs rehearse --backups stage --lock lock --max-age-h 1
       - name: Check out the backup branch, trees only
         uses: actions/checkout@v5
         with:
@@ -74,7 +70,35 @@ jobs:
           filter: blob:none
           sparse-checkout: README.md
           sparse-checkout-cone-mode: false
+      - name: The D1 archive's sealed copy (when due; read-only on D1)
+        id: d1
+        env:
+          BY: ${{ inputs.by || 'schedule' }}
+          STAMP: ${{ steps.stage.outputs.stamp }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: |
+          set +x
+          if ! due=$(node scripts/backup.mjs d1-due --repo backup-branch --stamp "$STAMP" --by "$BY"); then echo "d1 copy due: unread"; echo "d1=fail" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "$due"
+          case "$due" in "d1 copy due: yes"*) ;; *) echo "d1=skip" >> "$GITHUB_OUTPUT"; exit 0 ;; esac
+          if node scripts/d1.mjs backup --out "stage/$STAMP" --lock lock; then echo "d1=made" >> "$GITHUB_OUTPUT"; else echo "d1=fail" >> "$GITHUB_OUTPUT"; fi
+      - name: Upload the hourly copy (kept 2 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-${{ steps.stage.outputs.stamp }}
+          path: stage/${{ steps.stage.outputs.stamp }}
+          retention-days: 2
+          if-no-files-found: error
+      - name: Rehearse the copy (never decrypts; pass/fail and counts only)
+        run: node scripts/backup.mjs rehearse --backups stage --lock lock --max-age-h 1
       - name: The day's first copy on the backup branch (and what the retention lets go)
         env:
           STAMP: ${{ steps.stage.outputs.stamp }}
         run: node scripts/backup.mjs daily --repo backup-branch --stage stage --stamp "$STAMP"
+      - name: The D1 archive's copy, when due, was made
+        if: always() && steps.d1.outputs.d1 == 'fail'
+        run: |
+          echo "d1 copy: FAIL (the data copy is not affected; the next day's first copy tries again, or run backup by hand)"
+          exit 1

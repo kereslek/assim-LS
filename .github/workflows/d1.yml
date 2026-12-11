@@ -8,21 +8,37 @@ name: d1
 #   audit   the history's sanity gates on the archive (lib/sanity.mjs): rows holding a figure they refuse; read-only
 #   fix     null those fields (figure, source, rank) within the day's write budget: only on the owner's yes, once a pass of
 #           the gated scanner has rewritten history.json
+#   restore-check  the archive's sealed copy (backup.yml; docs/RESTORE.md "The D1 archive"): the newest on the backup branch, or
+#           the one of `stamp` (its hourly artifact while it lasts, else its branch folder), opened and checked (every table's
+#           rows and checksum), then compared row by row with the database `db` (read-only; per table: the same, new since,
+#           revised since, missing, differ, and the checksum of the rows the same)
+#   restore the same copy into `db`: only the rows it lacks (never overwrites), within the day's write budget, resumable; a dry
+#           run when `confirm` is empty; writes only when it is exactly "RESTORE D1 <stamp> INTO <db>". Only on the owner's yes
 # Only resources named assim-ls* are ever created, read or changed. The secrets reach the step through env only; the
 # public log shows yes/no, counts, dates and category words: never the account, the token, a pool or an amount.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'check, setup, import, verify, audit or fix'
+        description: 'check, setup, import, verify, audit, fix, restore-check or restore'
         type: choice
-        options: [check, setup, import, verify, audit, fix]
+        options: [check, setup, import, verify, audit, fix, restore-check, restore]
         default: check
       sample:
         description: 'verify: how many random pool-days to cross-check (up to 2000)'
         default: '1000'
+      stamp:
+        description: 'restore-check, restore: the backup (YYYY-MM-DDTHHMMZ); empty = the newest archive copy on the backup branch'
+        default: ''
+      db:
+        description: 'restore-check, restore: the database (an assim-ls* name)'
+        default: 'assim-ls-archive'
+      confirm:
+        description: 'restore only: empty = a dry run; to write, type RESTORE D1 <stamp> INTO <db> exactly (anything else is refused)'
+        default: ''
 permissions:
-  contents: read   # the scripts, and the sealed data branch for import and verify
+  contents: read   # the scripts, the sealed data branch for import and verify, the backup branch for the archive's copy
+  actions: read    # restore-check, restore: an hourly copy's artifact
 concurrency:
   group: d1
   cancel-in-progress: false
@@ -35,21 +51,72 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: D1 tests first (the SQL rules on SQLite, planted faults)
-        run: node --test test/d1.test.mjs
+      - name: D1 tests first (the SQL rules on SQLite, planted faults; the archive's copy)
+        run: node --test test/d1.test.mjs test/d1backup.test.mjs
       - name: Restore the sealed data (import and verify only; opened inside this job, never printed)
         if: inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix'
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/publish-data.mjs --restore
+      - name: The hourly copy of the stamp asked for (restore-check, restore)
+        id: hourly
+        if: (inputs.mode == 'restore-check' || inputs.mode == 'restore') && inputs.stamp != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAMP: ${{ inputs.stamp }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$STAMP" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z$ ]]; then echo 'stamp: not a stamp'; exit 1; fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=backup-$STAMP&per_page=10" --jq '[.artifacts[] | select(.expired | not)] | first | if . == null then "" else "\(.workflow_run.id)" end')
+          if [ -z "$run" ]; then echo "hourly copy $STAMP: none (the backup branch's folder is used)"; exit 0; fi
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" -n "backup-$STAMP" -D "copy/$STAMP"
+          echo "hourly copy $STAMP: downloaded"
+          echo "dir=copy/$STAMP" >> "$GITHUB_OUTPUT"
+      - name: Check out the backup branch, trees only (restore-check, restore)
+        if: (inputs.mode == 'restore-check' || inputs.mode == 'restore') && steps.hourly.outputs.dir == ''
+        uses: actions/checkout@v5
+        with:
+          ref: backup
+          path: backup-branch
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: README.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The folder of the archive's copy (restore-check, restore)
+        id: copy
+        if: inputs.mode == 'restore-check' || inputs.mode == 'restore'
+        env:
+          STAMP: ${{ inputs.stamp }}
+          HOURLY: ${{ steps.hourly.outputs.dir }}
+        run: |
+          set -euo pipefail
+          if [ -n "$HOURLY" ]; then echo "dir=$HOURLY" >> "$GITHUB_OUTPUT"; exit 0; fi
+          cd backup-branch
+          all=$(git ls-tree -r --name-only HEAD | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z/d1/archive\.json$' | cut -d/ -f1 | sort || true)
+          echo "archive copies on the backup branch: $(printf '%s' "$all" | grep -c . || true); newest: $(printf '%s\n' "$all" | tail -n 1)"
+          pick=${STAMP:-$(printf '%s\n' "$all" | tail -n 1)}
+          if [ -z "$pick" ] || ! printf '%s\n' "$all" | grep -qx "$pick"; then echo "archive copy ${pick:-of any stamp}: none on the backup branch"; exit 1; fi
+          git sparse-checkout set --no-cone README.md "/$pick/"
+          echo "archive copy: backup branch folder $pick"
+          echo "dir=backup-branch/$pick" >> "$GITHUB_OUTPUT"
       - name: D1 ${{ inputs.mode }}
         env:
           MODE: ${{ inputs.mode }}
           D1_SAMPLE: ${{ inputs.sample }}
+          DIR: ${{ steps.copy.outputs.dir }}
+          DB: ${{ inputs.db }}
+          CONFIRM: ${{ inputs.confirm }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          LOCK_PASSPHRASE: ${{ (inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix') && secrets.LOCK_PASSPHRASE || '' }}
+          LOCK_PASSPHRASE: ${{ (inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix' || inputs.mode == 'restore-check' || inputs.mode == 'restore') && secrets.LOCK_PASSPHRASE || '' }}
         run: |
           set +x
           if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ]; then echo "d1 $MODE: secrets present: no"; exit 1; fi
-          node scripts/d1.mjs "$MODE"
+          case "$MODE" in
+            restore-check) node scripts/d1.mjs restore-check --backup "$DIR" --db "$DB" ;;
+            restore)
+              if [ -n "$CONFIRM" ]; then node scripts/d1.mjs restore --backup "$DIR" --db "$DB" --apply --confirm "$CONFIRM"
+              else node scripts/d1.mjs restore --backup "$DIR" --db "$DB"; fi ;;
+            *) node scripts/d1.mjs "$MODE" ;;
+          esac

@@ -11,6 +11,7 @@
 //   node scripts/backup.mjs daily --repo <backup branch clone, trees only is enough> --stage <dir holding <stamp>/>
 //        --stamp YYYY-MM-DDTHHMMZ [--remote origin] [--dry-run]
 //   node scripts/backup.mjs rehearse --backups <dir of dated folders> --lock <repo lock dir> [--max-age-h 48]
+//   node scripts/backup.mjs d1-due --repo <backup branch clone, trees only is enough> --stamp YYYY-MM-DDTHHMMZ --by manual|loop|schedule
 //
 // make: copies the data branch's *.json to <stamp>/ and the repo's lock/*.json to <stamp>/lock/, after
 //   checking that every data file except lock.json and inbox.json is a sealed envelope ("lock":1), that
@@ -24,7 +25,10 @@
 //   a normal push (never a force), started again from the new tip if another push came first.
 // rehearse: the structural rehearsal on the newest folder: every envelope parses, every t is sane (after
 //   2026-01-01, not after the backup was taken, not in the future), and the backed-up lock files equal the
-//   repo's. It never decrypts: there is no passphrase here (the restore drill, scripts/restore.mjs, does).
+//   repo's; the D1 archive's copy (d1/archive.json), when the folder has one, is an envelope read within 30 min
+//   after the stamp. It never decrypts: there is no passphrase here (the restore drill, scripts/restore.mjs, does).
+// d1-due: is the D1 archive's sealed copy due in this run (d1Due; scripts/d1.mjs backup makes it, in its own step,
+//   the one that holds the passphrase). Reads the backup branch's trees only.
 // Public output: dates, counts and pass/fail only (never a file's content, and no file names).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +36,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { isEnvelope, isLockFile } from '../lib/lock.mjs';
 import { KEYS_FILE, STATUS_FILE, isKeysFile, isStatusFile } from '../lib/keyring.mjs';
+import { D1_DIR, D1_FILE } from '../lib/d1backup.mjs';
 
 export const STAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})(\d{2})Z$/;
 export const DAY = 86400e3;
@@ -248,13 +253,38 @@ export function pushDaily({ repo, remote = 'origin', stageDir, stamp, policy = R
   throw new Error(`bad push: the backup branch push failed ${tries} times`);
 }
 
+// ---- the D1 archive's sealed copy: when it is due (docs/RESTORE.md "The D1 archive") ------------------------------
+// Weekly (D1_EVERY): in the run that adds the day's first copy to the backup branch, when no folder of this ISO week there
+// holds an archive copy yet, so a copy that failed is tried again with the next day's first; 'day' would make one every
+// day's first copy. A run started by hand always makes one (it lands on the branch only when it is the day's first copy,
+// else in its hourly artifact). Why weekly: history.json, in every 2-hourly copy, holds the last 14 days of hours and a year
+// of days, so a week-old archive copy loses nothing; and each copy costs a full read of the archive (D1's free plan: 5
+// million rows read a day) and its size again on the branch.
+export const D1_EVERY = 'week';
+export function d1Due({ stamps, hasCopy, stamp, by, every = D1_EVERY }) {
+  const now = stampTime(stamp);
+  if (now == null) throw new Error('bad stamp: YYYY-MM-DDTHHMMZ');
+  if (by === 'manual') return { due: true, why: 'started by hand' };
+  const at = stamps.filter((s) => stampTime(s) != null).sort();
+  if (at.some((s) => dayKey(stampTime(s)) === dayKey(now))) return { due: false, why: "not the day's first copy" };
+  const [key, span] = every === 'day' ? [dayKey, 'UTC day'] : [weekKey, 'ISO week'];
+  const held = at.filter((s) => key(stampTime(s)) === key(now) && hasCopy(s));
+  if (held.length) return { due: false, why: `this ${span} has an archive copy on the backup branch: ${held.at(-1)}` };
+  return { due: true, why: `the day's first copy, and this ${span} has no archive copy on the backup branch yet` };
+}
+export function d1DueOnBranch({ repo, stamp, by, every = D1_EVERY }) {
+  const git = gitIn(repo);
+  const stamps = lsTree(git, 'HEAD^{tree}').filter((e) => e.type === 'tree' && stampTime(e.name) != null).map((e) => e.name);
+  return d1Due({ stamps, stamp, by, every, hasCopy: (s) => !!git(['ls-tree', 'HEAD', '--', `${s}/${D1_DIR}/${D1_FILE}`]) });
+}
+
 // ---- the restore rehearsal ---------------------------------------------------------------------------
 // Supports both layouts on the backup branch: data files at the folder's root (current) or under data/
 // (the first hand-made backups). Lock files are always under lock/.
 export function rehearse({ backupsDir, lockDir, now = Date.now(), maxAgeH = 48, say = console.log }) {
   const checks = [];
   const check = (name, ok) => { checks.push({ name, ok: !!ok }); return !!ok; };
-  let envs = [], lockSealed = [], newest = 0, at = null;
+  let envs = [], lockSealed = [], newest = 0, at = null, d1Copy = false;
   const stamps = fs.existsSync(backupsDir) ? fs.readdirSync(backupsDir).filter((e) => stampTime(e) != null).sort() : [];
   if (!check('a dated backup folder exists', stamps.length > 0)) return report();
   const stamp = stamps.at(-1), dir = path.join(backupsDir, stamp);
@@ -279,6 +309,12 @@ export function rehearse({ backupsDir, lockDir, now = Date.now(), maxAgeH = 48, 
   check('lock.json equals the repo lock', isLockFile(data['lock.json']) && isLockFile(repoLock) && canon(data['lock.json']) === canon(repoLock));
   check('lock/lock.json equals the repo lock', isLockFile(lock['lock.json']) && isLockFile(repoLock) && canon(lock['lock.json']) === canon(repoLock));
   if (repoInbox !== undefined) check('lock/inbox.json equals the repo inbox key', isInboxKey(lock['inbox.json']) && canon(lock['inbox.json']) === canon(repoInbox));
+  const d1 = path.join(dir, D1_DIR, D1_FILE);
+  if (fs.existsSync(d1)) {
+    const x = parse(fs.readFileSync(d1, 'utf8'));
+    d1Copy = true;
+    check('the D1 archive copy is a sealed envelope read within 30 min after the backup', isEnvelope(x) && x.t >= at - 60e3 && x.t <= at + 30 * 60e3 && x.t <= now + SKEW);
+  }
   newest = envs.reduce((m, [, x]) => (isEnvelope(x) ? Math.max(m, x.t) : m), 0);
   return report();
 
@@ -286,12 +322,12 @@ export function rehearse({ backupsDir, lockDir, now = Date.now(), maxAgeH = 48, 
     const pass = checks.every((c) => c.ok);
     const failed = checks.filter((c) => !c.ok);
     if (stamps.length) {
-      say(`rehearsal: dated folders ${stamps.length} (oldest ${stamps[0]}, newest ${stamps.at(-1)}); newest has ${envs.length} data envelopes, ${lockSealed.length} sealed lock files`);
+      say(`rehearsal: dated folders ${stamps.length} (oldest ${stamps[0]}, newest ${stamps.at(-1)}); newest has ${envs.length} data envelopes, ${lockSealed.length} sealed lock files; a D1 archive copy: ${d1Copy ? 'yes' : 'no'}`);
       if (newest) say(`rehearsal: newest data sealed ${Math.round((at - newest) / 6e3) / 10} min before the backup`);
     }
     for (const c of checks) say(`rehearsal: ${c.name}: ${c.ok ? 'pass' : 'FAIL'}`);
     say(`rehearsal: ${checks.length - failed.length} of ${checks.length} checks pass; restore rehearsal: ${pass ? 'pass' : 'FAIL'}`);
-    return { ok: pass, checks, stamp: stamps.at(-1) ?? null, folders: stamps.length };
+    return { ok: pass, checks, stamp: stamps.at(-1) ?? null, folders: stamps.length, d1Copy };
   }
 }
 
@@ -309,8 +345,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (argv[0] === 'rehearse') {
       const r = rehearse({ backupsDir: arg('--backups'), lockDir: arg('--lock', 'lock'), maxAgeH: Number(arg('--max-age-h', 48)) });
       process.exitCode = r.ok ? 0 : 1;
+    } else if (argv[0] === 'd1-due') {
+      const r = d1DueOnBranch({ repo: arg('--repo'), stamp: arg('--stamp'), by: arg('--by', 'schedule') });
+      console.log(`d1 copy due: ${r.due ? 'yes' : 'no'} (${r.why})`);
     } else {
-      throw new Error('bad command: make, daily or rehearse');
+      throw new Error('bad command: make, daily, rehearse or d1-due');
     }
   } catch (e) {
     const m = String(e?.message || '');
