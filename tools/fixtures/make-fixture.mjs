@@ -820,8 +820,11 @@ export function spikeCase(data) {
 //          non-finite TVL as JSON can carry it (1e400 parses to Infinity), one day fees 40× a tiny TVL (over 10× it: unreadable)
 //   early  its first days on a sliver of TVL: a real fee APR of about 30,000% (ABSURD.early) that must not squash the rest
 //   rows   the same raw units in its daily rows (d: the header's mini bar) and two hourly rows (h: the hourly chart)
-// The page must show none of these as a number: hatched "unreadable", never on a scale, never in a total or an average.
-export const ABSURD = { id: null, tier: null, days: [], early: [], inf: null, ratio: null };
+//   mv     v0.8.6 (the owner's design A + C): days 13 to 16 back valued at the market's price (history.json ym; the pool's own price
+//          37% above, 40% below, at the lowest tick, 2.4× the market's): fees on 13-15, TVL on 13-16, volume on 14. Sane values:
+//          drawn as hollow amber bars, "≈ valued at market" in the card and the table, counted in totals like any day read
+// The page must show none of the raw-units days as a number: hatched "unreadable", never on a scale, never in a total or an average.
+export const ABSURD = { id: null, tier: null, days: [], early: [], inf: null, ratio: null, mv: null };
 export const infJson = (o) => JSON.stringify(o, (k, v) => (v === Infinity ? '__INF__' : v)).replace(/"__INF__"/g, '1e400');
 export function absurdCase(data) {
   const live = structuredClone(data.live), hist = structuredClone(data.history);
@@ -838,6 +841,12 @@ export function absurdCase(data) {
     h.y[i] = [h.y[i][0], f, 'x']; h.yv[i] = v == null ? [null, null] : [v, 'g']; h.yt[i] = [tv, 'b'];
     days.push(h.y[i][0]);
   }
+  // v0.8.6: the days valued at the market's price (ym), each with the pool's price ÷ the market's that day
+  const mvAt = (j) => h.y[L - 1 - j][0], MK = { 13: 1.37, 14: 0.6, 15: 1.2e-27, 16: 2.4 };
+  for (const j of [13, 14, 15, 16]) { const i = L - 1 - j; if (!(isNum(h.y[i][1]) && h.y[i][1] > 0)) h.y[i] = [h.y[i][0], 180 + j, 'x']; if (!(isNum(h.yt[i][0]) && h.yt[i][0] > 0)) h.yt[i] = [sig(p.tvlUsd || 2e6, 4), 'b']; if (!(isNum(h.yv[i][0]) && h.yv[i][0] > 0)) h.yv[i] = [9e4 + j, 'g']; }
+  h.y[L - 1 - 14][2] = 's'; h.yv[L - 1 - 14] = [h.yv[L - 1 - 14][0], 's'];
+  h.ym = { f: [13, 14, 15].map((j) => [mvAt(j), MK[j]]).sort((a, b) => a[0] - b[0]), v: [[mvAt(14), MK[14]]], t: [13, 14, 15, 16].map((j) => [mvAt(j), MK[j]]).sort((a, b) => a[0] - b[0]) };
+  const mv = { f: h.ym.f.map((x) => x[0]), v: h.ym.v.map((x) => x[0]), t: h.ym.t.map((x) => x[0]), k: Object.fromEntries([13, 14, 15, 16].map((j) => [mvAt(j), MK[j]])) };
   const iInf = L - 1 - 7; h.yt[iInf] = [Infinity, 'b']; // JSON.stringify writes null for it: writeFixtures seals it as a raw 1e400 (infJson)
   const iRatio = L - 1 - 11; h.y[iRatio] = [h.y[iRatio][0], 4800, 'x']; h.yt[iRatio] = [120, 'r']; // fees 40× the day's TVL
   // its first days on a sliver of TVL: fees ÷ TVL × 365 ≈ 300 (30,000%), every value sane
@@ -857,7 +866,7 @@ export function absurdCase(data) {
   delete g.u;
   hist.pools[id] = g;
   for (const pr of Object.values(live.pairs || {})) if (Array.isArray(pr.pools) && pr.pools.includes(p.id)) pr.pools.push(id);
-  const absurd = { id: p.id, tier: id, days, early, inf: h.y[iInf][0], ratio: h.y[iRatio][0] };
+  const absurd = { id: p.id, tier: id, days, early, inf: h.y[iInf][0], ratio: h.y[iRatio][0], mv };
   Object.assign(ABSURD, absurd);
   return { live, history: hist, backtest: data.backtest, absurd };
 }

@@ -75,7 +75,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -2030,6 +2030,22 @@ async function testOverlap(browser) {
     const secs = [...new Set(found.map((f) => f.replace(/^.*· \w+ ([^:]+):.*$/, '$1')))];
     ok(`overlap ${c}: no text collides or is cut off (${views.n} views, widths ${widths.map((x) => x || 'phone').join('/')})`, found.length === 0, `${found.length} in ${secs.join(', ')}: ${found.slice(0, 3).join(' | ')}`);
     ok(`overlap ${c}: the walk-through ran without page errors`, errs.length === 0, errs[0]);
+  }
+  { // v0.8.6: History with days valued at the market (the absurd fixture): the badge, the legend and the day card's line collide with nothing
+    const found = [], errs = [];
+    for (const w of DEVICE ? [0, 1440] : [320, 360, 393, 430, 768, 1440, 1920]) {
+      const t = await openUnlocked(browser, 'absurd', w ? { width: w, height: 860 } : { phone: true }), p = t.page;
+      try {
+        for (const alone of [true, false]) {
+          await absHist(p, ABS.id, '0', alone); await wsDay(p, ABS.mv.f[0]); await sleep(80);
+          for (const x of await OVL(p, '#ws .hs-main')) found.push(`${w || 'phone'} ${alone ? 'alone' : 'combined'} · ${x.kind}: ${x.a} × ${x.b}`);
+        }
+      } catch (e) { errs.push(String(e.message).split('\n')[0].slice(0, 100)); }
+      if (t.errors.length) errs.push(t.errors[0]);
+      await t.ctx.close();
+    }
+    ok(`overlap absurd: History with days valued at the market (the badge, the legend, the day card's line): no text collides or is cut off`, found.length === 0, `${found.length}: ${found.slice(0, 3).join(' | ')}`);
+    ok('overlap absurd: no page errors', errs.length === 0, errs[0]);
   }
   // the long case's liquidity chart, every best-find pool at every zoom level and both pan ends: the price pill, the
   // "parked" and "beyond" labels and the ticks never sit on each other
@@ -4602,7 +4618,7 @@ async function testWsHistory(browser) {
       let csv = '';
       if (dl) { const f = await dl.path().catch(() => null); if (f) csv = fs.readFileSync(f, 'utf8'); }
       const lines = csv.trim().split('\n'), row = lines.find((l) => l.startsWith(new Date(h.y[iv][0]).toISOString().slice(0, 10)));
-      ok(`history ws ${tag}: CSV saves the ${n90} days in view, a volume not read is an empty cell`, /^day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed(,x_median,mark)?$/.test(lines[0]) && lines.length === n90 + 1 && !!row && row.split(',')[3] === '', `${lines.length} lines · ${row ? row.split(',').slice(3, 5).join('|') : 'no row'}`);
+      ok(`history ws ${tag}: CSV saves the ${n90} days in view, a volume not read is an empty cell`, /^day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed(,x_median,mark(,valued_at_market)?)?$/.test(lines[0]) && lines.length === n90 + 1 && !!row && row.split(',')[3] === '', `${lines.length} lines · ${row ? row.split(',').slice(3, 5).join('|') : 'no row'}`);
     } else {
       // a finger: hold, then slide: the crosshair follows, the page doesn't scroll
       const before = await p.evaluate(() => ({ cur: window.__lpsHooks.ws().cur, sb: document.querySelector('#ws-body').scrollTop }));
@@ -8038,6 +8054,7 @@ async function testNumbers(browser) {
         for (const d of [ABS.days[0], ABS.inf, ABS.ratio]) { const c = await wsDay(p, d); cd.push(c && [c.f && c.f.v, c.tv && c.tv.v]); }
         const row = await p.evaluate((d) => { const r = document.querySelector(`#ws tr[data-t="${d}"]`); return r ? [...r.cells].map((c) => c.textContent.trim()) : null; }, ABS.days[1]);
         views[k].cards = cd; views[k].row = row; seen['History card'] = await NUMS(p, '#hs-card');
+        if (ABS.mv) { await wsDay(p, ABS.mv.f[0]); seen['History card, a day valued at the market'] = await NUMS(p, '#hs-card'); seen['History badge'] = await NUMS(p, '#ws .hs-ctl'); } // v0.8.6
       }
     }
     if (await p.$('#ws [data-act="ws-tab"][data-v="compare"], #ws-tabs [data-v="compare"]')) { await p.click('#ws-tabs [data-v="compare"]').catch(() => {}); await sleep(500); seen.Compare = await NUMS(p, '#ws'); }
@@ -8086,13 +8103,13 @@ async function testLines(browser) {
     for (const [R, alone] of [['0', false], ['90', false], ['30', true]]) {
       await absHist(p, ABS.id, R, alone);
       const ts = await p.evaluate(() => [...document.querySelectorAll('#ws button.rb[data-t]')].map((b) => +b.dataset.t).sort((a, b) => a - b));
-      for (const d of [ts[Math.max(0, ts.length - 32)], ts[0], ts[ts.length - 1]]) { // a day a month back (the owner's), the first, the last
+      for (const d of [ts[Math.max(0, ts.length - 32)], ts[0], ts[ts.length - 1], ...(R === '0' && ABS.mv ? [ABS.mv.f[0]] : [])]) { // a day a month back (the owner's), the first, the last; v0.8.6: at All, a day valued at the market (its card's extra line)
         await wsDay(p, d);
         res.push({ R, alone, m: await p.evaluate(MARK_LINES), s: await p.evaluate(MK_DAY, d) });
       }
     }
     const bad = res.filter((x) => x.m.bad.length);
-    ok(`lines ${tag}: History's day marker never crosses a chart title, a button, the date axis or another chart (${res.length} days picked, ${res.reduce((a, x) => a + x.m.n, 0)} lines)`, res.length === 9 && bad.length === 0,
+    ok(`lines ${tag}: History's day marker never crosses a chart title, a button, the date axis or another chart (${res.length} days picked, ${res.reduce((a, x) => a + x.m.n, 0)} lines)`, res.length === (ABS.mv ? 10 : 9) && bad.length === 0,
       JSON.stringify(bad.slice(0, 2).map((x) => ({ R: x.R, kinds: [...new Set(x.m.bad.map((b) => b.kind + (b.what ? ' ' + b.what : '')))] }))));
     const off = res.filter((x) => !(x.s.mk === 4 && x.s.inside && x.s.oneX <= 1 && x.s.cur));
     ok(`lines ${tag}: on the day picked, a thin marker inside each of the four plots, all on one x`, off.length === 0, JSON.stringify(off.slice(0, 2).map((x) => ({ R: x.R, ...x.s }))));
@@ -8138,15 +8155,136 @@ async function testCover(browser) {
     }
     const bad = Object.entries(res).filter(([, v]) => v);
     ok(`cover ${tag}: scrolled to each History chart and the date axis, nothing sticky or fixed sits over it (the day card no longer sticks)`, bad.length === 0, JSON.stringify(bad));
+    if (ABS.mv) { // v0.8.6: a day valued at the market picked (the card one line taller): still nothing over the charts
+      await p.evaluate(() => { const b = document.querySelector('#ws-body'); if (b) b.scrollTop = 0; }); await wsDay(p, ABS.mv.f[0]); await sleep(150);
+      const mres = {};
+      for (const k of ['f', 'tv']) { if (!(await p.evaluate(COVER_AT, k))) { mres[k] = 'missing'; continue; } await sleep(200); const sc = await p.evaluate(STICKY_COVER, { root: '#ws' }), pt = await p.evaluate(COVER_PT, k); mres[k] = [...sc.bad.map((b) => b.kind), pt].filter(Boolean).join(' ; '); }
+      const mb = Object.entries(mres).filter(([, v]) => v);
+      ok(`cover ${tag}: with a day valued at the market picked, nothing sticky or fixed sits over the fee or TVL chart`, mb.length === 0, JSON.stringify(mb));
+    }
     const leg = await p.evaluate(LEG_REACH);
     ok(`cover ${tag}: the legend scrolls fully clear of the bottom bar (its bottom ${leg.bottom} ≤ ${leg.bar})`, leg.ok, JSON.stringify(leg));
     ok(`cover ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
     await t.ctx.close();
   }
 }
+// ---------- v0.8.6 · A + C: days valued at the market's price (history.json ym; the owner's design A + C, 11 Dec 2026) ----------
+// The absurd fixture's pool carries days 13-16 back valued at the market (fees 13-15, TVL 13-16, volume 14; the pool's price 1.37,
+// 0.6, 1.2e-27 and 2.4 × the market's). Each must be a hollow bar with an amber outline on its own day in every chart that marks it
+// (and the fee APR's), "≈ valued at market" in the card with one line saying how far off the pool's price was, a "≈" in the
+// table, a legend item that explains itself; the header badge adds up to 100% and fits at 360 px without touching anything.
+// (The group is "mvalued": "market" is the market strip's.)
+const MV_SVG = () => Object.fromEntries([...document.querySelectorAll('#ws .hs-stack svg[data-k]')].map((s) => [s.dataset.k, +(s.dataset.mv || 0)]));
+const MV_AT = () => { // the hollow outlines' centres (client x) per chart, a day's slot, their paint, and the day marker's x
+  const t = document.createElement('i'); t.style.color = 'var(--mv)'; document.body.append(t); const want = getComputedStyle(t).color; t.remove();
+  const out = { want };
+  for (const s of document.querySelectorAll('#ws .hs-stack svg[data-k]')) {
+    const r = s.getBoundingClientRect(), kx = r.width / +s.getAttribute('width'), xs = [];
+    const es = [...s.querySelectorAll('path.hs-b.m, path.hs-b.am')];
+    for (const e of es) for (const q of (e.getAttribute('d') || '').matchAll(/M(-?[\d.]+) (-?[\d.]+)h([\d.]+)/g)) xs.push(r.left + (+q[1] + +q[3] / 2) * kx);
+    const cs = es[0] ? getComputedStyle(es[0]) : null;
+    out[s.dataset.k] = { xs, slot: ((+s.getAttribute('width') - 60) * kx) / Math.max(1, +s.dataset.n), fill: cs && cs.fill, stroke: cs && cs.stroke };
+  }
+  const mk = document.querySelector('#ws .hs-ch[data-k="f"] .hs-mk'), mr = mk && !mk.hidden ? mk.getBoundingClientRect() : null;
+  out.mk = mr ? mr.left + mr.width / 2 : null;
+  return out;
+};
+const MV_BADGE = () => {
+  const q = document.querySelector('#ws .hs-q'), b = q && q.closest('button');
+  if (!q || !b) return null;
+  const r = b.getBoundingClientRect(), qr = q.getBoundingClientRect(), m = /✓ (\d+)% exact\s*≈ (\d+)% market\s*— (\d+)% unreadable/.exec(q.textContent);
+  const box = (x) => x.getBoundingClientRect(), over = (a, c) => Math.min(a.right, c.right) - Math.max(a.left, c.left) > 0.5 && Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top) > 0.5;
+  const sibs = [...document.querySelectorAll('#ws .hs-ctl > *')].filter((x) => x !== b && !b.contains(x)).map(box).filter((x) => x.width && x.height);
+  const parts = [...q.children].map(box);
+  return { txt: q.textContent, parts: m ? m.slice(1).map(Number) : null, data: q.dataset.q, left: Math.round(qr.left), right: Math.round(qr.right), vw: document.documentElement.clientWidth,
+    hit: sibs.some((x) => over(x, qr)), inner: parts.some((a, i) => parts.some((c, j) => j > i && over(a, c))), tap: Math.round(r.height), sw: document.documentElement.scrollWidth, label: b.getAttribute('aria-label') || '' };
+};
+const MV_CARD = () => {
+  const c = document.querySelector('#hs-card'); if (!c) return null;
+  const q = (k) => { const e = c.querySelector(`.hs-dv[data-k="${k}"]`); return e ? { v: e.querySelector('b').textContent, q: e.querySelector('.q').textContent, mv: e.querySelector('.q').classList.contains('mvq') } : null; };
+  const l = c.querySelector('.hs-mvl');
+  return { f: q('f'), v: q('v'), tv: q('tv'), line: l ? l.textContent : null };
+};
+const MV_RIB = () => { // the screenshots' ribbon (made-up fixture data), inside History so an element shot carries it
+  const m = document.querySelector('#ws .hs'); if (!m || m.querySelector('.mk-rib')) return;
+  const d = document.createElement('div'); d.className = 'mk-rib'; d.textContent = 'MOCKUP · MADE-UP NUMBERS';
+  d.style.cssText = 'grid-column:1/-1;background:#e0457b;color:#fff;font:600 12px/1 ui-monospace,monospace;letter-spacing:.12em;text-align:center;padding:7px;border-radius:6px';
+  m.prepend(d);
+};
+async function mvShot(p, o, name, day) { // History at All, alone, a day valued at the market picked; the viewport tall enough to hold it
+  const vs = p.viewportSize(), w = vs ? vs.width : o.width || 393;
+  await p.setViewportSize({ width: w, height: w < 700 ? 2300 : 1500 }); await sleep(300);
+  await absHist(p, ABS.id, '0', true); await wsDay(p, day); await sleep(150); await p.evaluate(MV_RIB); await sleep(100);
+  await p.evaluate(() => { const b = document.querySelector('#ws-body'); if (b) b.scrollTop = 0; }); await sleep(100);
+  await snap(p, name);
+  await absHist(p, ABS.id, '30', true); await wsDay(p, day); await sleep(150); await p.evaluate(MV_RIB); await sleep(100); // 30 days: each bar wide enough to see it hollow
+  await p.evaluate(() => { const b = document.querySelector('#ws-body'); if (b) b.scrollTop = 0; }); await sleep(100);
+  await snap(p, name + '-30d');
+  if (vs) await p.setViewportSize(vs);
+}
+const MV_ROW = (t) => { const r = document.querySelector(`#ws tr[data-t="${t}"]`); return r ? [...r.querySelectorAll('.mvs')].map((e) => e.dataset.mv).sort().join(',') : null; };
+async function testMvalued(browser) {
+  const MV = ABS.mv;
+  if (!ok('mvalued: the absurd fixture plants days valued at the market (fees 3, volume 1, TVL 4)', !!(MV && MV.f.length === 3 && MV.v.length === 1 && MV.t.length === 4), JSON.stringify(MV))) return;
+  const days = [...new Set([...MV.f, ...MV.v, ...MV.t])].sort((a, b) => a - b), off = { 1.37: /37% off/, 0.6: /40% off/, 1.2e-27: /over 1,000× off/, 2.4: /2\.4× off/ };
+  const SETS = BROWSER === 'webkit' ? [['phone', { phone: true }], ['w1440', { width: 1440, height: 900 }]] : [['w360', { width: 360, height: 800 }], ['w393', { width: 393, height: 852 }], ['w1440', { width: 1440, height: 900 }]];
+  for (const [tag, o] of SETS) {
+    const t = await openUnlocked(browser, 'absurd', o), p = t.page;
+    await absHist(p, ABS.id, '0', true);
+    const sv = await p.evaluate(MV_SVG);
+    ok(`mvalued ${tag}: History All alone draws the days valued at the market hollow, chart by chart (fees ${sv.f}, volume ${sv.v}, TVL ${sv.tv}, fee APR ${sv.a})`, sv.f === 3 && sv.v === 1 && sv.tv === 4 && sv.a >= 3 && sv.a <= 4, JSON.stringify(sv));
+    const wrong = [], cards = [], rows = [];
+    for (const d of days) {
+      await wsDay(p, d); await sleep(80);
+      const at = await p.evaluate(MV_AT), c = await p.evaluate(MV_CARD), row = await p.evaluate(MV_ROW, d);
+      for (const [k, list] of [['f', MV.f], ['v', MV.v], ['tv', MV.t]]) {
+        const near = at[k] && at.mk != null && at[k].xs.some((x) => Math.abs(x - at.mk) <= Math.max(0.25, at[k].slot * 0.45)); // the outline is centred on its day, as the marker is
+        if (list.includes(d) !== !!near) wrong.push(`${k} ${list.includes(d) ? 'missing' : 'extra'}`);
+        if (at[k] && at[k].xs.length && (at[k].fill !== 'none' || at[k].stroke !== at.want)) wrong.push(`${k} paint ${at[k].fill}/${at[k].stroke} vs ${at.want}`);
+      }
+      const want = [MV.f.includes(d) && 'f', MV.t.includes(d) && 'tv', MV.v.includes(d) && 'v'].filter(Boolean).sort().join(',');
+      rows.push(row === want ? '' : `${row} vs ${want}`);
+      const cardOk = !!c && ['f', 'v', 'tv'].every((k) => { const L = { f: MV.f, v: MV.v, tv: MV.t }[k]; return !L.includes(d) || (c[k] && c[k].mv && c[k].q === '≈ valued at market' && /^\$/.test(c[k].v)); })
+        && !!c.line && /off the market that day, so its tokens are valued at the market price from deeper pools\.$/.test(c.line) && off[MV.k[d]].test(c.line);
+      cards.push(cardOk ? '' : JSON.stringify(c));
+    }
+    ok(`mvalued ${tag}: each hollow amber bar sits on its own day, under the day marker, and on no other day (${days.length} days picked)`, wrong.length === 0, wrong.slice(0, 4).join(' | '));
+    ok(`mvalued ${tag}: the day card says "≈ valued at market" with how far off the pool's own price was (37%, 40%, over 1,000×, 2.4×)`, cards.every((x) => !x), cards.filter(Boolean)[0]);
+    ok(`mvalued ${tag}: the day table marks those values with "≈" (and only those)`, rows.every((x) => !x), rows.filter(Boolean).join(' | '));
+    const other = MV.t[0] - 3 * 864e5;
+    await wsDay(p, other); await sleep(60);
+    const oc = await p.evaluate(MV_CARD), orow = await p.evaluate(MV_ROW, other);
+    ok(`mvalued ${tag}: a day read at its own prices says nothing of the market`, !!oc && !oc.line && !['f', 'v', 'tv'].some((k) => oc[k] && oc[k].mv) && orow === '', JSON.stringify({ oc, orow }));
+    const bd = await p.evaluate(MV_BADGE);
+    ok(`mvalued ${tag}: the badge reads "✓ x% exact · ≈ y% market · — z% unreadable", adding up to 100% ("${bd && bd.txt}")`, !!bd && !!bd.parts && bd.parts.reduce((a, b) => a + b, 0) === 100 && bd.parts[1] >= 1 && bd.data === bd.parts.join(','), JSON.stringify(bd));
+    ok(`mvalued ${tag}: the badge fits the screen and touches nothing (left ${bd && bd.left}, right ${bd && bd.right} of ${bd && bd.vw}; a ${bd && bd.tap} px tap target)`, !!bd && bd.left >= 0 && bd.right <= bd.vw && !bd.hit && !bd.inner && bd.sw <= bd.vw && bd.tap >= 43.5 && /How these days were valued/.test(bd.label), JSON.stringify(bd));
+    const leg = await p.evaluate(() => { const b = document.querySelector('#ws .hs-leg .hs-mvk button'); return b ? b.textContent : null; });
+    await p.evaluate(TAP_STILL, { sel: '#ws .hs-leg .hs-mvk button' }); await sleep(150);
+    const pop = await p.evaluate(POP);
+    ok(`mvalued ${tag}: the legend's "≈ valued at market" explains itself`, leg === '≈ valued at market' && pop.on && /never values anything/.test(pop.gl || ''), JSON.stringify({ leg, pop: { on: pop.on, gl: String(pop.gl || '').slice(0, 60) } }));
+    await p.keyboard.press('Escape'); await sleep(150);
+    // every tier combined: the market-valued piece is still drawn hollow, the badge still adds up, no text collides
+    await absHist(p, ABS.id, '0', false);
+    const sc = await p.evaluate(MV_SVG), bc = await p.evaluate(MV_BADGE), ov = await OVL(p, '#ws .hs-main');
+    ok(`mvalued ${tag}: combined with the second tier, the same days hollow (fees ${sc.f}, TVL ${sc.tv}) and the badge adds up (${bc && bc.txt})`, sc.f === 3 && sc.tv === 4 && !!bc && !!bc.parts && bc.parts.reduce((a, b) => a + b, 0) === 100 && !bc.hit, JSON.stringify({ sc, bc }));
+    ok(`mvalued ${tag}: no text in History collides or is cut off`, ov.length === 0, JSON.stringify(ov.slice(0, 2)));
+    const look0 = await p.evaluate(() => (document.documentElement.classList.contains('m3d') ? '3d' : '2d'));
+    const shotDay = Object.keys(MV.k).map(Number).find((d) => MV.k[d] === 1.37 && MV.f.includes(d)) ?? MV.f[0];
+    if (SHOTS) await mvShot(p, o, `mvalued-${tag}-${look0}`, shotDay);
+    // the other look: the outline takes that look's amber
+    const look = await p.evaluate(() => (document.documentElement.classList.contains('m3d') ? '2d' : '3d'));
+    await p.evaluate((v) => { const b = document.querySelector(`[data-act="view"][data-v="${v}"]`); if (b) b.click(); }, look); await sleep(400);
+    await absHist(p, ABS.id, '0', true); await wsDay(p, MV.f[0]); await sleep(80);
+    const a2 = await p.evaluate(MV_AT), now3d = await p.evaluate(() => document.documentElement.classList.contains('m3d'));
+    ok(`mvalued ${tag}: in the ${look === '3d' ? '3D' : 'Classic 2D'} look too, hollow with that look's amber outline`, now3d === (look === '3d') && !!a2.f && a2.f.xs.length === 3 && a2.f.fill === 'none' && a2.f.stroke === a2.want && a2.tv.xs.length === 4, JSON.stringify({ now3d, f: a2.f && { n: a2.f.xs.length, fill: a2.f.fill, stroke: a2.f.stroke }, want: a2.want }));
+    if (SHOTS) await mvShot(p, o, `mvalued-${tag}-${look}`, shotDay);
+    ok(`mvalued ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
 const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {

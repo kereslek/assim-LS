@@ -416,6 +416,12 @@ const LA_GO = async ({ i, R }) => {
   else { const b = document.querySelector(`#ws [data-act="ws-range"][data-v="${R}"]`); if (!b) return 'norange'; if (b.getAttribute('aria-pressed') !== 'true') { b.click(); await frames(); await new Promise((r) => setTimeout(r, 40)); } }
   return document.querySelector('#ws .hs-stack svg[data-k]') ? 'ok' : document.querySelector('#ws .hs-empty') ? 'empty' : 'other';
 };
+// v0.8.6 · A + C: the days valued at the market's price drawn hollow per chart, and the badge's three parts (counts only)
+const LA_MV = () => {
+  const by = Object.fromEntries([...document.querySelectorAll('#ws .hs-stack svg[data-k]')].map((s) => [s.dataset.k, +(s.dataset.mv || 0)]));
+  const q = document.querySelector('#ws .hs-q'), parts = q && q.dataset.q ? q.dataset.q.split(',').map(Number) : null;
+  return { f: by.f || 0, v: by.v || 0, tv: by.tv || 0, a: by.a || 0, badge: parts ? (parts.length === 3 && parts.reduce((a, b) => a + b, 0) === 100 ? 'ok' : 'off') : 'none' };
+};
 async function numbersWalk(page, R, tag, errTotal) {
   const e0 = errTotal(), kinds = {}, add = (r) => { for (const [k, v] of Object.entries(r.kinds)) if (v) kinds[k] = (kinds[k] || 0) + v; return r.bad; };
   let bad = 0, texts = 0;
@@ -433,6 +439,7 @@ async function numbersWalk(page, R, tag, errTotal) {
   const def = await page.evaluate(() => { const v = Number(localStorage.getItem('lps.wsr')); return [30, 90, 365, 0].includes(v) && localStorage.getItem('lps.wsr') !== null ? String(v) : '90'; }).catch(() => '90');
   const t0 = Date.now(), st = { ok: 0, empty: 0, other: 0 };
   let walked = 0, views = 0, lines = 0, lineBad = 0, cover = null;
+  const mv = { pools: 0, f: 0, v: 0, tv: 0, a: 0, badges: 0, badgeOff: 0 }; // v0.8.6
   for (let i = 0; i < n && Date.now() - t0 < NUM_WALK_MS; i++) {
     const g = await page.evaluate(LA_GO, { i, R: null });
     if (g === 'none') break;
@@ -441,6 +448,12 @@ async function numbersWalk(page, R, tag, errTotal) {
       if (Rg === '0') st[s in st ? s : 'other']++;
       r = await page.evaluate(BAD_NUMBERS, { root: '#ws', safe: true }); bad += add(r); texts += r.n; views++;
       if (s === 'ok') { const m = await page.evaluate(MARK_LINES); lines += m.n; lineBad += m.bad.length; }
+      if (s === 'ok' && Rg === '0') { // v0.8.6: at All, the days drawn hollow (valued at the market) and the badge's sum
+        const q = await page.evaluate(LA_MV);
+        if (q.f + q.v + q.tv > 0) mv.pools++;
+        mv.f += q.f; mv.v += q.v; mv.tv += q.tv; mv.a += q.a;
+        if (q.badge !== 'none') { mv.badges++; if (q.badge === 'off') mv.badgeOff++; }
+      }
     }
     if (!cover && st.ok) { // once: each chart scrolled to the top of the workspace, nothing sticky over it
       cover = { seen: 0, bad: 0 };
@@ -456,12 +469,14 @@ async function numbersWalk(page, R, tag, errTotal) {
   for (let k = 0; k < 2 && (await page.isVisible('#ws')); k++) { await page.keyboard.press('Escape'); await sleep(300); }
   const kt = Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(', ');
   console.log(`[${tag}] numbers: pools walked ${walked} of ${n} (${st.ok} with History drawn, ${st.empty + st.other} with no History chart: no history recorded yet) in ${secs(t0)}, ${views} History views, ${texts} texts, bad numbers ${bad} (main page and why card ${mainBad})${kt ? ', kinds ' + kt : ''}`);
+  console.log(`[${tag}] market-valued: ${mv.pools} pools with days valued at the market at All; days drawn hollow: fees ${mv.f}, volume ${mv.v}, TVL ${mv.tv}, fee APR ${mv.a}; the badge adds up to 100% in ${mv.badges - mv.badgeOff} of ${mv.badges} pools`);
   console.log(`[${tag}] lines: ${lines} day markers seen, ${lineBad} over a title, a button, the axis or another chart; cover: ${cover ? `${cover.seen} charts scrolled to the top, ${cover.bad} under something sticky` : 'not run'}`);
   R.ok('numbers: History of every pool in the scan walked, at All and the default range', n > 0 && walked === n);
   R.ok('numbers: no exponent, NaN, Infinity, undefined, null, doubled currency sign, float noise or $1T+ axis tick on the main page, the why card or any pool\'s History', bad === 0);
   R.ok('lines: History\'s day marker stays inside each chart: never over a title, a button, the axis or another chart', lines > 0 && lineBad === 0);
   R.ok('cover: nothing sticky sits over a History chart as it scrolls', !!cover && cover.seen >= 4 && cover.bad === 0);
   R.ok('numbers: no page or console errors in the walk', errTotal() === e0);
+  R.ok('market-valued: History\'s badge (✓ exact · ≈ market · — unreadable) adds up to 100% in every pool that has one', mv.badgeOff === 0);
 }
 // ---------- 2c. Run 2 part 2: the top strip, favourites, why, new, search, similar pools, highlights, links, the lock note ----------
 // Prints booleans and counts only. Page text stays in the browser, except the best find's first letters, which the
