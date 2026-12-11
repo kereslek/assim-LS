@@ -95,11 +95,14 @@ jobs:
           CMC_API_KEY: ${{ secrets.CMC_API_KEY }}   # optional: without it the token links use CoinGecko
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}   # optional: the D1 archive (lib/d1.mjs); without them it is skipped
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        # a pass that rebuilds the pool list (no list, or one over 6 hours old: LIVE_PASS's own test) gets 90 minutes, the
+        # others 50; a code pinned before --list-file ignores those three flags (scripts/loop.mjs)
         run: |
           if [ "$MODE" = rehearsal ]; then
             REHEARSAL_FAIL_PASS=2 node scripts/loop.mjs --mode rehearsal --by "$BY" --pass 'node scripts/loop.mjs rehearsal-pass' --spacing 30 --max-passes 3 --dry-run
           else
-            node scripts/loop.mjs --mode live --by "$BY" --pass "$LIVE_PASS" --spacing 360 --deadline-min 320 --pass-timeout-min 50
+            node scripts/loop.mjs --mode live --by "$BY" --pass "$LIVE_PASS" --spacing 360 --deadline-min 320 --pass-timeout-min 50 \
+              --list-file out/pools-ethereum.json --list-max-age-min 360 --list-timeout-min 90
           fi
       - name: Passphrase mismatch alarm (the readable flag and one issue; cleared on the first pass that opens)
         if: always() && env.MODE == 'live'
