@@ -7,12 +7,14 @@ name: diag
 # (scripts/probe-tiers.mjs: swaps, fee counters, balances, GeckoTerminal and DefiLlama, and the scanner's own fee
 # history and spike code on those reads; public data only, no lock). absurd: the history audit (scripts/histaudit.mjs: opens
 # the sealed data here; counts, ratios and categories only: how many day figures are absurd, why, and what lib/sanity.mjs's
-# gates refuse).
+# gates refuse). market: the market-valuation probe (scripts/mktaudit.mjs: opens the sealed data here, read-only; counts and
+# ratios only: the figures refused for an off-market pool price, how many have a market reference that day, and how many of
+# them the market price could value with the token amounts known one by one).
 on:
   workflow_dispatch:
     inputs:
       parts:
-        description: 'probe, events, scan, withevents, spikes, tiers, absurd (comma list)'
+        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market (comma list)'
         default: 'probe'
       pool:
         description: 'spikes: the pool to look at, in public market terms'
@@ -44,6 +46,11 @@ jobs:
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/publish-data.mjs --restore && node scripts/histaudit.mjs
+      - name: Market-valuation probe (the sealed history opened here, read-only; public log counts and ratios only)
+        if: contains(inputs.parts, 'market')
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: node scripts/publish-data.mjs --restore && node scripts/mktaudit.mjs
       - name: Tier days (public data only; no lock)
         if: contains(inputs.parts, 'tiers')
         run: node scripts/probe-tiers.mjs
