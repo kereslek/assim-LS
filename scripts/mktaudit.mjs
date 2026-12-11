@@ -15,7 +15,7 @@ import { openStore } from '../lib/store.mjs';
 import { parseStore } from '../lib/snapshots.mjs';
 import { CHAINS } from '../lib/chains.mjs';
 import { feeYear, unpackGt, exactValue, closeNear, dayRows, exactDay, FEEHIST } from '../lib/feehist.mjs';
-import { volTvlYear, unpackTv } from '../lib/tvlhist.mjs';
+import { volTvlYear, unpackTv, reachDay } from '../lib/tvlhist.mjs';
 import { unpackSx } from '../lib/exactfees.mjs';
 import { deltaFg, PARTS } from '../lib/windows.mjs';
 import { marketBook, gatePool, crossGate, absurd, SANE } from '../lib/sanity.mjs';
@@ -66,7 +66,7 @@ function splitDay(a, b) {
   return { r0, r1, px: sp == null ? null : (Number(sp) / 2 ** 96) ** 2 };
 }
 
-const F = () => ({ px: 0, stands: new Map(), ref: 0, coarse: 0, split: 0, splitMatch: 0, exactOk: 0, exactFail: new Map(), naiveOk: 0, naiveFail: new Map(), far: new Map(), age: new Map(), pools: new Set(), refPools: new Set(), exactPools: new Set() });
+const F = () => ({ px: 0, stands: new Map(), ref: 0, coarse: 0, split: 0, splitMatch: 0, exactOk: 0, exactFail: new Map(), naiveOk: 0, naiveFail: new Map(), far: new Map(), age: new Map(), pools: new Set(), refPools: new Set(), exactPools: new Set(), refBy: new Map(), reread: new Map(), exactState: new Map() });
 const S = { f: F(), v: F(), t: F() };
 const hidden = { f: new Map(), v: new Map(), t: new Map() };
 const naiveVsExact = new Map();
@@ -113,6 +113,11 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
       } else if (k === 'v') { if (sday && isNum(sday[2])) { fig = [sday[2], sday[1]]; src = 's'; } } else { const r = tvE?.d.get(t); if (r) { fig = [r[0], r[1]]; src = r[2]; } }
       if (mk == null) { X.coarse++; continue; }
       X.ref++; X.refPools.add(id);
+      const state = row[at] != null ? `shown on ${row[at + 1]}` : 'hidden';
+      inc(X.refBy, `${src ?? '?'} ${state}`);
+      // what a re-read of the day's token amounts would take (the caches keep them mixed at the pool's price)
+      const reach = reachDay(now, reachMs), inReach = reach == null || t >= reach, held = k === 'f' && !!exQ(t);
+      inc(X.reread, held ? 'counters held one by one' : !inReach ? 'past the archive reach' : k === 't' ? (m.v === 3 ? 'balances at one archive block' : 'v4: a map, not re-readable') : k === 'f' ? 'counters at two archive blocks' : 'the day\'s swaps again');
       const v = fig && fig[0] != null ? exactValue(fig, val) : null;
       if (v?.pxH) inc(X.far, farOf(v.pxH / mk));
       const u0 = book.usdOn(P.chain, tokOf(P.t0, weth), t, P), u1 = book.usdOn(P.chain, tokOf(P.t1, weth), t, P);
@@ -129,7 +134,7 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
           const qRaw = sd.r0 * (sd.px ?? 0) + sd.r1;
           if (xf && isNum(xf[0]) && xf[0] > 0 && Math.abs(qRaw / xf[0] - 1) < 1e-3) X.splitMatch++;
           const eUsd = (sd.r0 / 10 ** d0) * u0 + (sd.r1 / 10 ** d1) * u1;
-          exact.put.push({ k, i, t, usd: eUsd, src: 'x' });
+          exact.put.push({ k, i, t, usd: eUsd, src: 'x', state });
           if (src === 'x' && nUsd != null && eUsd > 0) { const r = nUsd / eUsd; inc(naiveVsExact, Math.abs(r - 1) <= 0.02 ? 'within 2%' : Math.abs(r - 1) <= 0.1 ? '2–10%' : Math.abs(r - 1) <= 0.5 ? '10–50%' : 'over 50%'); }
         }
       }
@@ -148,7 +153,7 @@ for (const [id, h] of Object.entries(hist.pools || {})) {
     for (const p of R.put) {
       const X = S[p.k];
       const c = own.get(p) ?? g.why[p.k].get(p.t) ?? null;
-      if (c) inc(X[failKey], c); else X[okKey]++;
+      if (c) inc(X[failKey], c); else { X[okKey]++; if (okKey === 'exactOk') inc(X.exactState, p.state); }
     }
   }
   judgedPx += fy.n.px + (vt.n.v?.px || 0) + (vt.n.t?.px || 0);
@@ -160,8 +165,8 @@ let all = 0, allRef = 0, allExact = 0, allNaive = 0;
 for (const k of ['f', 'v', 't']) {
   const X = S[k];
   all += X.px; allRef += X.ref; allExact += X.exactOk; allNaive += X.naiveOk;
-  say(`${name[k]} 'px' days: ${X.px} in ${X.pools.size} pools (${show(X.stands)}; age ${show(X.age)}); a market reference that day ${X.ref} (${pct(X.ref, X.px)}, ${X.refPools.size} pools), the coarse quote-token check only ${X.coarse}; how far off the market ${show(X.far)}`);
-  say(`${name[k]} recoverable: token amounts known one by one ${X.split} (raw rows reproduce the cached figure ${X.splitMatch}), valued at market and passing every other gate ${X.exactOk} (${pct(X.exactOk, X.px)}; ${X.exactPools.size} pools), failing another gate ${show(X.exactFail)}; split-less for scale (token0 still at the pool's price): passing ${X.naiveOk}, failing ${show(X.naiveFail)}`);
+  say(`${name[k]} 'px' days: ${X.px} in ${X.pools.size} pools (${show(X.stands)}; age ${show(X.age)}); a market reference that day ${X.ref} (${pct(X.ref, X.px)}, ${X.refPools.size} pools), the coarse quote-token check only ${X.coarse}; how far off the market ${show(X.far)}; with a reference, by refused source and how the day shows now ${show(X.refBy)}; to know their token amounts ${show(X.reread)}`);
+  say(`${name[k]} recoverable: token amounts known one by one ${X.split} (raw rows reproduce the cached figure ${X.splitMatch}), valued at market and passing every other gate ${X.exactOk} (${pct(X.exactOk, X.px)}; ${X.exactPools.size} pools; now ${show(X.exactState)}), failing another gate ${show(X.exactFail)}; split-less for scale (token0 still at the pool's price): passing ${X.naiveOk}, failing ${show(X.naiveFail)}`);
 }
 say(`split-less ÷ exact market value on the counters' days with both: ${show(naiveVsExact)}`);
 say(`summary: 'px' days ${all}; with a market reference ${allRef} (${pct(allRef, all)}); recoverable with the token amounts known one by one ${allExact} (${pct(allExact, all)}); split-less recoverable (would still use the pool's own price for token0's side) ${allNaive} (${pct(allNaive, all)})`);
