@@ -2,7 +2,7 @@
 // restore-drill.yml; lib/r2.mjs). Assumes GitHub could lock the account without warning: the bucket assim-ls-backups holds
 // everything needed to start again elsewhere.
 //
-//   node scripts/offsite.mjs due [--force]
+//   node scripts/offsite.mjs due [--force] [--newest <the newest backup's stamp>]
 //   node scripts/offsite.mjs run --repo <git URL or path> --data <newest dated backup folder> [--data-stamp <stamp>]
 //        [--lock lock] [--work <dir>] [--force]
 //   node scripts/offsite.mjs restore --to <dir>
@@ -20,7 +20,10 @@
 //   HANDOVER.md                     the default branch's, when it has one
 //   MANIFEST.json                   uploaded last: { version, project, created_utc, code, data, archive, files } where files
 //                                   lists every other object with its size, SHA-256 and upload time
-// run: skips when today's (UTC) MANIFEST.json is there unless --force; refuses before uploading anything when the bucket
+// run: the day's copy when today's (UTC) MANIFEST.json is not there yet (or --force); once it is, a data refresh: data/latest
+//   replaced by a newer backup (byte for byte, the keys it lacks deleted), then MANIFEST.json rewritten (data.stamp and files;
+//   created_utc, code and archive unchanged). No run starts in the quiet window 00:30-03:30 UTC (the vault's nightly pull),
+//   unless forced. Refuses before uploading anything when the bucket
 //   would hold more than 5 GB; after the uploads reads MANIFEST.json back byte for byte, lists the bucket (every key and size
 //   against the manifest) and downloads every object written in this run (SHA-256). Ends red on any mismatch, over 5 GB, or
 //   a failed archive export (the rest is uploaded all the same).
@@ -168,56 +171,46 @@ export function exportArchive({ dataDir, lockDir, dir, env = process.env, say = 
 }
 
 // ---- the run ----------------------------------------------------------------------------------------------------------------
-// deps: store (lib/r2.mjs rcloneStore), bundle () => makeBundle(...), archive ({ dataDir, dir }) => exportArchive(...), clock, say.
-export async function runOffsite({ store, bundle, archive, dataDir, dataStamp = null, work, force = false, clock = Date.now, say = console.log }) {
-  assertBucket(store.bucket);
-  const t0 = clock(), today = isoDay(t0), sunday = new Date(t0).getUTCDay() === 0;
-  let listing = store.list();
-  const prevBuf = listing.some((o) => o.key === MANIFEST) ? store.cat(MANIFEST) : null;
-  const prev = parseManifest(prevBuf);
-  if (prevBuf && !prev) say('offsite: the previous MANIFEST.json does not parse as a manifest (every object is hashed again)');
-  const due = dueCheck(prev, t0, force);
-  if (!due.due) { say(`offsite: ${due.why}; skipped`); return { code: 0, skipped: true }; }
-
-  // what goes up
-  fs.mkdirSync(work, { recursive: true });
-  const stamp = dataStamp || path.basename(path.resolve(dataDir || '.'));
-  if (!dataDir || !fs.existsSync(dataDir) || !STAMP_RE.test(stamp)) { say('offsite: the data copy: missing or not a dated folder: FAIL'); return { code: 1 }; }
-  const data = walkFiles(dataDir);
-  if (!data.length || !data.some((f) => f.rel === 'lock/lock.json')) { say('offsite: the data copy holds no lock/lock.json: FAIL'); return { code: 1 }; }
-  const b = bundle();
-  const exportStamp = stampOf(clock());
-  let arch;
-  try { arch = await archive({ dataDir, dir: path.join(work, 'arch', exportStamp) }); } catch (e) {
-    say(`offsite: archive: error ${e instanceof R2Error ? e.category : 'internal'}`);
-    arch = { ok: false, files: [] };
+// The quiet window: no upload starts between 00:30 and 03:30 UTC, when the owner's vault pulls (03:00 Budapest: 02:00 UTC in
+// winter, 01:00 in summer), so a nightly pull never sees a half-replaced data/latest. A forced run (dispatch, force) ignores it.
+export const QUIET = Object.freeze({ from: 30, to: 210 });   // minutes after 00:00 UTC
+export const inQuiet = (t) => { const d = new Date(t), m = d.getUTCHours() * 60 + d.getUTCMinutes(); return m >= QUIET.from && m < QUIET.to; };
+// What this run does: 'full' (the day's copy: code, weekly, archive, data, handover, manifest), 'refresh' (today's copy is
+// there: data/latest replaced by a newer backup, then the manifest), or nothing, with the line to print.
+export function decide(prev, now, { force = false, newest = null } = {}) {
+  const d = dueCheck(prev, now, force);
+  if (d.due) {
+    if (!force && inQuiet(now)) return { mode: 'none', line: 'offsite: no (quiet window 00:30-03:30 UTC, the vault\'s pull; the day\'s copy waits for the next run after it)' };
+    return { mode: 'full', line: `offsite due: yes (the day's copy: ${d.why})` };
   }
-  const handoverFile = path.join(work, 'HANDOVER.md');
-  if (b.handover) fs.writeFileSync(handoverFile, b.handover);
-  const plan = [
-    ...data.map((f) => ({ key: `data/latest/${f.rel}`, abs: f.abs })),
-    ...(arch.ok ? arch.files.map((f) => ({ key: `archive/latest/${f.rel}`, abs: f.abs })) : []),
-    ...(b.handover ? [{ key: 'HANDOVER.md', abs: handoverFile }] : []),
-    { key: 'code/latest.bundle', abs: b.file, size: b.size, sha256: b.sha256 },
-    ...(sunday ? [{ key: `code/weekly-${today}.bundle`, abs: b.file, size: b.size, sha256: b.sha256 }] : []),
-  ];
+  if (inQuiet(now)) return { mode: 'none', line: 'offsite data refresh: no (quiet window 00:30-03:30 UTC)' };
+  if (newest != null && !(String(newest) > prev.data.stamp)) return { mode: 'none', line: `offsite data refresh: no (not newer: data ${newest}, the manifest's ${prev.data.stamp})` };
+  return { mode: 'refresh', line: `offsite due: yes (data refresh: ${newest != null ? `data ${newest} is newer than the manifest's ${prev.data.stamp}` : `the manifest's data is ${prev.data.stamp}`})` };
+}
+
+// The data copy's files, or a refusal line.
+function dataSet(dataDir, dataStamp) {
+  const stamp = dataStamp || path.basename(path.resolve(dataDir || '.'));
+  if (!dataDir || !fs.existsSync(dataDir) || !STAMP_RE.test(stamp)) return { error: 'the data copy: missing or not a dated folder: FAIL' };
+  const files = walkFiles(dataDir);
+  if (!files.length || !files.some((f) => f.rel === 'lock/lock.json')) return { error: 'the data copy holds no lock/lock.json: FAIL' };
+  return { stamp, files };
+}
+
+// The uploads and what they replace, then the manifest (written last) and the checks. plan: [{ key, abs, size?, sha256? }];
+// drop: keys to delete (after the uploads, before the manifest); make(files) builds the manifest from the bucket's listing.
+// Returns { error } before anything is uploaded (the size guard), else { manifest, text, listing, problems, total, rehashed }.
+function upload({ store, work, listing, prev, prevBuf, plan, drop, make, clock }) {
   for (const p of plan) { safeKey(p.key); p.size ??= fs.statSync(p.abs).size; p.sha256 ??= sha256File(p.abs); }
-  const newKeys = new Set(plan.map((p) => p.key));
-  const keysNow = listing.map((o) => o.key);
-  const drop = [
-    ...keysNow.filter((k) => k.startsWith('data/latest/') && !newKeys.has(k)),
-    ...(arch.ok ? keysNow.filter((k) => k.startsWith('archive/latest/') && !newKeys.has(k)) : []),
-    ...weeklyToDrop([...keysNow, ...newKeys], KEEP_WEEKLY).filter((k) => keysNow.includes(k)),
-  ];
   // the size guard, before anything is uploaded
   const after = new Map(listing.map((o) => [o.key, o.size]));
   for (const k of drop) after.delete(k);
   for (const p of plan) after.set(p.key, p.size);
   after.set(MANIFEST, Math.max(prevBuf?.length || 0, 2000 + 200 * after.size));
   const projected = [...after.values()].reduce((s, n) => s + n, 0);
-  if (projected > SIZE_CAP) { say(`offsite: the bucket would hold ${gb(projected)} GB after this run: over the ${gb(SIZE_CAP)} GB guard; nothing uploaded: FAIL`); return { code: 1 }; }
+  if (projected > SIZE_CAP) return { error: `the bucket would hold ${gb(projected)} GB after this run: over the ${gb(SIZE_CAP)} GB guard; nothing uploaded: FAIL` };
 
-  // up, then what the run replaces goes
+  // up, then what the run replaces goes (before the manifest is written, so it never lists a key that is gone)
   for (const p of plan) store.put(p.abs, p.key);
   for (const k of drop) store.del(k);
 
@@ -246,16 +239,10 @@ export async function runOffsite({ store, bundle, archive, dataDir, dataStamp = 
     }
   }
   for (const p of plan) if (!listing.some((o) => o.key === p.key)) problems.push('an uploaded object is not in the bucket');
-  const archOld = prev?.archive?.stamp ?? null, archHeld = files.some((f) => f.path.startsWith('archive/latest/'));
-  const manifest = {
-    version: 1, project: 'assim-ls', created_utc: isoSec(clock()),
-    code: { file: 'code/latest.bundle', branch: b.branch, head: b.head, refs: b.refs },
-    data: { dir: 'data/latest/', stamp },
-    archive: { dir: 'archive/latest/', stamp: arch.ok ? exportStamp : archHeld ? archOld : null, stale: !arch.ok },
-    files,
-  };
+  for (const k of drop) if (listing.some((o) => o.key === k)) problems.push('a replaced object is still in the bucket');
+  const manifest = make(files);
   const shape = manifestProblems(manifest);
-  if (shape.length) { say(`offsite: the manifest fails its own shape (${shape.join(', ')}); not uploaded: FAIL`); return { code: 1 }; }
+  if (shape.length) return { error: `the manifest fails its own shape (${shape.join(', ')}); not uploaded: FAIL`, uploaded: true };
   const text = JSON.stringify(manifest, null, 1) + '\n';
   const mfile = path.join(work, MANIFEST);
   fs.writeFileSync(mfile, text);
@@ -279,14 +266,86 @@ export async function runOffsite({ store, bundle, archive, dataDir, dataStamp = 
   }
   const total = listing.reduce((s, o) => s + o.size, 0);
   if (total > SIZE_CAP) problems.push(`the bucket holds ${gb(total)} GB: over the ${gb(SIZE_CAP)} GB guard`);
-  const weekly = listing.filter((o) => WEEKLY_RE.test(o.key)).length;
-  const uniq = [...new Set(problems)];
-  say(`offsite: code ${mb(b.size)} MB (refs ${b.refs}), data ${stamp}, archive ${manifest.archive.stamp ?? 'none'}${arch.ok ? '' : ' (stale: the export failed)'}, `
-    + `${listing.length} files, ${gb(total)} GB in bucket, ${uniq.length ? `verify FAIL (${uniq.join('; ')})` : 'verified'}`
-    + `; weekly bundles ${weekly}${sunday ? ` (this Sunday's added)` : ''}; handover: ${b.handover ? 'yes' : 'missing'}${rehashed ? `; objects hashed from the bucket ${rehashed}` : ''}`);
+  return { manifest, text, listing, problems: [...new Set(problems)], total, rehashed };
+}
+
+// deps: store (lib/r2.mjs rcloneStore), bundle () => makeBundle(...), archive ({ dataDir, dir }) => exportArchive(...), clock, say.
+export async function runOffsite({ store, bundle, archive, dataDir, dataStamp = null, work, force = false, clock = Date.now, say = console.log }) {
+  assertBucket(store.bucket);
+  const t0 = clock(), today = isoDay(t0), sunday = new Date(t0).getUTCDay() === 0;
+  const listing = store.list();
+  const prevBuf = listing.some((o) => o.key === MANIFEST) ? store.cat(MANIFEST) : null;
+  const prev = parseManifest(prevBuf);
+  if (prevBuf && !prev) say('offsite: the previous MANIFEST.json does not parse as a manifest (every object is hashed again)');
+  const quick = decide(prev, t0, { force });
+  if (quick.mode === 'none') { say(quick.line); return { code: 0, skipped: true }; }
+  fs.mkdirSync(work, { recursive: true });
+  const ds = dataSet(dataDir, dataStamp);
+  if (ds.error) { say(`offsite${quick.mode === 'refresh' ? ' data refresh' : ''}: ${ds.error}`); return { code: 1 }; }
+  if (quick.mode === 'refresh') return refreshRun({ store, work, listing, prev, prevBuf, ds, clock, say });
+
+  // the day's copy
+  const { stamp, files: data } = ds;
+  const b = bundle();
+  const exportStamp = stampOf(clock());
+  let arch;
+  try { arch = await archive({ dataDir, dir: path.join(work, 'arch', exportStamp) }); } catch (e) {
+    say(`offsite: archive: error ${e instanceof R2Error ? e.category : 'internal'}`);
+    arch = { ok: false, files: [] };
+  }
+  const handoverFile = path.join(work, 'HANDOVER.md');
+  if (b.handover) fs.writeFileSync(handoverFile, b.handover);
+  const plan = [
+    ...data.map((f) => ({ key: `data/latest/${f.rel}`, abs: f.abs })),
+    ...(arch.ok ? arch.files.map((f) => ({ key: `archive/latest/${f.rel}`, abs: f.abs })) : []),
+    ...(b.handover ? [{ key: 'HANDOVER.md', abs: handoverFile }] : []),
+    { key: 'code/latest.bundle', abs: b.file, size: b.size, sha256: b.sha256 },
+    ...(sunday ? [{ key: `code/weekly-${today}.bundle`, abs: b.file, size: b.size, sha256: b.sha256 }] : []),
+  ];
+  const newKeys = new Set(plan.map((p) => p.key));
+  const keysNow = listing.map((o) => o.key);
+  const drop = [
+    ...keysNow.filter((k) => k.startsWith('data/latest/') && !newKeys.has(k)),
+    ...(arch.ok ? keysNow.filter((k) => k.startsWith('archive/latest/') && !newKeys.has(k)) : []),
+    ...weeklyToDrop([...keysNow, ...newKeys], KEEP_WEEKLY).filter((k) => keysNow.includes(k)),
+  ];
+  let archStamp = null;
+  const u = upload({ store, work, listing, prev, prevBuf, plan, drop, clock, make: (files) => {
+    const archHeld = files.some((f) => f.path.startsWith('archive/latest/'));
+    archStamp = arch.ok ? exportStamp : archHeld ? prev?.archive?.stamp ?? null : null;
+    return {
+      version: 1, project: 'assim-ls', created_utc: isoSec(clock()),
+      code: { file: 'code/latest.bundle', branch: b.branch, head: b.head, refs: b.refs },
+      data: { dir: 'data/latest/', stamp },
+      archive: { dir: 'archive/latest/', stamp: archStamp, stale: !arch.ok },
+      files,
+    };
+  } });
+  if (u.error) { say(`offsite: ${u.error}`); return { code: 1 }; }
+  const weekly = u.listing.filter((o) => WEEKLY_RE.test(o.key)).length;
+  say(`offsite: code ${mb(b.size)} MB (refs ${b.refs}), data ${stamp}, archive ${archStamp ?? 'none'}${arch.ok ? '' : ' (stale: the export failed)'}, `
+    + `${u.listing.length} files, ${gb(u.total)} GB in bucket, ${u.problems.length ? `verify FAIL (${u.problems.join('; ')})` : 'verified'}`
+    + `; weekly bundles ${weekly}${sunday ? ` (this Sunday's added)` : ''}; handover: ${b.handover ? 'yes' : 'missing'}${u.rehashed ? `; objects hashed from the bucket ${u.rehashed}` : ''}`);
   say('offsite: MANIFEST.json:');
-  for (const l of text.trimEnd().split('\n')) say(l);
-  return { code: uniq.length || !arch.ok ? 1 : 0, manifest, problems: uniq, total };
+  for (const l of u.text.trimEnd().split('\n')) say(l);
+  return { code: u.problems.length || !arch.ok ? 1 : 0, manifest: u.manifest, problems: u.problems, total: u.total };
+}
+
+// A data refresh (later backups the same day): data/latest replaced by the newer backup, byte for byte (the keys it lacks
+// deleted), then the manifest rewritten with the new data stamp and files: created_utc (the day's copy), code and archive
+// stay as they are. Never touches code/, archive/, the weekly bundles or HANDOVER.md.
+function refreshRun({ store, work, listing, prev, prevBuf, ds, clock, say }) {
+  const d = decide(prev, clock(), { newest: ds.stamp });
+  if (d.mode !== 'refresh') { say(d.line); return { code: 0, skipped: true }; }
+  const plan = ds.files.map((f) => ({ key: `data/latest/${f.rel}`, abs: f.abs }));
+  const newKeys = new Set(plan.map((p) => p.key));
+  const drop = listing.map((o) => o.key).filter((k) => k.startsWith('data/latest/') && !newKeys.has(k));
+  const u = upload({ store, work, listing, prev, prevBuf, plan, drop, clock,
+    make: (files) => ({ ...prev, data: { dir: 'data/latest/', stamp: ds.stamp }, files }) });
+  if (u.error) { say(`offsite data refresh: ${u.error}`); return { code: 1 }; }
+  say(`offsite data refresh: data ${ds.stamp} (was ${prev.data.stamp}), ${plan.length} files, ${gb(u.total)} GB in bucket, `
+    + `${u.problems.length ? `verify FAIL (${u.problems.join('; ')})` : 'verified'}${u.rehashed ? `; objects hashed from the bucket ${u.rehashed}` : ''}`);
+  return { code: u.problems.length ? 1 : 0, manifest: u.manifest, problems: u.problems, total: u.total, refreshed: true };
 }
 
 // ---- the restore (the drill's R2 part) -----------------------------------------------------------------------------------------
@@ -433,7 +492,7 @@ function ghOut(env, pairs) {
   if (!env.GITHUB_OUTPUT) return;
   fs.appendFileSync(env.GITHUB_OUTPUT, Object.entries(pairs).map(([k, v]) => `${k}=${String(v).replace(/[\r\n]/g, ' ')}\n`).join(''));
 }
-export async function main(argv, { env = process.env, print = (s) => console.log(s), exec = undefined, verifyToken = undefined } = {}) {
+export async function main(argv, { env = process.env, print = (s) => console.log(s), exec = undefined, verifyToken = undefined, clock = Date.now } = {}) {
   const arg = (name, dflt = null) => { const i = argv.indexOf(name); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : dflt; };
   const flag = (name) => argv.includes(name);
   let say = (s) => print(redactor([env.CF_ACCOUNT_ID, env.CF_API_TOKEN, env.ASSIM_R2_RW_ACCESS_KEY_ID, env.ASSIM_R2_RW_SECRET_ACCESS_KEY, env.ASSIM_R2_ACCESS_KEY_ID,
@@ -470,9 +529,11 @@ export async function main(argv, { env = process.env, print = (s) => console.log
         return env.GITHUB_EVENT_NAME === 'workflow_run' ? 0 : 1;
       }
       const prev = listing.some((o) => o.key === MANIFEST) ? parseManifest(store.cat(MANIFEST)) : null;
-      const d = dueCheck(prev, Date.now(), flag('--force'));
-      say(`offsite due: ${d.due ? 'yes' : 'no'} (${d.why}); credentials: ${creds.source}`);
-      ghOut(env, { due: d.due ? 'yes' : 'no' });
+      // --newest: the newest backup's stamp (the workflow lists the artifacts first), so a refresh downloads nothing when not newer
+      const newest = arg('--newest');
+      const d = decide(prev, clock(), { force: flag('--force'), newest: newest && STAMP_RE.test(newest) ? newest : null });
+      say(`${d.line}; credentials: ${creds.source}`);
+      ghOut(env, { due: d.mode === 'none' ? 'no' : 'yes', mode: d.mode });
       return 0;
     }
     if (cmd === 'run') {

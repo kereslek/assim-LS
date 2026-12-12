@@ -21,7 +21,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | Dashboard | Live on GitHub Pages, page build `v0.8.5` (`site/app/index.html`); candidate `v0.8.6` in `tools/candidate/index.html`, not deployed |
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
 | Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy |
-| Off-site copies | Daily upload to Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026), pulled nightly into the owner's vault |
+| Off-site copies | Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026): the full copy daily, and the sealed data refreshed after every later backup, so data in R2 is at most about 2 h old (none 00:30–03:30 UTC); pulled nightly into the owner's vault, so data there is under about 24 h old |
 | Unit tests | 570 passing (`node --test test/*.test.mjs`, Node 22, about 2–3 min) |
 
 Further reading in the repo: `docs/DATA.md` (data contract), `docs/RESTORE.md` (backup tiers and restores),
@@ -59,7 +59,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `backup-trim.yml` | cron `47 3 1 * *`; dispatch (dry run) | Monthly fold of the `backup` branch history (tag first) |
 | `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Then restores from R2 alone (every object against MANIFEST.json, the bundle cloned and verified, the data and D1 copies opened) and prints `r2 restore: PASS/FAIL` |
 | `restore.yml` | dispatch only (`stamp`, `confirm`, `dry_run`) | Replaces the `data` branch from one backup; real run needs `RESTORE <stamp>` |
-| `offsite.yml` | daily, after the day's first successful backup (`workflow_run`); cron fallbacks 00:23 and 01:13 UTC; dispatch (`mode` run/probe, `force`) | `scripts/offsite.mjs`: uploads code bundle, newest sealed data copy, a fresh sealed D1 copy (with its keys.json and lock), this file and a manifest to R2; rclone is the pinned official release (v1.68.2), since Ubuntu's 1.60 package cannot upload to R2 (501 NotImplemented) |
+| `offsite.yml` | after every successful backup (`workflow_run`, about every 2 h); cron fallbacks 00:23 and 03:41 UTC; dispatch (`mode` run/probe, `force`); no run starts 00:30–03:30 UTC (the vault's pull) | `scripts/offsite.mjs`: the day's first run uploads the code bundle (+ a weekly one on Sundays, 4 kept), the newest sealed data copy, a fresh sealed D1 copy (with its keys.json and lock), this file and a manifest to R2; later runs that day replace only `data/latest/` with a newer backup and rewrite the manifest (each checked: read back, sizes, SHA-256); rclone is the pinned official release (v1.68.2), since Ubuntu's 1.60 package cannot upload to R2 (501 NotImplemented) |
 | `pages.yml` | push to `site/**` or itself; dispatch | Builds and deploys the dashboard to GitHub Pages |
 | `site.yml` | dispatch (`page`, `only`, `repeat`, `probe`, `audit`) | Browser tests on made-up fixtures: WebKit iPhone 15 + Chromium Pixel 7, 3D and 2D looks |
 | `live-audit.yml` | after deploys, cron `43 4 * * *`, dispatch | Unlocks the live page and clicks every control (pass/fail only) |

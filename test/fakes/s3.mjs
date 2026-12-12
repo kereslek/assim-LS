@@ -22,6 +22,7 @@ export function fakeS3({ buckets = ['assim-ls-backups'] } = {}) {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
+      if (u.pathname === '/__reset') { seen.requests.length = 0; res.writeHead(200); res.end('ok'); return; }
       if (u.pathname === '/__seen') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ keys: [...seen.keys], requests: seen.requests })); return; }
       const b = store.get(bucket);
       if (!b) { res.writeHead(404, { 'content-type': 'application/xml' }); res.end('<Error><Code>NoSuchBucket</Code></Error>'); return; }

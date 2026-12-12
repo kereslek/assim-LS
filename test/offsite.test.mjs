@@ -12,7 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { BUCKET, MANIFEST, R2Error, assertBucket, cfClient, rcloneEnv, rcloneStore, redactor, resolveCreds, safeKey, weeklyToDrop, writableKey, sha256hex, masker, execRclone, assertRemoteArgs } from '../lib/r2.mjs';
-import { runOffsite, restoreOffsite, manifestProblems, dueCheck, makeBundle, walkFiles, probe, docLines, isoSec, gitAuthEnv, main } from '../scripts/offsite.mjs';
+import { runOffsite, restoreOffsite, manifestProblems, dueCheck, makeBundle, walkFiles, probe, docLines, isoSec, gitAuthEnv, main, decide, inQuiet, stampOf } from '../scripts/offsite.mjs';
 import { newLockFile, seal } from '../lib/lock.mjs';
 import { sealArchive, tableSha, TABLES } from '../lib/d1backup.mjs';
 import { openFolderCopy } from '../scripts/d1.mjs';
@@ -25,7 +25,7 @@ const RW_SECRET = 'made-up-bucket-secret-access-key-0123456789abcdef';
 const ENDPOINT = `https://${ACCT}.r2.cloudflarestorage.com`;
 const OTHER = ['kt-backups', 'some-other-private-bucket'];
 const DAY = 86400e3;
-const SAT = Date.parse('2026-12-12T00:31:00Z'), SUN = Date.parse('2026-12-13T00:31:00Z');
+const SAT = Date.parse('2026-12-12T00:21:00Z'), SUN = Date.parse('2026-12-13T00:21:00Z');   // before the quiet window
 const tmp = (p = 'offsite-') => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 
@@ -203,24 +203,24 @@ test('a run uploads the exact layout, a manifest of exactly the documented shape
   assert.deepEqual(Object.keys(m.code), ['file', 'branch', 'head', 'refs']);
   assert.deepEqual(Object.keys(m.data), ['dir', 'stamp']);
   assert.deepEqual(Object.keys(m.archive), ['dir', 'stamp', 'stale']);
-  assert.equal(m.version, 1); assert.equal(m.project, 'assim-ls'); assert.equal(m.created_utc, '2026-12-12T00:31:00Z');
+  assert.equal(m.version, 1); assert.equal(m.project, 'assim-ls'); assert.equal(m.created_utc, '2026-12-12T00:21:00Z');
   assert.deepEqual(m.code, { file: 'code/latest.bundle', branch: 'main', head: git(r.repo, 'rev-parse', 'main'), refs: 3 });
   assert.deepEqual(m.data, { dir: 'data/latest/', stamp: '2026-12-12T0017Z' });
-  assert.deepEqual(m.archive, { dir: 'archive/latest/', stamp: '2026-12-12T0031Z', stale: false });
+  assert.deepEqual(m.archive, { dir: 'archive/latest/', stamp: '2026-12-12T0021Z', stale: false });
   assert.deepEqual(m.files.map((f) => f.path), keys.filter((k) => k !== MANIFEST));
   for (const f of m.files) {
     assert.deepEqual(Object.keys(f), ['path', 'size', 'sha256', 'time_utc']);
     const abs = path.join(r.bucketDir, f.path);
     assert.equal(f.size, fs.statSync(abs).size);
     assert.equal(f.sha256, crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex'));
-    assert.equal(f.time_utc, '2026-12-12T00:31:00Z');
+    assert.equal(f.time_utc, '2026-12-12T00:21:00Z');
   }
   assert.deepEqual(manifestProblems(m), []);
   // the uploaded data copy is byte for byte the folder
   assert.equal(fs.readFileSync(path.join(r.bucketDir, 'data/latest/live.json'), 'utf8'), '{"lock":1,"t":1,"iv":"a","ct":"made-up"}');
   // the public summary, then the manifest; the manifest goes up last
   const sum = r.lines.find((l) => l.startsWith('offsite: code '));
-  assert.match(sum, /^offsite: code \d[\d,]* MB \(refs 3\), data 2026-12-12T0017Z, archive 2026-12-12T0031Z, 12 files, 0\.00 GB in bucket, verified; weekly bundles 0; handover: yes$/);
+  assert.match(sum, /^offsite: code \d[\d,]* MB \(refs 3\), data 2026-12-12T0017Z, archive 2026-12-12T0021Z, 12 files, 0\.00 GB in bucket, verified; weekly bundles 0; handover: yes$/);
   assert.ok(r.lines.includes('offsite: MANIFEST.json:'));
   const puts = r.fake.calls.filter((c) => c.args[0] === 'copyto' && c.args.at(-1).startsWith(':s3:'));
   assert.equal(puts.at(-1).args.at(-1), `:s3:${BUCKET}/${MANIFEST}`);
@@ -231,9 +231,9 @@ test('a run uploads the exact layout, a manifest of exactly the documented shape
 });
 
 test('the manifest shape check refuses anything else (an extra key, a missing one, a bad hash or path)', () => {
-  const good = { version: 1, project: 'assim-ls', created_utc: '2026-12-12T00:31:00Z', code: { file: 'code/latest.bundle', branch: 'main', head: 'a'.repeat(40), refs: 3 },
+  const good = { version: 1, project: 'assim-ls', created_utc: '2026-12-12T00:21:00Z', code: { file: 'code/latest.bundle', branch: 'main', head: 'a'.repeat(40), refs: 3 },
     data: { dir: 'data/latest/', stamp: '2026-12-12T0017Z' }, archive: { dir: 'archive/latest/', stamp: null, stale: true },
-    files: [{ path: 'code/latest.bundle', size: 1, sha256: 'b'.repeat(64), time_utc: '2026-12-12T00:31:00Z' }] };
+    files: [{ path: 'code/latest.bundle', size: 1, sha256: 'b'.repeat(64), time_utc: '2026-12-12T00:21:00Z' }] };
   assert.deepEqual(manifestProblems(good), []);
   const bad = (f) => { const x = structuredClone(good); f(x); return manifestProblems(x).length > 0; };
   assert.ok(bad((x) => { x.account = ACCT; }));
@@ -247,18 +247,18 @@ test('the manifest shape check refuses anything else (an extra key, a missing on
   assert.ok(bad((x) => { x.data.stamp = 'today'; }));
 });
 
-test('idempotent: a second run the same UTC day skips (uploads nothing); forced, it runs; the next day it runs', async () => {
+test('idempotent: a second run the same UTC day with no newer backup uploads nothing; forced, it is a full run; the next day it runs', async () => {
   const r = rig();
   assert.equal((await r.run()).code, 0);
   const before = r.fake.calls.length;
-  r.clk.t = SAT + 3 * 3600e3;
+  r.clk.t = SAT + 5 * 3600e3;
   const again = await r.run();
   assert.equal(again.code, 0); assert.equal(again.skipped, true);
-  assert.ok(r.lines.some((l) => /today's copy is there \(created 2026-12-12T00:31:00Z\); skipped/.test(l)));
+  assert.ok(r.lines.includes('offsite data refresh: no (not newer: data 2026-12-12T0017Z, the manifest\'s 2026-12-12T0017Z)'));
   assert.equal(r.fake.calls.slice(before).filter((c) => c.args[0] === 'copyto' && c.args.at(-1).startsWith(':s3:')).length, 0, 'nothing uploaded');
   const forced = await r.run({ force: true });
   assert.equal(forced.code, 0); assert.notEqual(forced.skipped, true);
-  assert.equal(readManifest(r).created_utc, '2026-12-12T03:31:00Z');
+  assert.equal(readManifest(r).created_utc, '2026-12-12T05:21:00Z');
   assert.deepEqual(dueCheck(readManifest(r), SAT + DAY), { due: true, why: 'the newest copy is from 2026-12-12' });
   assert.equal(dueCheck(null, SAT).due, true);
 });
@@ -289,7 +289,7 @@ test('Sundays add a weekly bundle; six Sundays later the newest 4 are kept and n
   assert.deepEqual(dels.filter((k) => !k.includes('/data/latest/')), [`:s3:${BUCKET}/code/weekly-2026-12-13.bundle`, `:s3:${BUCKET}/code/weekly-2026-12-20.bundle`]);
   // the carried weekly entries keep their own upload time and hash
   const m = readManifest(r);
-  assert.equal(m.files.find((f) => f.path === 'code/weekly-2026-12-27.bundle').time_utc, '2026-12-27T00:31:00Z');
+  assert.equal(m.files.find((f) => f.path === 'code/weekly-2026-12-27.bundle').time_utc, '2026-12-27T00:21:00Z');
   // a weekday adds none
   r.clk.t = SUN + 6 * 7 * DAY - 2 * DAY;
   await r.run({ force: true });
@@ -322,7 +322,7 @@ test('a failed archive export keeps the previous archive/latest, marked stale wi
   assert.deepEqual(m.archive, { dir: 'archive/latest/', stamp: prev.archive.stamp, stale: true });
   assert.deepEqual(m.files.filter((f) => f.path.startsWith('archive/latest/')), prevArch);
   assert.equal(m.data.stamp, '2026-12-13T0017Z');
-  assert.ok(r.lines.some((l) => /archive 2026-12-12T0031Z \(stale: the export failed\)/.test(l)));
+  assert.ok(r.lines.some((l) => /archive 2026-12-12T0021Z \(stale: the export failed\)/.test(l)));
   // an export that throws counts as failed, never stops the run
   r.clk.t = SAT + 2 * DAY;
   const thrown = await r.run({ archive: async () => { throw new Error('boom'); }, data: makeData('2026-12-14T0017Z') });
@@ -358,6 +358,114 @@ test('the size guard: a bucket that would pass 5 GB uploads nothing and ends red
   assert.equal(res.code, 1);
   assert.ok(r.lines.some((l) => /would hold 5\.\d\d GB after this run: over the 5\.00 GB guard; nothing uploaded: FAIL/.test(l)));
   assert.equal(r.fake.calls.filter((c) => c.args[0] === 'copyto' && c.args.at(-1).startsWith(':s3:')).length, 0);
+});
+
+// ---- the data refresh (later backups the same day) ------------------------------------------------------------------------
+const remotePuts = (calls) => calls.filter((c) => c.args[0] === 'copyto' && c.args.at(-1).startsWith(':s3:')).map((c) => c.args.at(-1).slice(`:s3:${BUCKET}/`.length));
+const snap = (r, keep) => Object.fromEntries(bucketKeys(r).filter(keep).map((k) => [k, { sha: crypto.createHash('sha256').update(fs.readFileSync(path.join(r.bucketDir, k))).digest('hex'), t: r.fake.times.get(k) }]));
+
+test('a data refresh replaces only data/latest and the manifest: code, archive, weekly and HANDOVER untouched; old keys deleted before the manifest', async () => {
+  const r = rig({ now: SUN });
+  assert.equal((await r.run({ data: makeData('2026-12-13T0017Z', { extra: { 'snapshots.json': '{"lock":1,"t":3,"iv":"c","ct":"old"}' } }) })).code, 0);
+  const before = readManifest(r);
+  const other = (k) => !k.startsWith('data/latest/') && k !== MANIFEST;
+  const kept = snap(r, other);
+  assert.ok(Object.keys(kept).includes('code/weekly-2026-12-13.bundle') && Object.keys(kept).includes('archive/latest/d1/archive.json') && Object.keys(kept).includes('HANDOVER.md'));
+  const n0 = r.fake.calls.length;
+  r.clk.t = SUN + 19 * 3600e3;
+  const res = await r.run({ data: makeData('2026-12-13T1920Z', { extra: { 'live.json': '{"lock":1,"t":9,"iv":"z","ct":"newer"}' } }) });
+  assert.equal(res.code, 0, r.lines.join('\n'));
+  assert.equal(res.refreshed, true);
+  assert.ok(r.lines.some((l) => /^offsite data refresh: data 2026-12-13T1920Z \(was 2026-12-13T0017Z\), 6 files, 0\.00 GB in bucket, verified$/.test(l)), r.lines.join('\n'));
+  const calls = r.fake.calls.slice(n0);
+  const puts = remotePuts(calls);
+  assert.ok(puts.length === 7 && puts.slice(0, -1).every((k) => k.startsWith('data/latest/')) && puts.at(-1) === MANIFEST, 'data files first, the manifest last, nothing else');
+  const dels = calls.map((c, i) => [c, i]).filter(([c]) => c.args[0] === 'deletefile');
+  assert.deepEqual(dels.map(([c]) => c.args.at(-1)), [`:s3:${BUCKET}/data/latest/snapshots.json`]);
+  const mIdx = calls.findIndex((c) => c.args[0] === 'copyto' && c.args.at(-1) === `:s3:${BUCKET}/${MANIFEST}`);
+  assert.ok(dels.every(([, i]) => i < mIdx), 'old keys are gone before the manifest is written');
+  assert.deepEqual(snap(r, other), kept, 'code, archive, weekly and HANDOVER: the same bytes, never uploaded again');
+  const m = readManifest(r);
+  assert.deepEqual(manifestProblems(m), []);
+  assert.equal(m.created_utc, before.created_utc);
+  assert.deepEqual(m.code, before.code); assert.deepEqual(m.archive, before.archive);
+  assert.deepEqual(m.data, { dir: 'data/latest/', stamp: '2026-12-13T1920Z' });
+  assert.deepEqual(m.files.map((f) => f.path), bucketKeys(r).filter((k) => k !== MANIFEST));
+  for (const f of m.files.filter((x) => other(x.path))) assert.deepEqual(f, before.files.find((x) => x.path === f.path));
+  assert.equal(m.files.find((f) => f.path === 'data/latest/live.json').time_utc, '2026-12-13T19:21:00Z');
+  assert.equal(fs.readFileSync(path.join(r.bucketDir, 'data/latest/live.json'), 'utf8'), '{"lock":1,"t":9,"iv":"z","ct":"newer"}');
+  assert.equal((await restoreOffsite({ store: r.store, to: tmp('offsite-restore-'), say: () => {} })).ok, true);
+  // a refresh catches a flipped byte too
+  const c = rig({ corrupt: (k) => k === 'data/latest/history.json' && c.clk.t > SAT + 3600e3 });
+  assert.equal((await c.run()).code, 0);
+  c.clk.t = SAT + 10 * 3600e3;
+  const bad = await c.run({ data: makeData('2026-12-12T1020Z') });
+  assert.equal(bad.code, 1);
+  assert.ok(bad.problems.includes('a downloaded object\'s SHA-256 differs'));
+  assert.ok(c.lines.some((l) => /^offsite data refresh: .* verify FAIL/.test(l)));
+});
+
+test('the quiet window (00:30-03:30 UTC): no refresh and no day\'s copy starts in it; forced, a run does; not newer: no refresh', async () => {
+  const r = rig();
+  assert.equal((await r.run()).code, 0);
+  const n0 = r.fake.calls.length;
+  for (const hm of ['00:30', '01:00', '02:00', '03:29']) {
+    r.clk.t = Date.parse(`2026-12-12T${hm}:00Z`);
+    const res = await r.run({ data: makeData('2026-12-12T0220Z') });
+    assert.equal(res.skipped, true, hm);
+    assert.equal(r.lines.at(-1), 'offsite data refresh: no (quiet window 00:30-03:30 UTC)');
+  }
+  assert.equal(remotePuts(r.fake.calls.slice(n0)).length, 0, 'nothing uploaded in the window');
+  r.clk.t = Date.parse('2026-12-12T03:30:00Z');
+  assert.equal((await r.run({ data: makeData('2026-12-12T0220Z') })).refreshed, true, 'from 03:30 it refreshes');
+  r.clk.t = Date.parse('2026-12-12T05:30:00Z');
+  assert.equal((await r.run({ data: makeData('2026-12-12T0220Z') })).skipped, true);
+  assert.equal(r.lines.at(-1), 'offsite data refresh: no (not newer: data 2026-12-12T0220Z, the manifest\'s 2026-12-12T0220Z)');
+  assert.equal((await r.run({ data: makeData('2026-12-12T0017Z') })).skipped, true, 'an older backup: no');
+  // the next day's copy waits for the window to end, unless forced
+  r.clk.t = Date.parse('2026-12-13T01:00:00Z');
+  const n1 = r.fake.calls.length;
+  assert.equal((await r.run({ data: makeData('2026-12-13T0017Z') })).skipped, true);
+  assert.match(r.lines.at(-1), /^offsite: no \(quiet window 00:30-03:30 UTC/);
+  assert.equal(remotePuts(r.fake.calls.slice(n1)).length, 0);
+  const forced = await r.run({ data: makeData('2026-12-13T0017Z'), force: true });
+  assert.equal(forced.code, 0); assert.equal(readManifest(r).created_utc, '2026-12-13T01:00:00Z');
+  // decide() on its own
+  const prev = readManifest(r);
+  assert.equal(decide(prev, Date.parse('2026-12-13T12:00:00Z'), { newest: '2026-12-13T1120Z' }).mode, 'refresh');
+  assert.equal(decide(prev, Date.parse('2026-12-13T12:00:00Z'), { newest: '2026-12-13T0017Z' }).mode, 'none');
+  assert.equal(decide(prev, Date.parse('2026-12-14T00:10:00Z')).mode, 'full');
+  assert.equal(decide(prev, Date.parse('2026-12-14T00:40:00Z')).mode, 'none');
+  assert.equal(decide(prev, Date.parse('2026-12-14T00:40:00Z'), { force: true }).mode, 'full');
+  assert.deepEqual(['00:29', '00:30', '03:29', '03:30'].map((hm) => inQuiet(Date.parse(`2026-12-14T${hm}:00Z`))), [false, true, true, false]);
+});
+
+// The owner's vault job (tools/vault/75-assim-ls.sh, unchanged): its own verification (the Python part) over what it would
+// download, after a day's copy and after a refresh. Its age checks use the real clock, so the times here are recent.
+const VAULT = new URL('../tools/vault/75-assim-ls.sh', import.meta.url);
+const havePython = spawnSync('python3', ['-c', 'pass'], { stdio: 'ignore' }).status === 0;
+function vaultVerify(bucketDir) {
+  const text = fs.readFileSync(VAULT, 'utf8');
+  const py = text.slice(text.indexOf("<<'PY'\n") + 7, text.indexOf('\nPY\n'));
+  const inc = tmp('offsite-vault-inc-'), weekly = tmp('offsite-vault-weekly-');
+  for (const f of walkFiles(bucketDir)) {
+    const dst = /^code\/weekly-.*\.bundle$/.test(f.rel) ? path.join(weekly, path.basename(f.rel)) : path.join(inc, f.rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(f.abs, dst);
+  }
+  return spawnSync('python3', ['-I', '-', inc, weekly, '48'], { input: py, encoding: 'utf8' }).stdout.trim();
+}
+test('the vault\'s own verification passes after a day\'s copy and after a data refresh (and fails on a flipped byte)', { skip: !(havePython && fs.existsSync(VAULT)) && 'python3 or the vault script is missing' }, async () => {
+  const now = Date.now(), day0 = Math.floor(now / DAY) * DAY;
+  const tFull = day0 + 5 * 3600e3 <= now ? day0 + 5 * 3600e3 : day0 - DAY + 5 * 3600e3, tRef = tFull + 3 * 3600e3;
+  const r = rig({ now: tFull });
+  assert.equal((await r.run({ data: makeData(stampOf(tFull - 4 * 60e3)) })).code, 0);
+  assert.match(vaultVerify(r.bucketDir), /^OK code\/latest\.bundle /);
+  r.clk.t = tRef;
+  const res = await r.run({ data: makeData(stampOf(tRef - 4 * 60e3), { extra: { 'history.json': null, 'backtest.json': '{"lock":1,"t":5,"iv":"e","ct":"x"}' } }) });
+  assert.equal(res.refreshed, true, r.lines.join('\n'));
+  assert.match(vaultVerify(r.bucketDir), /^OK code\/latest\.bundle /);
+  const f = path.join(r.bucketDir, 'data/latest/backtest.json'), buf = fs.readFileSync(f); buf[2] ^= 1; fs.writeFileSync(f, buf);
+  assert.match(vaultVerify(r.bucketDir), /^ERR data\/latest\/backtest\.json does not match its SHA-256/);
 });
 
 // ---- the restore ------------------------------------------------------------------------------------------------------------
@@ -439,7 +547,7 @@ async function privateCheck(stray) {
   walk(m);
   // the redactor hides a secret wherever it turns up
   assert.equal(redactor([ACCT])(`x ${ENDPOINT} y`), 'x https://***.r2.cloudflarestorage.com y');
-  assert.equal(isoSec(SAT), '2026-12-12T00:31:00Z');
+  assert.equal(isoSec(SAT), '2026-12-12T00:21:00Z');
   assert.ok(gitAuthEnv('t0ken').GIT_CONFIG_VALUE_0.startsWith('AUTHORIZATION: basic '));
   assert.deepEqual(gitAuthEnv(''), {});
 }
@@ -449,8 +557,11 @@ test('due: yes on an empty bucket; not set up (auth) skips green after a backup 
   const out = [];
   const print = (s) => out.push(String(s));
   const ok = fakeRclone(tmp('offsite-due-')).exec;
-  assert.equal(await main(['due'], { env, print, exec: ok, verifyToken: async () => TOKEN_ID }), 0);
-  assert.match(out.at(-1), /^offsite due: yes \(no manifest in the bucket yet\); credentials: api token$/);
+  const clock = () => SAT + 9 * 3600e3;
+  assert.equal(await main(['due'], { env, print, exec: ok, verifyToken: async () => TOKEN_ID, clock }), 0);
+  assert.match(out.at(-1), /^offsite due: yes \(the day's copy: no manifest in the bucket yet\); credentials: api token$/);
+  assert.equal(await main(['due'], { env, print, exec: ok, verifyToken: async () => TOKEN_ID, clock: () => SAT + 3600e3 }), 0);
+  assert.match(out.at(-1), /^offsite: no \(quiet window 00:30-03:30 UTC/);
   const denied = () => ({ status: 1, stdout: Buffer.alloc(0), stderr: `AccessDenied: ${ENDPOINT} 403` });
   assert.equal(await main(['due'], { env: { ...env, GITHUB_EVENT_NAME: 'workflow_run' }, print, exec: denied, verifyToken: async () => TOKEN_ID }), 0);
   assert.match(out.at(-1), /^offsite due: no \(R2 not reachable with the credentials here: auth;/);

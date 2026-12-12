@@ -6,28 +6,32 @@ name: offsite
 # archive/latest/ (a fresh sealed D1 export with its keys.json and lock), HANDOVER.md and, last, MANIFEST.json. Then every
 # object written is downloaded again and checked (SHA-256), the manifest read back byte for byte, every key's size compared,
 # and the bucket must stay under 5 GB. Every R2 call is guarded to that one bucket (the account holds another project's).
-# When: after every successful backup run (the loop dispatches one every 2 hours; GitHub's cron alone is unreliable), so the
-# day's copy is made after the first backup past 00:00 UTC and done before 02:00 UTC (the vault pulls at 03:00 Budapest); the
-# crons are fallbacks. Idempotent: a run skips when today's MANIFEST.json is there, unless forced (dispatch, force). Until R2
-# credentials work (docs/RESTORE.md "Off-site copy (R2)", the owner's step), the runs after a backup skip green and the
-# scheduled and dispatched runs end red, saying so. Own concurrency group: never blocks the loop or the backups.
+# When: after every successful backup run (the loop dispatches one every 2 hours; GitHub's cron alone is unreliable). The first
+# such run of a UTC day makes the day's copy (all of the above); every later one the same day is a light data refresh:
+# data/latest replaced by the newer backup (byte for byte, old keys deleted first), then MANIFEST.json rewritten (data.stamp,
+# files; created_utc, code and archive unchanged) and checked the same way, so R2's data is at most about 2 hours behind the
+# backups. Quiet window: no run starts between 00:30 and 03:30 UTC (the owner's vault pulls at 03:00 Budapest: 01:00 or 02:00
+# UTC), so a nightly pull never sees a half-replaced data/latest; the day's copy then waits for the first run after 03:30.
+# Crons 00:23 and 03:41 UTC are fallbacks. Forced (dispatch, force): the day's copy again, at any hour. Until R2 credentials
+# work (docs/RESTORE.md "Off-site copy (R2)"), the runs after a backup skip green and the scheduled and dispatched ones end
+# red, saying so. Own concurrency group: never blocks the loop or the backups.
 # Public log: sizes, counts, dates, stamps, a public commit sha and yes/no; never the account, a key or the endpoint.
 on:
   workflow_run:
     workflows: [backup]
     types: [completed]
   schedule:
-    - cron: '23 0 * * *'   # fallbacks (best-effort); skipped when the day's copy is there
-    - cron: '13 1 * * *'
+    - cron: '23 0 * * *'   # fallbacks (best-effort): before and after the quiet window 00:30-03:30 UTC
+    - cron: '41 3 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'run: the daily copy (skipped when today''s is there); probe: R2 docs, credentials and the bucket (yes/no, counts)'
+        description: 'run: the day''s copy, or a data refresh once it is there (none 00:30-03:30 UTC); probe: R2 docs, credentials and the bucket (yes/no, counts)'
         type: choice
         options: [run, probe]
         default: run
       force:
-        description: 'run: upload even when today''s copy is there'
+        description: 'run: the day''s full copy again, even when it is there and in the quiet window'
         type: boolean
         default: false
 permissions:
@@ -81,7 +85,19 @@ jobs:
         run: |
           set +x
           node scripts/offsite.mjs probe --repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-      - name: Due? (today's MANIFEST.json in the bucket)
+      - name: The newest hourly copy's stamp (artifact names only; nothing downloaded)
+        id: newest
+        if: env.MODE == 'run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pick=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | select(.name | test("^backup-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z$"))] | sort_by(.name) | last | if . == null then "" else "\(.name) \(.workflow_run.id)" end')
+          if [ -z "$pick" ]; then echo 'hourly copies: none (the backup branch is used)'; exit 0; fi
+          name=${pick% *}; run=${pick#* }
+          echo "newest hourly copy: ${name#backup-}"
+          { echo "name=$name"; echo "run=$run"; echo "stamp=${name#backup-}"; } >> "$GITHUB_OUTPUT"
+      - name: Due? (the day's copy, a data refresh, or nothing; the quiet window)
         id: due
         if: env.MODE == 'run'
         env:
@@ -89,23 +105,24 @@ jobs:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           ASSIM_R2_RW_ACCESS_KEY_ID: ${{ secrets.ASSIM_R2_RW_ACCESS_KEY_ID }}
           ASSIM_R2_RW_SECRET_ACCESS_KEY: ${{ secrets.ASSIM_R2_RW_SECRET_ACCESS_KEY }}
+          NEWEST: ${{ steps.newest.outputs.stamp }}
         run: |
           set +x
-          node scripts/offsite.mjs due ${FORCE:+--force}
+          node scripts/offsite.mjs due ${FORCE:+--force} ${NEWEST:+--newest "$NEWEST"}
       - name: The newest sealed data backup (the newest hourly copy)
         id: hourly
-        if: steps.due.outputs.due == 'yes'
+        if: steps.due.outputs.due == 'yes' && steps.newest.outputs.run != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.newest.outputs.name }}
+          RUN: ${{ steps.newest.outputs.run }}
+          STAMP: ${{ steps.newest.outputs.stamp }}
         run: |
           set -euo pipefail
-          pick=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | select(.name | test("^backup-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z$"))] | sort_by(.name) | last | if . == null then "" else "\(.name) \(.workflow_run.id)" end')
-          if [ -z "$pick" ]; then echo 'hourly copies: none (the backup branch is used)'; exit 0; fi
-          name=${pick% *}; run=${pick#* }; stamp=${name#backup-}
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" -n "$name" -D "copy/$stamp"
-          echo "data copy: the hourly copy $stamp"
-          echo "dir=copy/$stamp" >> "$GITHUB_OUTPUT"
-          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n "$NAME" -D "copy/$STAMP"
+          echo "data copy: the hourly copy $STAMP"
+          echo "dir=copy/$STAMP" >> "$GITHUB_OUTPUT"
+          echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
       - name: Check out the backup branch, trees only (when no hourly copy is left)
         if: steps.due.outputs.due == 'yes' && steps.hourly.outputs.dir == ''
         uses: actions/checkout@v5
@@ -133,7 +150,7 @@ jobs:
           echo "data copy: the backup branch's folder $stamp"
           echo "dir=backup-branch/$stamp" >> "$GITHUB_OUTPUT"
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
-      - name: Upload to R2, read back, check, size guard
+      - name: Upload to R2 (the day's copy or a data refresh), read back, check, size guard
         if: steps.due.outputs.due == 'yes'
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
