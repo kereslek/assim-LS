@@ -98,12 +98,18 @@ jobs:
           git sparse-checkout add "/$s/"
           echo "d1 archive copy: $s"
           cd .. && node scripts/d1.mjs restore-check --offline --backup "backup-branch/$s" --lock lock --max-age-d 8
-      - name: rclone (Ubuntu's package; the R2 restore)
+      - name: rclone (official release, pinned, checksum checked; the R2 restore)
         if: always()
         run: |
-          if ! command -v rclone >/dev/null; then
-            sudo apt-get install -y -qq rclone >/dev/null 2>&1 || { sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq rclone >/dev/null; }
-          fi
+          # rclone's official release, pinned; the zip from GitHub checked against rclone's own SHA256SUMS
+          # (Ubuntu's 1.60 package sends a request R2 refuses with 501 NotImplemented on uploads)
+          v=v1.68.2; z=rclone-$v-linux-amd64.zip; d=$(mktemp -d)
+          curl -fsSL --retry 3 -o "$d/$z" "https://github.com/rclone/rclone/releases/download/$v/$z"
+          curl -fsSL --retry 3 -o "$d/SHA256SUMS" "https://downloads.rclone.org/$v/SHA256SUMS"
+          want=$(grep " $z\$" "$d/SHA256SUMS" | awk '{print $1}'); got=$(sha256sum "$d/$z" | awk '{print $1}')
+          [ -n "$want" ] && [ "$want" = "$got" ] || { echo "rclone download checksum: no"; exit 1; }
+          echo "rclone download checksum: yes"
+          (cd "$d" && unzip -q "$z") && sudo install -m 755 "$d/rclone-$v-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -n 1
       - name: R2 - restore from the bucket alone (every object against MANIFEST.json, the bundle cloned and verified)
         id: r2
