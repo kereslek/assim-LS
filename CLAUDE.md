@@ -263,3 +263,5 @@ The long reference parts of this handout live in `docs/handout.md`, word for wor
 - Reusable snippets (condensed from the working code; no dependencies)
 - Ideas the user liked but never had built (candidates for the scanner)
 - Timeline of the old project (2026)
+
+## Handover file — `HANDOVER.md` lets someone else take over this project from the backups alone. Update it in the same commit as any change to hosting, deployment, the database, domains, external services, the names of secrets, how to restore, or the rules. It never holds secrets or personal data.
