@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-AzL4yRjJOEJXqKa6mYxD4b8NJkjdy3FDiAQUMAEYxW4='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-ux3yzYu4kKYxhGtt+Y3Gi6UJHDaD2GbdAyjxLS6aHN0='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -471,6 +471,7 @@ svg .t-fg{fill:var(--fg)}svg .t-acc{fill:var(--accent);font-weight:700}svg .t-po
 .strip .v{font:700 17px/1.15 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .strip .v.acc{color:var(--accent)}
 .strip .s{font:500 10px/1.3 var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip .s{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere} /* v0.8.7: at 560–900 px five narrow cells cut "$1,000 · entry −$1.83 aside" to "…" (no way to read it): it wraps */
 .scrub{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
 .play{position:relative;isolation:isolate;flex:none;width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;border:0;background:transparent;color:var(--accent2);display:grid;place-items:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .play::before{content:"";position:absolute;z-index:-1;inset:6px;border-radius:50%;border:1px solid color-mix(in srgb,var(--accent2) 55%,transparent);background:color-mix(in srgb,var(--accent2) 8%,transparent);transition:background .15s ease;pointer-events:none}
@@ -815,6 +816,7 @@ div.mc-name{cursor:inherit;pointer-events:none}
 .sim .mc{width:172px;flex-direction:row;align-items:stretch;padding:0 10px;min-height:52px}
 .sim .mc-name{margin:0;padding:4px 70px 4px 0;min-height:52px;flex:1 1 auto;min-width:0}
 .sim .mc-name .n,.sim .mc-name .m{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sim .mc-name .m{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere} /* v0.8.7: "0.30% · Uni v3" read "0.30% · U…" on a phone (no title to read it whole): it wraps instead */
 .sim .mc .fmini,.sim .mc-v .k{display:none}
 .sim .mc-v{position:absolute;top:5px;line-height:1.1;right:10px;max-width:66px;justify-content:flex-end}
 .sim .mc-v .v{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:66px}
@@ -910,6 +912,7 @@ svg .hit{cursor:pointer}
 /* explorer links and the lock note */
 a.ext{color:var(--accent);text-decoration:underline dotted;text-underline-offset:3px;display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 a.ext svg{width:10px;height:10px;flex:none}
+@media (max-width:700px),(pointer:coarse){a.ext{padding:8px 0;margin:-8px 0}} /* v0.8.7: an explorer link (Pool id, Token 0/1, the links line) was a 17 px tall target on a phone: 33 px now, the rows unmoved */
 .facts .links{display:flex;flex-wrap:wrap;gap:2px 12px}
 .lockgrp{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:560px}
 .lock-note{flex:1 1 220px;font:400 12px/1.45 var(--sans);color:var(--muted)}
@@ -1140,6 +1143,7 @@ html.m3d .pz-edge{color:var(--gold)}
 .ws-body{overflow-anchor:none}
 .hs-dv .q{max-width:240px;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:700px){.hs-card{min-height:128px;align-content:flex-start}.hs-dv .q,.hs-dv .q.na{max-width:150px}}
+.hs-dv .q.q{white-space:normal;text-overflow:clip;overflow-wrap:anywhere} /* v0.8.7: a tier's "vol · TVL · fee APR" line was cut to "…" (phones, 768 px), with no way to read it: it wraps */
 /* C · the "LP fees · 30 d" row is a link to History; D · a chart's end marker that leads to History */
 .fmlink{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;width:100%;min-height:44px;margin:4px 0 0;padding:2px 6px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .fmlink:hover,.fmlink:active{border-color:var(--line3);background:rgba(94,230,200,.06)}
@@ -2564,7 +2568,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.8.6';
+const BUILD = 'v0.8.7';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -8208,7 +8212,7 @@ function mcVal(p, mi) {
 const mcMeta = (p) => `${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}${keptStable(p) ? ` · <b class="stkm" title="${KEPT_T}">★ STABLE</b>` : ''}`;
 function miniCard(p, { mode = 'sim', self = false, rel = null, mi = 0, i = 0 } = {}) {
   const uv = p.verified === false, meta = mcMeta(p);
-  const name = self ? `<div class="mc-name"><span class="n">${esc(p.pair)}</span><span class="m">${meta}</span></div>`
+  const name = self ? `<div class="mc-name" title="${esc(p.pair)}"><span class="n">${esc(p.pair)}</span><span class="m">${meta}</span></div>`
     : `<button type="button" class="mc-name" data-act="detail" data-id="${esc(p.id)}" title="Open ${esc(p.pair)}, shape first${mode === 'sim' && !self ? ' · ' + (uv ? 'unverified' : REL[rel] || '') : ''}"><span class="n">${esc(p.pair)}</span><span class="m">${meta}</span></button>`;
   // similar: the card's body cycles the figure; a favourite: the name's link reaches over the whole card (one control)
   const cover = mode === 'sim' ? `<button type="button" class="mc-cover" data-act="sim-cycle" aria-label="Show the next figure on every card (now ${SIM_M[mi][0]})"></button>` : '';
@@ -10041,7 +10045,7 @@ addEventListener('keydown', (e) => {
     if (i >= 0 && ((e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1))) { e.preventDefault(); e.stopPropagation(); const el = XH.open.el; hxClose(true); if (el.isConnected && el.matches('button, [href], [tabindex]')) el.focus({ preventScroll: true }); }
     return;
   }
-  if (BM.open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bmClose(); return; }
+  if (BM.open && e.key === 'Escape' && !S.popFor && !TIP.host && !TIP.mini) { e.preventDefault(); e.stopPropagation(); bmClose(); return; } // v0.8.7: a note opened from the sheet (the gas reading's) closes first, the sheet stays
   if (BM.open && e.key === 'Tab') { trap($('#bmore .bm-card')); return; }
   if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
     const a = document.activeElement, t = a && a.closest && !a.matches('input, select, textarea, [contenteditable="true"]') ? xTarget(a) || (a.closest('[data-x]') && XG[a.closest('[data-x]').dataset.x] ? a.closest('[data-x]') : null) : null;
