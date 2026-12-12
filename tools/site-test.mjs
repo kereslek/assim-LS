@@ -5246,6 +5246,9 @@ async function testTools(browser) {
     for (const R of ['30', '90', '365', '0']) {
       if (!(await p.$(`#ws [data-act="ws-range"][data-v="${R}"]`))) continue;
       await p.click(`#ws [data-act="ws-range"][data-v="${R}"]`); await sleep(400);
+      // v0.8.6: the charts in view first (on a short phone the header's rows, the badge's among them, push them under the fold,
+      // where a tap lands on the bottom bar instead)
+      await p.evaluate(() => { const st = document.querySelector('#ws .hs-stack'); if (st) st.scrollIntoView({ block: 'center' }); }); await sleep(250);
       const bb = await (await p.$('#ws .hs-stack')).boundingBox();
       for (const fx of [0.3, 0.62, 0.9]) {
         const x = bb.x + bb.width * fx, y = bb.y + 50;
