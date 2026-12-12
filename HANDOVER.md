@@ -245,14 +245,19 @@ Restore in this order: **verify → code → data → D1 → secrets → Worker 
 
 ### 5a. From the owner's vault (Kali machine)
 
-`/vault/staging/assim-ls/<YYYY-MM-DD>/` holds: `code/latest.bundle`, `code/weekly-<date>.bundle` (Sundays; newest 4 kept in the
-bucket), `data/latest/…` (newest sealed data backup folder, unchanged), `archive/latest/…` (newest sealed D1 copy),
-`HANDOVER.md`, `MANIFEST.json` (each file's size, SHA-256, UTC time; code head and branch, data stamp, archive stamp).
-How the vault's nightly pull runs (script, schedule, pruning): unknown — ask the owner.
+`/vault/staging/assim-ls/<YYYY-MM-DD>/` holds: `code/latest.bundle`, `data/latest/…` (newest sealed data backup folder,
+unchanged), `archive/latest/…` (newest sealed D1 copy), `HANDOVER.md`, `MANIFEST.json` (each file's size, SHA-256, UTC time;
+code head and branch, data stamp, archive stamp). The Sunday bundles (`code/weekly-<date>.bundle`; newest 4 kept in the bucket)
+are fetched once each into `/vault/staging/assim-ls/weekly/`. `/vault/staging/assim-ls/HANDOVER.md` is the newest copy.
+The nightly pull is `tools/vault/75-assim-ls.sh` in this repo, installed on the vault as `/opt/vault/jobs/75-assim-ls.sh` and
+run by the vault's own runner (systemd timer, 03:00 local time, secrets from `/etc/vault/secrets.env`). It verifies every file
+against `MANIFEST.json`, runs `git bundle verify`, fails if the backup is over 48 h old, and never deletes anything: each night
+adds about the size of the code bundle (~330 MB). Pruning old nights is the owner's manual job.
 
-1. **Verify.** `cd /vault/staging/assim-ls/<date> && find . -type f ! -name MANIFEST.json -exec sha256sum {} + | sort -k2`, and
-   compare each hash and size with its entry in `MANIFEST.json` (`jq . MANIFEST.json`). If `scripts/offsite.mjs` has a verify
-   mode, use it. **Check:** every file matches; the code head in the manifest equals `git bundle list-heads code/latest.bundle`.
+1. **Verify.** Run `/opt/vault/jobs/75-assim-ls.sh` (it verifies the newest night), or by hand:
+   `cd /vault/staging/assim-ls/<date> && find . -type f ! -name MANIFEST.json -exec sha256sum {} + | sort -k2`, and
+   compare each hash and size with its entry in `MANIFEST.json` (`jq . MANIFEST.json`). **Check:** every file matches; the code
+   head in the manifest equals `git bundle list-heads code/latest.bundle`.
 2. **Code.** `git bundle verify code/latest.bundle && git clone code/latest.bundle assim-LS && cd assim-LS`.
    Create an empty repo on the new host (public or private; private is safer), then
    `git remote set-url origin <new url> && git push origin --all && git push origin --tags`. Make the code branch the default
@@ -359,7 +364,7 @@ encryption protects the data.
 | D1 storage | Free plan 500 MB per database: hours fill it in ~2.5 years |
 | D1 restore speed | Free plan writes 100,000 rows/day: a full restore takes ~5 days |
 | CoinGecko quota | Demo key 10,000 calls/month; when out, fallbacks serve until the 1st |
-| Vault nightly growth | Each night adds a dated folder (data copy + D1 copy + bundle) to the vault; pruning there: unknown — ask the owner |
+| Vault nightly growth | Each night adds a dated folder (about the size of the code bundle, ~330 MB, so ~10 GB a month) to `/vault/staging/assim-ls/`; the job never deletes; pruning old nights is the owner's manual job |
 | Backup branch size | ~1.3 GB of folders (Nov 2026), trimmed monthly |
 | Leak check coverage | `leak.yml` passes only `COINGECKO_KEY` and `ETHERSCAN_KEY` besides the passphrase; `CMC_API_KEY`, `CF_*` and R2 keys are not scanned for |
 
@@ -369,7 +374,7 @@ encryption protects the data.
 |---|---|
 | Move the 24/7 scanner to a rented server | "Hetzner / Oracle / wait"; sketch in 4.1 |
 | Move the watchdog to a Cloudflare scheduled Worker | Would survive GitHub cron gaps; not built |
-| Spike alerts | Owner's pick "O+a"; not built; details: unknown — ask the owner |
-| ntfy | Owner reported "ntfy done"; not wired into the code (no ntfy host in it); topic and where it is kept: unknown — ask the owner |
-| Infura | Owner reported "infura done"; not wired into the code (no Infura host or secret in it); key name and where it is kept: unknown — ask the owner |
+| Spike alerts | Proposed design "O + (a)" (mockup on 28 Nov 2026); awaiting the owner's pick; not built |
+| ntfy | Phone alerts via ntfy: awaiting the owner's set-up ("ntfy done"); not wired into the code (no ntfy host in it) |
+| Infura | A second Ethereum RPC key: awaiting the owner's sign-up ("infura done"); not wired into the code (no Infura host or secret in it) |
 | D1 copy past the read cap | (a) or (b) above, before late May 2027 |
