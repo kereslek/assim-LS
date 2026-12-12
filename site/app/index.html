@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-G0ms3P0zj/D2Gkhi/YMUeaIyXnCffSHG3UNN0EkwFl8='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-AzL4yRjJOEJXqKa6mYxD4b8NJkjdy3FDiAQUMAEYxW4='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -1360,6 +1360,22 @@ html.m3d .hs-leg i.mk{border-left-color:rgba(255,181,71,.75)}
 .ln svg .ln-u{fill:none;stroke:var(--warn);stroke-width:1.4}
 .hs-leg i.uc{background:repeating-linear-gradient(-45deg,var(--fg2) 0 2px,transparent 2px 4px);box-shadow:0 0 0 1px var(--fg2)}
 .hs-leg .hs-uk b{color:var(--warn)}
+/* v0.8.6 (the owner's design A + C, 11 Dec 2026): a day whose figure the scanner valued at the market's price (history.json ym: the
+   pool's own price was more than 10% off the market that day) is a hollow bar with an amber outline, in both looks; the badge says
+   how the days in view were valued */
+:root{--mv:#F5B53F}
+html.m3d{--mv:#FFD27A}
+.hs svg path.hs-b.m,.hs svg path.hs-b.am{fill:none;stroke:var(--mv);stroke-width:1.3;stroke-linejoin:miter}
+.hs-leg i.mv{background:transparent;box-shadow:inset 0 0 0 1.5px var(--mv)}
+.hs-leg .hs-mvk .termb{color:inherit;font:inherit}
+.hs-dv .q.mvq,.hst td .mvs,.hs-day td .mvs{color:var(--mv)}
+.hst td .mvs,.hs-day td .mvs{margin-left:2px;font-weight:700}
+.hs-mvl{flex:1 1 220px;min-width:0;font:500 10px/1.3 var(--mono);color:var(--mv)}
+.hs-q{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 10px;max-width:100%;padding:3px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font:600 10.5px/1.35 var(--mono);color:var(--fg2);text-align:left}
+.hs-q .qe{color:var(--ok)}.hs-q .qm{color:var(--mv)}.hs-q .qu{color:var(--muted)}
+.hs-qb{display:inline-flex;max-width:100%;min-height:44px;align-items:center;padding:0;border:0;background:transparent;cursor:pointer;color:inherit;font:inherit}
+.hs-qb:focus-visible{outline:none}.hs-qb:focus-visible .hs-q{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:430px){.hs-qb{flex-basis:100%}}
 .hst td .uw,.hs-dv.uc .q,.hs-dv .uw,.hs-day td .uw{color:var(--warn)}
 .hs-side{display:grid;gap:8px;min-width:0}
 @media (min-width:1100px){.hs-side{position:sticky;top:0}}
@@ -2548,7 +2564,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.8.5';
+const BUILD = 'v0.8.6';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -2979,6 +2995,8 @@ const GLOSS = {
   hsfees: ['LP fees a day', 'What the pool’s LPs earned each UTC day. s: summed from the day’s own swaps (exact); x: the pool’s fee counters (exact); e: estimated as the day’s volume × the fee (pale, marked ≈). A day not read is a gap, never 0. ⚠ unconfirmed: the scanner found no trading volume or swaps to back a day’s fees yet; it is hatched, stacked on top and never sets the scale, so a big one runs off the top under a ▲ with its value.'],
   hsvol: ['Volume a day', 'What traded through the pool each UTC day. s: summed from the day’s own swaps; g: GeckoTerminal’s day candle. A day not read is a gap, never 0.'],
   hstvl: ['TVL at the day’s end', 'What the pool held at the end of each UTC day, at that day’s prices. b: its token balances at an archive block; r: its balances read by the scanner’s own pass; m: a v4 pool’s liquidity map (the positions’ principal). Past v4 days, and Base days past its archive (about 90 days), can’t be read: “—”.'],
+  hsmv: ['≈ Valued at market', 'A day whose pool’s own price was more than 10% off the market that day (a thin pool pushed off by a small swap, or one nobody arbitraged). Its own price never values anything: the scanner takes the same token amounts (the fees, the volume or what the pool held) and values them at the market’s price that day, from the deeper pools that hold each token. Drawn as a hollow amber bar, marked ≈ in the card and the table. It counts in totals and averages like any day read; a day with no market price at all stays unreadable.'],
+  hsq: ['How these days were valued', 'Of the days in view (fees, volume and TVL, each tier): ✓ exact, valued at the day’s own prices (an estimate from the day’s volume counts here: it uses no pool price); ≈ valued at the market’s price because the pool’s own was off; — unreadable, not read or not readable (never 0). The three add up to 100%.'],
 };
 const plain = (h) => String(h).replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 // a word or figure that explains itself (dotted underline); `label` is HTML already escaped
@@ -6894,6 +6912,10 @@ function hsSane(f, v, tv) { // raw numbers (or null) in; { f, v, tv, bad } out, 
   return o;
 }
 const hsBad = (x, k) => !!(x && x.bad && x.bad.includes(k)); // this pool's value that day is unreadable
+const hsMv = (x, k) => !!(x && isNum(x[k]) && isNum(x[k + 'm'])); // v0.8.6: this pool's value that day is valued at the market's price
+// how far the pool's own price was from the market's: "37%" within 2×, else "3.2×", "over 1,000×"
+const hsOffTxt = (k) => { if (!isNum(k) || !(k > 0)) return null; const r = Math.max(k, 1 / k); return r < 2 ? `${Math.round(Math.abs(k - 1) * 100)}%` : r >= 1000 ? 'over 1,000×' : `${r < 10 ? r.toFixed(1) : Math.round(r)}×`; };
+const HS_MTXT = 'valued at market: the pool’s own price was more than 10% off the market that day, so its tokens are valued at the market price from deeper pools';
 const HS_BTXT = 'unreadable: a value off any sane scale (raw token units or a broken price, a data error), never drawn or counted';
 function hsDays(q) {
   if (HSC.h !== S.hist || HSC.v !== AR.ver) { HSC.h = S.hist; HSC.v = AR.ver; HSC.m = new Map(); }
@@ -6904,12 +6926,15 @@ function hsDays(q) {
   if (h) {
     if (hasY) {
       const yv = Array.isArray(h.yv) && h.yv.length === h.y.length ? h.yv : null, yt = Array.isArray(h.yt) && h.yt.length === h.y.length ? h.yt : null;
+      // v0.8.6: the days valued at the market's price (history.json ym: [[t, the pool's price ÷ the market's]]); an older file has none
+      const ym = h.ym && typeof h.ym === 'object' ? h.ym : null, mkOf = (a) => new Map(Array.isArray(a) ? a.filter((x) => Array.isArray(x) && isNum(x[0]) && isNum(x[1]) && x[1] > 0).map((x) => [x[0], x[1]]) : []);
+      const mF = mkOf(ym && ym.f), mV = mkOf(ym && ym.v), mT = mkOf(ym && ym.t);
       h.y.forEach((r, i) => {
         if (!Array.isArray(r) || !isNum(r[0])) return;
         const a = yv && Array.isArray(yv[i]) ? yv[i] : null, b = yt && Array.isArray(yt[i]) ? yt[i] : null;
         const num = (x) => (typeof x === 'number' ? x : null), z = hsSane(num(r[1]), a ? num(a[0]) : null, b ? num(b[0]) : null); // v0.8.5
         const f = ok(z.f) ? z.f : null, v = ok(z.v) ? z.v : null, tv = ok(z.tv) ? z.tv : null;
-        m.set(r[0], { f, fs: f == null ? null : r[2] === 'e' ? 'e' : r[2] === 's' ? 's' : 'x', fu: f != null && fcUnconf(h, 'y', r[0]), v, vs: v == null ? null : a[1] === 's' ? 's' : 'g', tv, ts: tv == null ? null : ['b', 'r', 'm'].includes(b[1]) ? b[1] : 'b', a: hsAprOf(f, tv), bad: z.bad });
+        m.set(r[0], { f, fs: f == null ? null : r[2] === 'e' ? 'e' : r[2] === 's' ? 's' : 'x', fu: f != null && fcUnconf(h, 'y', r[0]), v, vs: v == null ? null : a[1] === 's' ? 's' : 'g', tv, ts: tv == null ? null : ['b', 'r', 'm'].includes(b[1]) ? b[1] : 'b', a: hsAprOf(f, tv), bad: z.bad, fm: f != null && mF.has(r[0]) ? mF.get(r[0]) : null, vm: v != null && mV.has(r[0]) ? mV.get(r[0]) : null, tvm: tv != null && mT.has(r[0]) ? mT.get(r[0]) : null });
       });
     } else if (Array.isArray(h.d)) {
       const fd = fcDays(q);
@@ -7009,6 +7034,8 @@ function hsModel(p) {
     r.pre = r.f === undefined && r.v === undefined && r.tv === undefined; // before the pool (every pool shown) existed
     for (const k of ['f', 'v', 'tv']) if (r[k] === null && xs.some((x) => hsBad(x, k))) (r.ub ||= {})[k] = true; // v0.8.5: unreadable, not just not read
     if (r.ub && (r.ub.f || r.ub.tv)) r.ub.a = true;
+    for (const k of ['f', 'v', 'tv']) if (xs.some((x) => hsMv(x, k))) (r.mv ||= {})[k] = true; // v0.8.6: valued at the market's price
+    if (r.mv) { const ks = xs.flatMap((x) => (x ? ['f', 'v', 'tv'].filter((k) => hsMv(x, k)).map((k) => x[k + 'm']) : [])); r.mvk = ks.reduce((a, k) => (a == null || Math.max(k, 1 / k) > Math.max(a, 1 / a) ? k : a), null); }
     // v0.6.2 (the owner): combined, a day with some tiers read and some not is partial: the tiers read are drawn, stacked, and
     // said as "x of y tiers"; r[k] stays null (no total of that day: never a smaller sum shown as the whole)
     if (comb) for (const k of ['f', 'v', 'tv']) {
@@ -7070,13 +7097,13 @@ function hsBars(m, k, Wd, Ht, kind, fr = null) {
   const conf = rows.map((r) => { const v = val(r); return k === 'f' && isNum(v) && hsUn(r) ? sum(r.xs.filter((x) => x && isNum(x.f) && !hsUf(x)).map((x) => x.f)) : v; });
   const sc = hsScale(conf.some((v) => isNum(v) && v > 0) ? conf : rows.map(val), Ht), Y = sc.Y;
   const paths = new Map(), add = (key, d) => paths.set(key, (paths.get(key) || '') + d), offs = [], ucc = new Set();
-  let nr = '', na = '', line = '', prevEnd = null, cap = '', partN = 0, uN = 0, bkd = '', bkv = '', bkN = 0;
+  let nr = '', na = '', line = '', prevEnd = null, cap = '', partN = 0, uN = 0, mvN = 0, bkd = '', bkv = '', bkN = 0;
   rows.forEach((r, i) => {
     const x0 = HS_AX + i * slot, pt = hsPart(r, k), v = pt ? pt.v : r[k];
     if (v === undefined) { if (r.pre) { pre += `M${x0.toFixed(2)} ${HS_PT}h${slot.toFixed(2)}V${base}H${x0.toFixed(2)}z`; preN++; if (preA == null) preA = x0; preB = x0 + slot; } prevEnd = null; return; }
     if (v === null) { const dd = `M${x0.toFixed(2)} ${HS_PT}h${slot.toFixed(2)}V${base}H${x0.toFixed(2)}z`; if ((k === 'tv' && r.tvNa) || (k === 'f' && r.fNa)) { na += dd; if (naA == null) naA = x0; naB = x0 + slot; } else nr += dd; prevEnd = null; return; }
     const bw = kind === 'area' ? slot : Math.max(0.6, slot - Math.min(1.2, slot * 0.24)), xb = x0 + (slot - bw) / 2; // centred on the day
-    let cum = 0, hasU = false;
+    let cum = 0, hasU = false, hasM = false;
     const ord = r.xs.map((x, j) => j); // v0.7.4: an unconfirmed piece goes on top, so it is the one that runs off (never a confirmed one)
     if (k === 'f' && hsUn(r)) ord.sort((a, b) => hsUf(r.xs[a]) - hsUf(r.xs[b]) || a - b);
     for (const j of ord) {
@@ -7087,11 +7114,13 @@ function hsBars(m, k, Wd, Ht, kind, fr = null) {
       const y0 = Y(cum); cum += x[k] * sh; const y1 = Y(cum), u = k === 'f' && hsUf(x);
       if (u) hasU = true;
       if (y0 - y1 < 0.05) continue;
-      const col = m.tiers[j].col, key = col + (k === 'f' && x.fs === 'e' ? '|e' : '') + (u ? '|u' : '') + (pt ? '|p' : '');
+      const mv = hsMv(x, k), col = m.tiers[j].col, key = col + (k === 'f' && x.fs === 'e' ? '|e' : '') + (u ? '|u' : '') + (pt ? '|p' : '') + (mv ? '|m' : '');
       if (u) ucc.add(col);
+      if (mv) { hasM = true; const ix = Math.min(0.65, bw / 4), iy = Math.min(0.65, (y0 - y1) / 4); add(key, `M${(xb + ix).toFixed(2)} ${(y1 + iy).toFixed(2)}h${(bw - 2 * ix).toFixed(2)}V${(y0 - iy).toFixed(2)}H${(xb + ix).toFixed(2)}z`); continue; } // v0.8.6: hollow, the outline inside the day's bar
       add(key, `M${xb.toFixed(2)} ${y1.toFixed(2)}h${bw.toFixed(2)}V${y0.toFixed(2)}H${xb.toFixed(2)}z`);
     }
     if (hasU) uN++;
+    if (hasM) mvN++;
     if (k === 'f' && m.bk && m.bk.has(r.t) && cum > 0) { const yt = Y(cum), yb = Y(m.bk.get(r.t).vr); bkd += `M${xb.toFixed(2)} ${yt.toFixed(2)}h${bw.toFixed(2)}`; bkv += `M${(xb - 1).toFixed(2)} ${yb.toFixed(2)}h${(bw + 2).toFixed(2)}`; bkN++; } // v0.8.3 · F
     if (cum > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v: cum, u: hasU }); // v0.8.5: a towering confirmed day too (its ▲ without ⚠)
     if (pt && cum > 0) { const yc = Y(cum); cap += `M${xb.toFixed(2)} ${(yc - 4).toFixed(2)}h${bw.toFixed(2)}v4H${xb.toFixed(2)}z`; partN++; } // partial: a hatched cap
@@ -7107,7 +7136,8 @@ function hsBars(m, k, Wd, Ht, kind, fr = null) {
   if (k === 'f' && pre) { const bt = hsBorn(m); g += band(preA, preB, bt ? `pool created ${dm(bt)} · nothing before` : 'before the pool existed'); }
   if (na && naB - naA >= 120) g += band(naA, naB, k === 'tv' && m.tiers.some((e) => e.d.ytp && e.d.ytp.lim === 'v4') ? 'v4: TVL before recording · not readable' : 'older than Base’s 90-day archive · not readable');
   for (const [key, d] of paths) {
-    const [col, ...fl] = key.split('|'), e = fl.includes('e'), u = fl.includes('u'), pp = fl.includes('p');
+    const [col, ...fl] = key.split('|'), e = fl.includes('e'), u = fl.includes('u'), pp = fl.includes('p'), mm = fl.includes('m');
+    if (mm) { g += `<path class="hs-b m" d="${d}" fill="none" stroke="#F5B53F" stroke-width="1.3" data-col="${col}"/>`; continue; } // v0.8.6 · A: valued at the market's price, hollow
     g += `<path class="hs-b${e ? ' e' : ''}${u ? ' u' : ''}${pp ? ' p' : ''}" d="${d}" fill="${u ? `url(#hs-uc-${k}-${col.slice(1)})` : col}"${kind === 'area' ? ` fill-opacity="${pp ? '.2' : '.34'}"` : e ? ' fill-opacity=".38"' : u ? '' : pp ? ' fill-opacity=".55"' : ''}${u ? ` stroke="${col}" stroke-width="1"` : ''}/>`;
   }
   if (cap) g += `<path class="hs-pt" d="${cap}" fill="url(#hs-nr-${k})" stroke="rgba(230,237,243,.45)" stroke-width=".6"/>`;
@@ -7115,7 +7145,7 @@ function hsBars(m, k, Wd, Ht, kind, fr = null) {
   if (line) g += `<path class="hs-l" d="${line}" fill="none" stroke="${m.tiers.length === 1 ? m.tiers[0].col : '#E6EDF3'}" stroke-width="1.6"/>`;
   g += hsOffs(offs, Wd, fcAx, busy); // v0.8.5: over the line, its labels inside the plot
   g += `<line x1="${HS_AX}" x2="${Wd - HS_PR}" y1="${base + 0.5}" y2="${base + 0.5}" stroke="#3B4756" stroke-width="1"/>`;
-  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="${k}" data-n="${n}" data-gaps="${(nr.match(/M/g) || []).length}" data-na="${(na.match(/M/g) || []).length}" data-pre="${preN}" data-part="${partN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" data-bk="${bkN}" data-bad="${rows.filter((r) => r.ub && r.ub[k]).length}" aria-hidden="true">${g}</svg>`;
+  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="${k}" data-n="${n}" data-gaps="${(nr.match(/M/g) || []).length}" data-na="${(na.match(/M/g) || []).length}" data-pre="${preN}" data-part="${partN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" data-bk="${bkN}" data-bad="${rows.filter((r) => r.ub && r.ub[k]).length}" data-mv="${mvN}" aria-hidden="true">${g}</svg>`;
 }
 // v0.7.1 · E: "Fee APR a day": each day's fees ÷ TVL × 365 as a bar on its own % axis from 0, with a 7-day average line; a day
 // with its fees or TVL not read is a hatched gap labelled "not read" (never 0%); a partial combined day carries the same cap.
@@ -7132,7 +7162,7 @@ function hsAprSvg(m, Wd, Ht) {
   const vcs = rows.map((r, i) => { if (!us[i]) return vals[i]; const xs = kn(r), F = sum(xs.map((x) => x.f)); return F > 0 ? vals[i] * (sum(xs.filter((x) => !hsUf(x)).map((x) => x.f)) / F) : 0; }); // the confirmed share
   const pos = (a) => a.filter((v) => isNum(v) && v > 0);
   const sc = hsScale(pos(vcs).length ? vcs : vals, Ht), Y = sc.Y; // v0.8.5: the robust reach (hsReach) over the confirmed share of every day
-  let pre = '', preN = 0, nr = '', nrN = 0, na = '', naN = 0, bars = '', est = '', part = '', capd = '', ub = '', partN = 0, uN = 0, runs = [], run = null;
+  let pre = '', preN = 0, nr = '', nrN = 0, na = '', naN = 0, bars = '', est = '', part = '', capd = '', ub = '', partN = 0, uN = 0, runs = [], run = null, mvd = '', amvN = 0;
   const bw = Math.max(0.6, slot - Math.min(1.2, slot * 0.24)), offs = [];
   rows.forEach((r, i) => {
     const x0 = HS_AX + i * slot, v = vals[i], pt = hsPart(r, 'a'), box = `M${x0.toFixed(2)} ${HS_PT}h${slot.toFixed(2)}V${base}H${x0.toFixed(2)}z`;
@@ -7144,7 +7174,9 @@ function hsAprSvg(m, Wd, Ht) {
     if (pt) { capd += `M${xb.toFixed(2)} ${(y1 - 4).toFixed(2)}h${bw.toFixed(2)}v4H${xb.toFixed(2)}z`; partN++; }
     if (us[i]) { ub += seg(y1, yc); uN++; if (v > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v, u: true }); }
     else if (v > sc.top * (1 + 1e-6)) offs.push({ cx: xb + bw / 2, v, u: false }); // v0.8.5: towering, confirmed
-    if (pt) part += d; else if (r.fe) est += d; else bars += d;
+    const amv = r.mv && (r.mv.f || r.mv.tv) && !us[i] && !pt; // v0.8.6: an APR from a figure valued at the market's price: hollow
+    if (amv) { amvN++; const ix = Math.min(0.65, bw / 4), iy = Math.min(0.65, (base - yc) / 4); if (base - yc > 0.05) mvd += `M${(xb + ix).toFixed(2)} ${(yc + iy).toFixed(2)}h${(bw - 2 * ix).toFixed(2)}V${(base - iy).toFixed(2)}H${(xb + ix).toFixed(2)}z`; }
+    else if (pt) part += d; else if (r.fe) est += d; else bars += d;
   });
   if (run) runs.push(run);
   let line = '', on = false, avgN = 0;
@@ -7167,11 +7199,12 @@ function hsAprSvg(m, Wd, Ht) {
   if (est) g += `<path class="hs-b e" d="${est}" fill="${col}" fill-opacity=".3"/>`;
   if (part) g += `<path class="hs-b p" d="${part}" fill="${col}" fill-opacity=".45"/>`;
   if (ub) g += `<path class="hs-b u" d="${ub}" fill="url(#hs-uc-a-${col.slice(1)})" stroke="${col}" stroke-width="1"/>`;
+  if (mvd) g += `<path class="hs-b am" d="${mvd}" fill="none" stroke="#F5B53F" stroke-width="1.3"/>`; // v0.8.6 · A
   if (capd) g += `<path class="hs-pt" d="${capd}" fill="url(#hs-nr-a)" stroke="rgba(230,237,243,.45)" stroke-width=".6"/>`;
   if (line) g += `<path class="hs-avg" d="${line}" fill="none" stroke-width="1.8" stroke-linejoin="round"/>`;
   g += hsOffs(offs, Wd, (v) => pct(v), busy);
   g += `<line x1="${HS_AX}" x2="${Wd - HS_PR}" y1="${base + 0.5}" y2="${base + 0.5}" stroke="#3B4756" stroke-width="1"/>`;
-  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="a" data-n="${n}" data-gaps="${nrN}" data-na="${naN}" data-pre="${preN}" data-part="${partN}" data-avg="${avgN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" data-bad="${rows.filter((r) => r.ub && r.ub.a).length}" aria-hidden="true">${g}</svg>`;
+  return `<svg width="${Wd}" height="${Ht}" viewBox="0 0 ${Wd} ${Ht}" data-k="a" data-n="${n}" data-gaps="${nrN}" data-na="${naN}" data-pre="${preN}" data-part="${partN}" data-avg="${avgN}" data-top="${sc.top}" data-u="${uN}" data-off="${offs.length}" data-bad="${rows.filter((r) => r.ub && r.ub.a).length}" data-mv="${amvN}" aria-hidden="true">${g}</svg>`;
 }
 function hsTierApr(m) { // each tier's fee APR over the days in view: Σ fees ÷ Σ TVL × 365 over its days with both read
   if (m.ta) return m.ta;
@@ -7180,6 +7213,32 @@ function hsTierApr(m) { // each tier's fee APR over the days in view: Σ fees ÷
   const nums = [...v.values()].filter(isNum), top = nums.length > 1 ? Math.max(...nums) : null;
   m.ta = { v, best: top == null ? null : [...v].find(([, x]) => x === top)[0] };
   return m.ta;
+}
+// v0.8.6 · C (the owner's design A + C): how the days in view were valued, over each tier's fees, volume and TVL (the series it
+// records): ✓ exact (the day's own prices; an estimate from the day's volume uses no pool price), ≈ valued at the market's price,
+// — unreadable (not read, not readable, refused: never 0). Whole percents that add up to 100 (largest remainders).
+function hsQual(m) {
+  let ex = 0, mv = 0, un = 0;
+  for (const r of m.rows) {
+    if (r.pre) continue;
+    r.xs.forEach((x, j) => {
+      if (!x) return;
+      const d = m.tiers[j].d;
+      for (const k of ['f', 'v', 'tv']) { if ((k === 'v' && !d.hasV) || (k === 'tv' && !d.hasT)) continue; if (!isNum(x[k])) un++; else if (hsMv(x, k)) mv++; else ex++; }
+    });
+  }
+  const n = ex + mv + un;
+  if (!n) return null;
+  const raw = [ex, mv, un].map((c) => (c * 100) / n), pc = raw.map(Math.floor);
+  let left = 100 - pc.reduce((a, b) => a + b, 0);
+  for (const i of raw.map((v, i) => i).sort((a, b) => raw[b] - pc[b] - (raw[a] - pc[a]) || a - b)) { if (left <= 0) break; if (raw[i] > pc[i]) { pc[i]++; left--; } }
+  return { ex, mv, un, n, pc };
+}
+function hsQualHtml(m) {
+  const q = hsQual(m);
+  if (!q) return '';
+  const [e, v, u] = q.pc;
+  return termB('hsq', `<span class="hs-q" data-q="${e},${v},${u}" data-n="${q.n}"><span class="qe">✓ ${e}% exact</span><span class="qm">≈ ${v}% market</span><span class="qu">${DASH} ${u}% unreadable</span></span>`, 'hs-qb');
 }
 function hsAprHead(m) { // the range header: "<range> avg fee APR x% · now y% ▲"
   // v0.7.4: Σ fees ÷ Σ TVL over every tier's days with both read (a day with one tier's TVL not recorded still counts its other
@@ -7275,10 +7334,10 @@ function hsHtml(p) {
     }
   }
   const prog = one && one.d.yp ? (() => { const yp = one.d.yp, vp = one.d.yvp, tp = one.d.ytp; return `exact fees <b>${int(yp.exact)}</b>${isNum(yp.age) ? ` of <b>${int(yp.age)}</b>` : ''} days${yp.est ? ` · ${int(yp.est)} estimated` : ''}${vp ? ` · volume ${int((vp.s || 0) + (vp.g || 0))} days (${int(vp.s || 0)} swaps, ${int(vp.g || 0)} candles)` : ''}${tp ? ` · TVL ${int((tp.b || 0) + (tp.r || 0) + (tp.m || 0))} days` : ''}`; })() : '';
-  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.ub) ? `<span class="hs-bk" title="${esc(HS_BTXT)}"><i class="nr"></i>unreadable: off any scale (a data error)</span>` : ''}${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}<span data-x="hsDay"><i class="mk"></i>the day picked</span>${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
+  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}${m.rows.some((r) => r.mv) ? `<span class="hs-mvk">${termB('hsmv', '<i class="mv"></i>≈ valued at market')}</span>` : ''}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.ub) ? `<span class="hs-bk" title="${esc(HS_BTXT)}"><i class="nr"></i>unreadable: off any scale (a data error)</span>` : ''}${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}<span data-x="hsDay"><i class="mk"></i>the day picked</span>${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
   WS.mod = m;
   return `<div class="hs" data-ms="" data-rows="${m.rows.length}" data-mode="${m.comb ? (m.tiers.length === m.all.length ? 'all' : 'some') : 'one'}" data-ph="end"><div class="hs-main">`
-    + `<div class="hs-ctl">${hsRangeSeg()}${hsAprHead(m)}${chips}</div>`
+    + `<div class="hs-ctl">${hsRangeSeg()}${hsAprHead(m)}${hsQualHtml(m)}${chips}</div>`
     + `<div class="hs-card" id="hs-card" aria-live="polite"></div>`
     + hsStackHtml(`Fees, volume and TVL a day, ${m.comb ? 'all tiers combined' : poolWord(one.q)}`, m.rows.length)
     + leg + (notes.length ? `<p class="hs-note">${notes.map((x) => esc(plain(x))).join(' · ')}</p>` : '') + (prog ? `<p class="hs-note">${prog}</p>` : '')
@@ -7330,7 +7389,8 @@ function hsCell(r, k) {
   if (!isNum(v)) return `<td class="nr">${(k === 'tv' && r.tvNa) || (k === 'f' && r.fNa) ? DASH : r.ub && r.ub[k] ? `<span title="${esc(HS_BTXT)}">unreadable</span>` : 'not read'}</td>`;
   const z = k === 'f' && WS.mod && WS.mod.sd ? WS.mod.sd.by.get(r.t) : null, cl = [un ? 'uc' : '', z ? 'sb' : ''].filter(Boolean).join(' '); // v0.7.7: the fee cell's bar
   const bk = k === 'f' && WS.mod && WS.mod.bk ? WS.mod.bk.get(r.t) : null; // v0.8.3 · F: "~", the volume backs only part of it
-  return `<td${cl ? ` class="${cl}"` : ''}${z ? ` style="--w:${(z.w * 100).toFixed(1)}%"` : ''}>${uw}${k === 'f' && r.fe ? '≈ ' : ''}${bk ? `<span class="ar-ap" data-x="arBacks" data-bk="${bk.b.toFixed(4)}">~${usd(v)}</span>` : usd(v)}${src ? `<span class="s">${src}</span>` : ''}</td>`;
+  const mvs = r.mv && r.mv[k] ? `<span class="mvs" data-mv="${k}" title="${esc(HS_MTXT)}">≈</span>` : ''; // v0.8.6
+  return `<td${cl ? ` class="${cl}"` : ''}${z ? ` style="--w:${(z.w * 100).toFixed(1)}%"` : ''}>${uw}${k === 'f' && r.fe ? '≈ ' : ''}${bk ? `<span class="ar-ap" data-x="arBacks" data-bk="${bk.b.toFixed(4)}">~${usd(v)}</span>` : usd(v)}${mvs}${src ? `<span class="s">${src}</span>` : ''}</td>`;
 }
 function hsTableHtml(m) {
   const all = hsSorted(m), sd = m.sd || hsMarks(m.rows), n = sd.n, nsd = n.h + n.l + n.o;
@@ -7348,9 +7408,9 @@ function hsTableHtml(m) {
 function hsCsv() {
   const m = WS.mod, p = poolById(WS.id);
   if (!m || !p || WS.tab !== 'history') return;
-  const q = (x) => (isNum(x) ? String(x) : ''), lines = ['day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed,x_median,mark'];
+  const q = (x) => (isNum(x) ? String(x) : ''), lines = ['day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed,x_median,mark,valued_at_market'];
   const sd = m.sd || hsMarks(m.rows), zx = (r) => { const z = sd.by.get(r.t); return [z && z.x != null ? z.x.toFixed(2) : '', z && z.k ? SD_WORD[z.k] : '']; }; // v0.7.7
-  for (const r of hsSorted(m)) lines.push([new Date(r.t).toISOString().slice(0, 10), q(r.f), hsSrcOf(m, r, 'f').join('+'), q(r.v), hsSrcOf(m, r, 'v').join('+'), q(r.tv), hsSrcOf(m, r, 'tv').join('+'), isNum(r.f) && isNum(r.v) && r.v > 0 ? (r.f / r.v).toPrecision(4) : '', hsUn(r) || '', ...zx(r)].join(',')); // v0.7.4: the tiers whose fees that day are unconfirmed
+  for (const r of hsSorted(m)) lines.push([new Date(r.t).toISOString().slice(0, 10), q(r.f), hsSrcOf(m, r, 'f').join('+'), q(r.v), hsSrcOf(m, r, 'v').join('+'), q(r.tv), hsSrcOf(m, r, 'tv').join('+'), isNum(r.f) && isNum(r.v) && r.v > 0 ? (r.f / r.v).toPrecision(4) : '', hsUn(r) || '', ...zx(r), r.mv ? ['f', 'v', 'tv'].filter((k) => r.mv[k]).map((k) => ({ f: 'fees', v: 'volume', tv: 'tvl' })[k]).join('+') : ''].join(',')); // v0.7.4: the tiers whose fees that day are unconfirmed; v0.8.6: the figures valued at the market's price
   const name = `history-${String(p.pair).replace(/[^A-Za-z0-9]+/g, '-')}-${m.comb ? 'all-tiers' : feeTxt(m.tiers[0].q.feeTier).replace('%', 'pct')}-${m.rows.length}d.csv`;
   const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.rel = 'noopener'; a.style.display = 'none';
@@ -7371,15 +7431,18 @@ function hsCardHtml(m, r) {
     else if (v === null && r.ub && r.ub[k]) q = m.comb ? `${r.xs.filter((x) => hsBad(x, k)).length} of ${r.xs.filter(Boolean).length} unreadable` : 'unreadable: a data error';
     else if (v === null) q = m.comb ? `${r.xs.filter((x) => x && !isNum(x[k])).length} of ${r.xs.filter(Boolean).length} pools not read` : 'gap: never counted as 0';
     else if (v === undefined) q = 'the pool wasn’t there yet';
-    const tt = s.map((x) => (map[x] ? map[x][2] : '')).filter(Boolean).join('; ') + (un ? `; ${HS_UTXT}` : '');
+    const tt = s.map((x) => (map[x] ? map[x][2] : '')).filter(Boolean).join('; ') + (un ? `; ${HS_UTXT}` : '') + (r.mv && r.mv[k] ? `; ${HS_MTXT}` : '');
     if (uq && isNum(v)) q = uq;
+    const mvq = isNum(v) && r.mv && r.mv[k] && !uq; // v0.8.6: valued at the market's price
+    if (mvq) q = m.comb ? `≈ ${r.xs.filter((x) => hsMv(x, k)).length} of ${r.xs.filter((x) => x && isNum(x[k])).length} at market` : '≈ valued at market';
     const bk = k === 'f' && m.bk ? m.bk.get(r.t) : null; // v0.8.3 · F
     if (bk) return `<span class="hs-dv ar-bk" data-k="f" data-x="arBacks" data-bk="${bk.b.toFixed(4)}"><span class="lbl">${label}</span><b class="ar-ap">~${usd(v)}</b><span class="q">volume backs ${arPct(bk.b)}</span></span>`;
     const naV = (v === null && ((k === 'tv' && r.tvNa) || (k === 'f' && r.fNa))) || r.pre, bad = v === null && !naV && r.ub && r.ub[k];
-    return `<span class="hs-dv${uq && isNum(v) ? ' uc' : ''}" data-k="${k}"${bad ? ` data-bad="1" title="${esc(HS_BTXT)}"` : ''}><span class="lbl">${label}</span><b class="${isNum(v) ? '' : 'nr'}">${naV ? DASH : bad ? 'unreadable' : hsMoney(v, k === 'f' && r.fe)}</b><span class="q${naV ? ' na' : ''}" title="${esc(tt || q)}">${esc(q)}</span></span>`;
+    return `<span class="hs-dv${uq && isNum(v) ? ' uc' : ''}" data-k="${k}"${bad ? ` data-bad="1" title="${esc(HS_BTXT)}"` : ''}><span class="lbl">${label}</span><b class="${isNum(v) ? '' : 'nr'}">${naV ? DASH : bad ? 'unreadable' : hsMoney(v, k === 'f' && r.fe)}</b><span class="q${naV ? ' na' : ''}${mvq ? ' mvq' : ''}" title="${esc(tt || q)}">${esc(q)}</span></span>`;
   };
   return `<span class="hs-dd" data-x="hsDay">${hsDayTxt(r.t)}${m.sd ? sdChip(m.sd.by.get(r.t)) : ''}<small>${m.comb ? `${m.tiers.length} tiers combined` : esc(feeTxt(m.tiers[0].q.feeTier) + ' · ' + chainOf(m.tiers[0].q.chain).name)}</small></span>`
     + dv('f', 'Fees') + dv('v', 'Volume') + dv('tv', 'TVL') + hsAprDv(m, r) + `<span class="hs-dv" data-k="r"><span class="lbl">Fee ÷ vol</span><b>${hsRate(r)}</b><span class="q">${isNum(r.f) && isNum(r.v) ? 'the fee the LPs kept' : DASH}</span></span>`
+    + (r.mv && !r.pre ? `<span class="hs-mvl" data-mv="${esc(hsOffTxt(r.mvk) || '')}">${esc(m.comb ? 'A pool’s own price was more than 10% off the market that day, so its tokens are valued at the market price from deeper pools.' : `This pool’s own price was ${hsOffTxt(r.mvk) ? hsOffTxt(r.mvk) + ' ' : ''}off the market that day, so its tokens are valued at the market price from deeper pools.`)}</span>` : '')
     + (r.pre ? `<span class="hs-pre">${(() => { const bt = hsBorn(m); return bt ? `before the pool existed (created ${dm(bt)}): nothing to read, never 0` : 'before the pool existed: nothing to read, never 0'; })()}</span>` : '')
     + `<button type="button" class="linkbtn hs-dc" data-act="ws-day" data-t="${r.t}" aria-label="Every pool of the pair on ${hsDayTxt(r.t)}">Day detail ▸</button>`;
 }
@@ -7389,7 +7452,7 @@ function hsDayHtml(p) {
   if (!isNum(t) || !all.length) return '<p class="empty">No day picked.</p>';
   const rows = all.map((e) => ({ e, x: hsAt(e, t) }));
   const tot = (k) => hsAgg(rows.map((r) => r.x), k);
-  const cell = (x, k, e) => { if (x === undefined) return `<td class="nr">${DASH}</td>`; const v = x[k], s = x[k === 'f' ? 'fs' : k === 'v' ? 'vs' : 'ts']; if (!isNum(v)) return `<td class="nr">${k === 'tv' && hsTvNote(e, t) ? DASH + ' not readable' : 'not read'}</td>`; return `<td${k === 'f' && hsUf(x) ? ` class="uc" title="${esc(HS_UTXT)}"` : ''}>${k === 'f' && hsUf(x) ? '<span class="uw">⚠ </span>' : ''}${k === 'f' && s === 'e' ? '≈ ' : ''}${usd(v)} <span class="s">${s ? HS_SRC[k][s][1] : ''}</span></td>`; }; // v0.7.4: ⚠ an unconfirmed tier
+  const cell = (x, k, e) => { if (x === undefined) return `<td class="nr">${DASH}</td>`; const v = x[k], s = x[k === 'f' ? 'fs' : k === 'v' ? 'vs' : 'ts']; if (!isNum(v)) return `<td class="nr">${k === 'tv' && hsTvNote(e, t) ? DASH + ' not readable' : 'not read'}</td>`; return `<td${k === 'f' && hsUf(x) ? ` class="uc" title="${esc(HS_UTXT)}"` : ''}>${k === 'f' && hsUf(x) ? '<span class="uw">⚠ </span>' : ''}${k === 'f' && s === 'e' ? '≈ ' : ''}${usd(v)}${hsMv(x, k) ? `<span class="mvs" title="${esc(HS_MTXT)}">≈</span>` : ''} <span class="s">${s ? HS_SRC[k][s][1] : ''}</span></td>`; }; // v0.7.4: ⚠ an unconfirmed tier
   const z = WS.tab === 'history' && S.hist ? hsModel(p).sd.by.get(t) : null; // v0.7.7: the day's mark in the History view it came from
   return `<div class="card hs-day"><h3 class="lbl acc" id="ws-day-h">${hsDayTxt(t)} · every pool of ${esc(p.pair)}${sdChip(z)}</h3>`
     + `<div class="tbl-box" style="margin:0"><table><thead><tr><th>Pool</th><th>Fees</th><th>Volume</th><th>TVL</th><th>Fee ÷ vol</th></tr></thead><tbody>`
