@@ -4,6 +4,7 @@
 //   node scripts/loop.mjs --pass "<command>" [--mode live|rehearsal] [--by manual|self|watchdog|schedule]
 //        [--spacing 360] [--deadline-min 320] [--max-passes N] [--pass-timeout-min 45] [--dry-run] [--no-restore]
 //        [--list-file out/pools-ethereum.json --list-max-age-min 360 --list-timeout-min 90]
+//        [--host server --pin <sha> --stop-file <path> --state-dir <dir>]
 //   node scripts/loop.mjs rehearsal-pass       a dummy pass: a sealed made-up live.json through lib/store.mjs
 //   node scripts/loop.mjs watchdog [--dry-run] [--stale-min 20]
 //
@@ -30,6 +31,10 @@
 //   pass/fail, counts, dates and timings as names and seconds.
 // - out/loop/successor says whether the workflow should start the next run: "no" until the loop has run
 //   for 30 minutes (a loop that crashes early must not chain runs), "yes" after that in live mode.
+// - Server mode (--host server; tools/server/README.md, lib/serverloop.mjs): the loop as a systemd service on a server.
+//   After each pass it notes ok/failed in <state-dir>/passes.log and ends the loop when --stop-file exists or loop/PIN on
+//   the code branch (BRANCH) no longer names --pin (tools/server/run-loop.sh then starts the new code). Without --host
+//   server nothing of this runs.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -40,11 +45,14 @@ import { openStore } from '../lib/store.mjs';
 import { guestLine, guestStep, readInbox, removeInbox } from '../lib/guests.mjs';
 import { authSync } from '../lib/apiauth.mjs';
 import { publishData, restoreData, restoreKeysFile } from './publish-data.mjs';
+import { gitIn, serverBetween } from '../lib/serverloop.mjs';
 
 export const HOUR = 3600e3, DAY = 24 * HOUR, MIN = 60e3;
 export const MARKER = 'out/loop/successor';
 // out/loop/alarm: 'mismatch' when the passphrase opens no owner slot (the workflow raises the flag and the issue), 'ok' once it opens
 export const ALARM = 'out/loop/alarm';
+// tools/server/run-loop.sh runs a pass on a server only when the pinned code carries this line (--host server below)
+export const SERVER_MODE = 1;
 const GRACE = 15 * MIN;              // a pass may run this far past the deadline before it is stopped
 const HANDOVER_AFTER = 30 * MIN;     // a live loop asks for a successor only once it has run this long
 const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
@@ -131,7 +139,7 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
   const restored24 = healthOf(state, t0).passes24h;
   say(`loop: mode ${mode}, started by ${by}; a pass every ${spacing}s${maxPasses ? `, at most ${maxPasses} passes` : ''}; counters restored: ${restored24} passes in the last 24 h`);
   const deadline = t0 + deadlineMs, minRest = Math.min(60, spacing / 2) * 1000;
-  let i = 0, ok = 0, reachedEnd = false;
+  let i = 0, ok = 0, reachedEnd = false, stopped = null;
   for (;;) {
     if (now() >= deadline) { reachedEnd = true; break; }
     if (maxPasses != null && i >= maxPasses) break;
@@ -163,6 +171,11 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
     timing.pass += a; timing.health += b; timing.publish += c;
     say(`pass ${i}: ${passOk ? 'ok' : 'FAILED'}${r.timedOut ? ' (stopped at its time limit)' : ''}${list ? ` (builds the pool list: ${secs(limit) / 60} min limit)` : ''}${inj === 'ok' ? '' : ` (counters not written: live.json ${inj})`} · pass ${secs(a)}s, health ${secs(b)}s, publish ${secs(c)}s`);
     if (mode === 'live' && now() - t0 >= HANDOVER_AFTER) marker('yes');
+    // server mode only (deps.between): note the pass; a stop file or a new PIN ends the loop here
+    if (deps.between) {
+      try { stopped = deps.between({ pass: i, ok: passOk, t: s }) || null; } catch { stopped = null; }
+      if (stopped) { say(`loop: stopping after pass ${i} (${stopped})`); break; }
+    }
     if (maxPasses != null && i >= maxPasses) break;
     const rest = Math.max(minRest, spacing * 1000 - (now() - s));
     if (now() + rest >= deadline) { reachedEnd = true; break; }
@@ -174,7 +187,7 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
   const wd = h.watchdogLast ? new Date(h.watchdogLast).toISOString().slice(0, 16) + 'Z' : 'none';
   say(`loop: ${i} passes, ${ok} ok, ${i - ok} failed; counters: ${h.passes24h} passes in 24 h (${restored24} restored), ${h.ok24h} ok, longest gap ${h.lastGapMin ?? '—'} min, watchdog last ${wd}`);
   say(`timings: ${Object.entries(timing).map(([k, v]) => `${k} ${secs(v)}s`).join(', ')}`);
-  return { passes: i, ok, restored24, health: h, state, exitCode: ok > 0 ? 0 : 1, refused: false };
+  return { passes: i, ok, restored24, health: h, state, exitCode: ok > 0 ? 0 : 1, refused: false, stopped };
 }
 
 // ---- real dependencies -------------------------------------------------------------------------------
@@ -261,6 +274,17 @@ export function watchdog({ dryRun = true, staleMin = 20, repo, branch, gh = ghCa
   return { ...d, dispatched: false };
 }
 
+// ---- server mode (--host server; lib/serverloop.mjs) -------------------------------------------------------
+// The options of serverBetween from the command line: the pinned commit, the code branch (BRANCH), the stop file and
+// the state folder. A --pin that is not a full SHA is ignored (no PIN check; the stop file still works).
+export function serverOpts(arg, env = process.env) {
+  const pin = String(arg('--pin', '') || '').trim();
+  return {
+    pin: /^[0-9a-f]{40}$/.test(pin) ? pin : null, branch: env.BRANCH || null,
+    stopFile: arg('--stop-file', '') || null, stateDir: arg('--state-dir', '') || null, git: gitIn('.'),
+  };
+}
+
 // ---- command line ----------------------------------------------------------------------------------------
 async function main(argv) {
   const arg = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
@@ -286,6 +310,7 @@ async function main(argv) {
   const mode = arg('--mode', 'rehearsal') === 'live' ? 'live' : 'rehearsal';
   const dryRun = mode !== 'live' || argv.includes('--dry-run');
   const listFile = arg('--list-file', '') || null;
+  const server = arg('--host', '') === 'server' ? serverOpts(arg) : null;
   const doneFiles = new Set(); // inbox files whose requests were applied or refused: removed after the next publish
   const auth = { state: {}, last: null }; // the archive API's token sync: what this process last synced, and its last line
   const res = await runLoop({
@@ -298,6 +323,7 @@ async function main(argv) {
     say, store, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), runPass: runPassCommand, marker: writeMarker,
     publish: ({ dryRun: d }) => publishData({ dryRun: d, say, ownKeys: true }), restore: () => restoreData({ say }),
     sealedLog: () => ({ lines: stats().lines, errors: stats().errors, categories: stats().categories }),
+    between: server ? ({ ok: passOk, t }) => serverBetween({ ok: passOk, t, ...server }) : null,
     guests: (phase, ctx = {}) => {
       const inbox = readInbox({ branch: process.env.BRANCH });
       const r = guestStep({ keys, requests: inbox.envs, allowMigrate: phase === 'start' && !!ctx.remoteRead && !ctx.remoteKeys });
