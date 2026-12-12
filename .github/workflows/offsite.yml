@@ -6,7 +6,8 @@ name: offsite
 # archive/latest/ (a fresh sealed D1 export with its keys.json and lock), HANDOVER.md and, last, MANIFEST.json. Then every
 # object written is downloaded again and checked (SHA-256), the manifest read back byte for byte, every key's size compared,
 # and the bucket must stay under 5 GB. Every R2 call is guarded to that one bucket (the account holds another project's).
-# When: after every successful backup run (the loop dispatches one every 2 hours; GitHub's cron alone is unreliable). The first
+# When: after every successful backup run (the loop dispatches one every 2 hours; GitHub's cron alone is unreliable). The
+# loop's backups are started with the job token, for which GitHub fires no workflow_run, so backup.yml dispatches this itself. The first
 # such run of a UTC day makes the day's copy (all of the above); every later one the same day is a light data refresh:
 # data/latest replaced by the newer backup (byte for byte, old keys deleted first), then MANIFEST.json rewritten (data.stamp,
 # files; created_utc, code and archive unchanged) and checked the same way, so R2's data is at most about 2 hours behind the

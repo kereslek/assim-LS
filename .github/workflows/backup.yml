@@ -27,6 +27,7 @@ on:
         default: manual
 permissions:
   contents: write   # the day's first copy on the backup branch
+  actions: write    # start offsite.yml after a loop-started run (GitHub fires no workflow_run for a run its own token started)
 concurrency:
   group: backup
   cancel-in-progress: false
@@ -102,3 +103,13 @@ jobs:
         run: |
           echo "d1 copy: FAIL (the data copy is not affected; the next day's first copy tries again, or run backup by hand)"
           exit 1
+      - name: Start the off-site copy (R2) for a run the loop started
+        # offsite.yml listens for workflow_run, but GitHub suppresses that event when this run was started with the job
+        # token (the loop's 2-hourly dispatch), so start it here. A workflow_dispatch is allowed from the job token. offsite
+        # keeps its own rules: the quiet window 00:30-03:30 UTC, a skip when R2 already holds this copy.
+        if: success() && github.actor == 'github-actions[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +x
+          if gh api -X POST "repos/${{ github.repository }}/actions/workflows/offsite.yml/dispatches" -f ref="${{ github.ref_name }}" -f 'inputs[mode]=run' >/dev/null; then echo "offsite started: yes"; else echo "offsite started: no"; fi
