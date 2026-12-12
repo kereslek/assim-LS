@@ -323,6 +323,12 @@ test('a failed archive export keeps the previous archive/latest, marked stale wi
   assert.deepEqual(m.files.filter((f) => f.path.startsWith('archive/latest/')), prevArch);
   assert.equal(m.data.stamp, '2026-12-13T0017Z');
   assert.ok(r.lines.some((l) => /archive 2026-12-12T0031Z \(stale: the export failed\)/.test(l)));
+  // an export that throws counts as failed, never stops the run
+  r.clk.t = SAT + 2 * DAY;
+  const thrown = await r.run({ archive: async () => { throw new Error('boom'); }, data: makeData('2026-12-14T0017Z') });
+  assert.equal(thrown.code, 1);
+  assert.equal(readManifest(r).archive.stale, true);
+  assert.equal(readManifest(r).data.stamp, '2026-12-14T0017Z');
   // never had one: stamp null
   const n = rig();
   assert.equal((await n.run({ archiveOk: false })).code, 1);

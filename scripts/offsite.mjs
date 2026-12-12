@@ -187,7 +187,11 @@ export async function runOffsite({ store, bundle, archive, dataDir, dataStamp = 
   if (!data.length || !data.some((f) => f.rel === 'lock/lock.json')) { say('offsite: the data copy holds no lock/lock.json: FAIL'); return { code: 1 }; }
   const b = bundle();
   const exportStamp = stampOf(clock());
-  const arch = await archive({ dataDir, dir: path.join(work, 'arch', exportStamp) });
+  let arch;
+  try { arch = await archive({ dataDir, dir: path.join(work, 'arch', exportStamp) }); } catch (e) {
+    say(`offsite: archive: error ${e instanceof R2Error ? e.category : 'internal'}`);
+    arch = { ok: false, files: [] };
+  }
   const handoverFile = path.join(work, 'HANDOVER.md');
   if (b.handover) fs.writeFileSync(handoverFile, b.handover);
   const plan = [
@@ -440,8 +444,10 @@ export async function main(argv, { env = process.env, print = (s) => console.log
       ghOut(env, { due: 'no' });
       return env.GITHUB_EVENT_NAME === 'workflow_run' ? 0 : 1;
     }
-    const hide = redactor([...creds.secrets, env.OFFSITE_GIT_TOKEN, ...(env.OFFSITE_GIT_TOKEN ? [gitAuthEnv(env.OFFSITE_GIT_TOKEN).GIT_CONFIG_VALUE_0] : [])]);
-    masker(env)(gitAuthEnv(env.OFFSITE_GIT_TOKEN).GIT_CONFIG_VALUE_0);
+    const authValue = gitAuthEnv(env.OFFSITE_GIT_TOKEN).GIT_CONFIG_VALUE_0;
+    const hide = redactor([...creds.secrets, env.OFFSITE_GIT_TOKEN, ...(authValue ? [authValue, authValue.split(' ').at(-1)] : [])]);
+    const auth = gitAuthEnv(env.OFFSITE_GIT_TOKEN).GIT_CONFIG_VALUE_0;
+    if (auth) { masker(env)(auth); masker(env)(auth.split(' ').at(-1)); }
     say = (s) => print(hide(s));
     const store = rcloneStore({ env: rcloneEnv(creds, env), ...(exec ? { exec } : {}) });
     if (cmd === 'due') {
@@ -478,7 +484,8 @@ export async function main(argv, { env = process.env, print = (s) => console.log
     say('offsite: the command is due, run, restore, probe or docs');
     return 1;
   } catch (e) {
-    say(`offsite ${cmd}: error ${e instanceof R2Error ? e.category : e?.code === 'ENOENT' ? 'missing-file' : 'internal'}`);
+    const cat = e instanceof R2Error ? e.category : e?.code === 'ENOENT' ? 'missing-file' : 'internal';
+    say(`offsite ${cmd}: error ${cat}${SETUP.includes(cat) ? ' (R2 not reachable with the credentials here; the owner\'s step is in docs/RESTORE.md "Off-site copy (R2)")' : ''}`);
     return 1;
   }
 }
