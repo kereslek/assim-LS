@@ -100,3 +100,56 @@ When: the archive lost rows or a table, or the database is gone or unusable. A w
 - **Without asking:** a backup run by hand (it makes a copy), `restore-check`, the restore's dry run, listing stamps.
 - **Only on the owner's explicit yes:** a restore that writes; creating or deleting a database by hand; switching the copies to daily.
 - **Never:** opens a copy in the session (they are opened in Actions only); prints a value, a pool or an id.
+
+## Off-site copy (R2) (the owner's request, 12 Dec 2026)
+
+Assume GitHub could lock the account without warning: the repository, the `data` and `backup` branches, the artifacts and Actions would all go at once. Once a UTC day `offsite.yml` (`scripts/offsite.mjs`, `lib/r2.mjs`) copies everything needed to start again into the Cloudflare R2 bucket **`assim-ls-backups`** (private: no r2.dev URL, no custom domain), which the owner's vault pulls nightly (`tools/vault/75-assim-ls.sh`).
+
+**Status (12 Dec 2026): built and tested, not uploading yet.** The probe (offsite run 48999659987) found that `CF_API_TOKEN` (a user token; D1 and Workers work) has no R2 permission, and the bucket-scoped secrets are not set: the owner's step below. Until then the runs after each backup skip without a red mark, the scheduled and dispatched runs end red with `offsite due: no (R2 not reachable with the credentials here: auth; …)`, and the Sunday drill ends `r2 restore: FAIL`.
+
+**The owner's step (once; recommended: a token for this bucket only, so nothing here can reach the other project's buckets)**
+
+1. Cloudflare dashboard → **R2 Object Storage** → **Create bucket** → name `assim-ls-backups`, location Automatic (or the hint Eastern Europe), storage class Standard → **Create bucket**. Leave public access as it is: the bucket → **Settings** → *Public access*: R2.dev subdomain disabled, no custom domain.
+2. **R2 Object Storage** → **Manage API tokens** (on the R2 overview page) → **Create API token** → permission **Object Read & Write** → *Apply to specific buckets only*: `assim-ls-backups` → TTL Forever → **Create**. The page shows an Access Key ID and a Secret Access Key once.
+3. GitHub → kereslek/assim-LS → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**: `ASSIM_R2_RW_ACCESS_KEY_ID` = the Access Key ID; again for `ASSIM_R2_RW_SECRET_ACCESS_KEY` = the Secret Access Key. (Never paste them into a chat.)
+4. For the vault, the same as step 2 with **Object Read only**: its keys go into the vault's `/etc/vault/secrets.env` (`ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` = `https://<account id>.r2.cloudflarestorage.com`, shown on the token's page).
+5. Tell Claude "done": it dispatches `offsite` (mode `probe`, then `run` with `force`) and checks the log.
+
+The alternative, adding *Account → Workers R2 Storage → Edit* to `CF_API_TOKEN`, also works (the probe then creates the bucket itself and confirms public access is off), but that token could then reach every bucket of the account; the code refuses any bucket but `assim-ls-backups` either way.
+
+**What the bucket holds, exactly**
+
+| Key | What | Kept |
+|---|---|---|
+| `code/latest.bundle` | `git bundle create --all` of a `git clone --mirror`: every branch (`refs/heads/*`: the code, `data`, `backup`) and tag, all history; `git bundle verify` before upload | replaced daily |
+| `code/weekly-<YYYY-MM-DD>.bundle` | the same, on Sundays (UTC) | the newest 4 (only `weekly-*.bundle` keys are ever deleted) |
+| `data/latest/…` | the newest sealed data backup folder (the newest hourly artifact `backup-<stamp>`, else the backup branch's newest folder), byte for byte: it stays sealed | replaced daily (keys it lacks are removed) |
+| `archive/latest/d1/archive.json`, `keys.json`, `lock/lock.json` | a fresh sealed export of the D1 archive (`scripts/d1.mjs backup`, the owner slot, read-only on D1, the same 1,500,000-row cap), with the `keys.json` and lock it is sealed under, so it opens on its own | replaced daily; when the export fails the previous one stays, marked `stale` (the run ends red, the rest uploads) |
+| `HANDOVER.md` | the default branch's | replaced daily (kept if the branch loses it) |
+| `MANIFEST.json` | uploaded last: `{version, project, created_utc, code {file, branch, head, refs}, data {dir, stamp}, archive {dir, stamp, stale}, files [{path, size, sha256, time_utc}]}`; `files` lists every other object | replaced daily |
+
+**When and checks**
+
+- `workflow_run` after each successful `backup` run (the loop dispatches one every 2 hours), so the day's copy follows the first backup after 00:00 UTC, done before 02:00 UTC (the vault pulls at 03:00 Budapest); crons `23 0` and `13 1` UTC are fallbacks; `workflow_dispatch` (`force` uploads again the same day). A run skips when today's `MANIFEST.json` is there. Own concurrency group: it never waits for or blocks the loop or the backups.
+- After uploading: `MANIFEST.json` downloaded and compared byte for byte; the bucket listed and every key's size compared with the manifest (nothing missing, nothing extra); every object written in the run downloaded again and its SHA-256 compared (the bundle too). Any mismatch ends the run red.
+- **Size guard:** a run that would take the bucket over 5 GB uploads nothing and ends red; so does a bucket over 5 GB after a run.
+- **Guards:** every R2 call names `assim-ls-backups` only (a constant, checked when the client is made and on every rclone argument; tests prove another name is refused); writes and deletes only the keys above. The account's other buckets are never named in a log (the probe prints a count).
+- **Public log:** one line, e.g. `offsite: code 332 MB (refs 4), data 2026-12-13T0017Z, archive 2026-12-13T0031Z, 14 files, 1.69 GB in bucket, verified; weekly bundles 1; handover: yes`, then the manifest (keys, sizes, hashes, times, stamps, the branch and a public commit sha: the same files are public on the `data` and `backup` branches already). Never the account id, a key, the token or the endpoint (every line goes through a redactor; rclone's own messages are never printed; derived keys are masked).
+- **Sunday drill** (`restore-drill.yml`): from R2 alone, every object of the manifest downloaded and checked, the bundle cloned (`git log -1`, its head and refs against the manifest) and verified; then, with the code from that clone, `data/latest` drilled like the other copies and `archive/latest` opened with its own keys and lock; `r2 restore: PASS/FAIL`.
+
+**Size and cost** (Cloudflare's docs, read in the probe run, 12 Dec 2026): the free tier is *Storage 10 GB-month / month, Class A operations 1 million requests / month, Class B operations 10 million requests / month, egress free*; it applies to Standard storage only; DeleteObject is free. Limits: *Object size 5 TiB; maximum upload size 5 GiB (single-part) / 4.995 TiB (multi-part)*. Expected use: the bundle is 332 MB (12 Dec 2026), so latest + 4 weekly + about 15 MB of data and archive ≈ **1.7 GB** (17% of the free storage); about 40 Class A and 100 Class B requests a run plus a listing for each skipped run: about **1,500 Class A and 4,000 Class B a month** (0.15% and 0.04% of the free tier). The bundle grows with the `backup` branch; at about 990 MB a bundle the 5 GB guard would stop the run (then: keep fewer weekly bundles, or the owner's call). D1: one more export a day reads about 0.28 million rows (5.6% of the free 5 million a day).
+
+**Restoring from R2 (any Linux box with node 22, git and rclone)**
+
+1. The code first: with the keys in the environment only (`RCLONE_CONFIG=/dev/null RCLONE_S3_PROVIDER=Cloudflare RCLONE_S3_REGION=auto RCLONE_S3_NO_CHECK_BUCKET=true RCLONE_S3_ACCESS_KEY_ID=… RCLONE_S3_SECRET_ACCESS_KEY=… RCLONE_S3_ENDPOINT=https://<account id>.r2.cloudflarestorage.com`), `rclone copyto :s3:assim-ls-backups/code/latest.bundle latest.bundle`, then `git clone latest.bundle assim-LS` (every branch is in it: `git clone --mirror latest.bundle assim-LS.git` and `git -C assim-LS.git push --mirror <new remote>` recreate the repository with all branches and tags).
+2. In the clone, with `ASSIM_R2_RW_*` (or the vault's read-only `ASSIM_R2_ACCESS_KEY_ID`/`ASSIM_R2_SECRET_ACCESS_KEY`) and `CF_ACCOUNT_ID` or `ASSIM_R2_ENDPOINT`: `node scripts/offsite.mjs restore --to ../r2` downloads and checks everything against the manifest.
+3. Data: `LOCK_PASSPHRASE=… node scripts/restore.mjs drill --label r2 --backup ../r2/data/latest --stamp <the manifest's data.stamp> --lock lock`. The folder is a dated backup folder like those above: steps 2–7 of "Steps" apply on the new remote (the owner's yes).
+4. Archive: `node scripts/d1.mjs restore-check --offline --backup ../r2/archive/latest --lock ../r2/archive/latest/lock`; then, on the owner's yes, `d1.mjs restore --backup ../r2/archive/latest --lock ../r2/archive/latest/lock --db <an assim-ls* name>` (a dry run; to write, `--apply --confirm "RESTORE D1 latest INTO <db>"`), as in "Restoring the archive".
+
+**Running it elsewhere** (the project may move to a rented server): `node scripts/offsite.mjs run --repo <git URL or path> --data <newest dated backup folder> --data-stamp <stamp> --lock lock --work <dir>` with `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY`, `CF_ACCOUNT_ID` (or `ASSIM_R2_ENDPOINT`), and for the archive's export `CF_API_TOKEN` and `LOCK_PASSPHRASE` (`OFFSITE_GIT_TOKEN` for a private repository). `due` and `restore` need only the R2 keys and the endpoint.
+
+**What Claude does and does not do here**
+
+- **Without asking:** dispatches `offsite` (`probe`, `run`, `force`) and the drill; reads their pass/fail, sizes and counts.
+- **Only on the owner's yes:** deleting objects by hand or the bucket; changing the retention or the schedule; a restore that writes.
+- **Never:** downloads the bucket into the session; prints or commits the account id, a key, the token or the endpoint; names another bucket.

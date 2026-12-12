@@ -10,9 +10,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { BUCKET, MANIFEST, R2Error, assertBucket, cfClient, rcloneEnv, rcloneStore, redactor, resolveCreds, safeKey, weeklyToDrop, writableKey, sha256hex, masker } from '../lib/r2.mjs';
-import { runOffsite, restoreOffsite, manifestProblems, dueCheck, makeBundle, walkFiles, probe, docLines, isoSec, gitAuthEnv } from '../scripts/offsite.mjs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { BUCKET, MANIFEST, R2Error, assertBucket, cfClient, rcloneEnv, rcloneStore, redactor, resolveCreds, safeKey, weeklyToDrop, writableKey, sha256hex, masker, execRclone, assertRemoteArgs } from '../lib/r2.mjs';
+import { runOffsite, restoreOffsite, manifestProblems, dueCheck, makeBundle, walkFiles, probe, docLines, isoSec, gitAuthEnv, main } from '../scripts/offsite.mjs';
 import { newLockFile, seal } from '../lib/lock.mjs';
 import { sealArchive, tableSha, TABLES } from '../lib/d1backup.mjs';
 import { openFolderCopy } from '../scripts/d1.mjs';
@@ -124,6 +124,12 @@ test('the bucket guard refuses every other name, and never repeats it', async ()
     await assert.rejects(cf.disableR2dev(name), (e) => e.category === 'bucket');
   }
   assert.equal(fetched, 0, 'no request is sent for another bucket');
+  // the command-line guard: only this bucket's root or a key under it
+  assert.deepEqual(assertRemoteArgs(['lsjson', '-R', `:s3:${BUCKET}`]), ['lsjson', '-R', `:s3:${BUCKET}`]);
+  assertRemoteArgs(['copyto', '/tmp/x', `:s3:${BUCKET}/data/latest/x`]);
+  for (const a of [':s3:kt-backups', ':s3:kt-backups/x', `:s3:${BUCKET}2/x`, `:s3:${BUCKET}-other`, ':s3,provider=Cloudflare:kt-backups/x', ':local:/etc', ':s3:'])
+    assert.throws(() => assertRemoteArgs(['copyto', '/tmp/x', a]), (e) => e.category === 'bucket' && !e.message.includes('kt-'));
+  assert.throws(() => assertRemoteArgs(['lsjson', null]), (e) => e.category === 'bucket');
 });
 
 test('every rclone call names this bucket only; writes and deletes only the layout\'s keys; keys are safe local paths', () => {
@@ -160,6 +166,11 @@ test('credentials: the bucket keys first, else the token\'s id and SHA-256; mask
   const b = await resolveCreds({ ...env, ASSIM_R2_RW_ACCESS_KEY_ID: RW_ID, ASSIM_R2_RW_SECRET_ACCESS_KEY: RW_SECRET }, { verifyToken: async () => { throw new Error('not asked'); }, mask: () => {} });
   assert.equal(b.source, 'bucket keys');
   assert.equal(b.accessKeyId, RW_ID);
+  const ro = await resolveCreds({ ASSIM_R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com', ASSIM_R2_ACCESS_KEY_ID: 'ro-key-id-0001', ASSIM_R2_SECRET_ACCESS_KEY: 'ro-secret-0001' }, { mask: () => {} });
+  assert.equal(ro.source, 'read-only bucket keys');
+  assert.equal(ro.endpoint, 'https://example.r2.cloudflarestorage.com');
+  assert.ok(ro.secrets.includes('ro-secret-0001'));
+  await assert.rejects(resolveCreds({ ASSIM_R2_ENDPOINT: 'http://plain.example', ASSIM_R2_ACCESS_KEY_ID: 'a', ASSIM_R2_SECRET_ACCESS_KEY: 'b' }, { mask: () => {} }), (e) => e.category === 'endpoint');
   const quiet = [];
   await resolveCreds({ CF_ACCOUNT_ID: ACCT, CF_API_TOKEN: TOKEN }, { verifyToken: async () => TOKEN_ID, mask: masker({}, (s) => quiet.push(s)) });
   assert.equal(quiet.length, 0, 'no ::add-mask:: outside Actions');
@@ -323,6 +334,13 @@ test('HANDOVER.md missing: skipped and said; a copy already in the bucket is car
   assert.equal((await r.run()).code, 0);
   assert.ok(!bucketKeys(r).includes('HANDOVER.md'));
   assert.ok(r.lines.some((l) => /handover: missing$/.test(l)));
+  const c = rig();
+  assert.equal((await c.run()).code, 0);
+  const first = readManifest(c).files.find((f) => f.path === 'HANDOVER.md');
+  c.clk.t = SAT + DAY;
+  const bare = makeRepo({ handover: false });
+  assert.equal((await c.run({ bundle: () => makeBundle({ repo: bare, work: c.work }) })).code, 0);
+  assert.deepEqual(readManifest(c).files.find((f) => f.path === 'HANDOVER.md'), first, 'carried with its own hash and time');
 });
 
 test('the size guard: a bucket that would pass 5 GB uploads nothing and ends red', async () => {
@@ -376,7 +394,13 @@ test('archive/latest opens on its own: the sealed copy with its keys.json and lo
 
 // ---- nothing private in what is printed --------------------------------------------------------------------------------------
 test('nothing private is printed: not the account id, the token, its id, a key, the endpoint, nor another bucket\'s name', async () => {
-  // a run whose rclone fails with the endpoint in its error text, a run that passes, and the probe
+  // a run whose rclone fails with the endpoint in its error text, a run that passes, and the probe; console.* caught too
+  const stray = [], saved = {};
+  for (const k of ['log', 'info', 'warn', 'error', 'debug']) { saved[k] = console[k]; console[k] = (...a) => stray.push(a.join(' ')); }
+  try { await privateCheck(stray); } finally { Object.assign(console, saved); }
+});
+async function privateCheck(stray) {
+  await resolveCreds({ CF_ACCOUNT_ID: ACCT, CF_API_TOKEN: TOKEN }, { verifyToken: async () => TOKEN_ID, mask: () => {} });
   const r = rig({ now: SUN });
   await r.run();
   const failing = rcloneStore({ env: {}, exec: () => ({ status: 1, stdout: Buffer.alloc(0), stderr: `Failed: Put "${ENDPOINT}/${BUCKET}/x": 403 Forbidden key ${RW_ID}` }) });
@@ -398,7 +422,7 @@ test('nothing private is printed: not the account id, the token, its id, a key, 
   assert.equal(out.exists, true); assert.equal(out.private, true);
   assert.ok(probeLines.some((l) => /buckets in the account: 3; assim-ls-backups exists: yes/.test(l)));
   assert.ok(probeLines.some((l) => /S3 with the API token's derived keys: lists the bucket: yes \(0 objects\); writes, reads back and deletes an object: yes/.test(l)));
-  const all = [...r.raw, ...probeLines];
+  const all = [...r.raw, ...probeLines, ...stray];
   for (const s of [ACCT, TOKEN, TOKEN_ID, RW_ID, RW_SECRET, ENDPOINT, sha256hex(TOKEN), ...OTHER, 'r2.cloudflarestorage.com', 'pub-']) {
     assert.ok(!all.some((l) => l.includes(s)), `never printed: ${s.slice(0, 6)}…`);
   }
@@ -412,6 +436,22 @@ test('nothing private is printed: not the account id, the token, its id, a key, 
   assert.equal(isoSec(SAT), '2026-12-12T00:31:00Z');
   assert.ok(gitAuthEnv('t0ken').GIT_CONFIG_VALUE_0.startsWith('AUTHORIZATION: basic '));
   assert.deepEqual(gitAuthEnv(''), {});
+}
+
+test('due: yes on an empty bucket; not set up (auth) skips green after a backup and ends red when scheduled; no secret printed', async () => {
+  const env = { CF_ACCOUNT_ID: ACCT, CF_API_TOKEN: TOKEN, PATH: process.env.PATH };
+  const out = [];
+  const print = (s) => out.push(String(s));
+  const ok = fakeRclone(tmp('offsite-due-')).exec;
+  assert.equal(await main(['due'], { env, print, exec: ok, verifyToken: async () => TOKEN_ID }), 0);
+  assert.match(out.at(-1), /^offsite due: yes \(no manifest in the bucket yet\); credentials: api token$/);
+  const denied = () => ({ status: 1, stdout: Buffer.alloc(0), stderr: `AccessDenied: ${ENDPOINT} 403` });
+  assert.equal(await main(['due'], { env: { ...env, GITHUB_EVENT_NAME: 'workflow_run' }, print, exec: denied, verifyToken: async () => TOKEN_ID }), 0);
+  assert.match(out.at(-1), /^offsite due: no \(R2 not reachable with the credentials here: auth;/);
+  assert.equal(await main(['due'], { env: { ...env, GITHUB_EVENT_NAME: 'schedule' }, print, exec: denied, verifyToken: async () => TOKEN_ID }), 1);
+  assert.equal(await main(['due'], { env: { ...env, GITHUB_EVENT_NAME: 'schedule' }, print, exec: ok, verifyToken: async () => null }), 1);
+  assert.match(out.at(-1), /^offsite due: no \(R2 credentials: token;/);
+  for (const s of [ACCT, TOKEN, TOKEN_ID, ENDPOINT, sha256hex(TOKEN)]) assert.ok(!out.some((l) => l.includes(s)));
 });
 
 test('the docs lines: only the free-tier and limit lines of a page', () => {
@@ -421,4 +461,31 @@ test('the docs lines: only the free-tier and limit lines of a page', () => {
   assert.ok(l.some((x) => /Storage \| 10 GB-month/.test(x)));
   assert.ok(l.some((x) => /Object size/.test(x)));
   assert.ok(!l.some((x) => /colours|var free/.test(x)));
+});
+
+// ---- the real rclone (Ubuntu's 1.60, as in Actions) against a local S3 stand-in, when rclone is installed -----------------
+const haveRclone = spawnSync('rclone', ['version'], { stdio: 'ignore' }).status === 0;
+test('with the real rclone: a run, a skip, a restore; signed with the key from the environment, never one on a command line', { skip: !haveRclone && 'rclone is not installed here' }, async () => {
+  const srv = spawn(process.execPath, [new URL('./fakes/s3.mjs', import.meta.url).pathname], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const url = await new Promise((resolve, reject) => { srv.stdout.on('data', (d) => { const m = /listening (\S+)/.exec(String(d)); if (m) resolve(m[1]); }); srv.on('exit', () => reject(new Error('fake s3 exited'))); });
+    const env = rcloneEnv({ accessKeyId: RW_ID, secretAccessKey: RW_SECRET, endpoint: url }, { PATH: process.env.PATH, HOME: os.tmpdir() });
+    const argvs = [];
+    const exec = (bin, args, o) => { argvs.push(args); return execRclone(bin, args, o); };
+    const repo = makeRepo(), work = tmp('offsite-real-'), lines = [];
+    const store = rcloneStore({ env, exec });
+    const go = (o = {}) => runOffsite({ store, work, clock: () => SUN, say: (l) => lines.push(l), bundle: () => makeBundle({ repo, work }), archive: fakeArchive(true), dataDir: makeData('2026-12-13T0017Z'), ...o });
+    const res = await go();
+    assert.equal(res.code, 0, lines.join('\n'));
+    const keys = store.list().map((o) => o.key);
+    assert.ok(keys.includes('code/weekly-2026-12-13.bundle') && keys.includes('code/latest.bundle') && keys.includes(MANIFEST));
+    assert.deepEqual(res.manifest.files.map((f) => f.path), keys.filter((k) => k !== MANIFEST));
+    for (const f of res.manifest.files) assert.match(f.time_utc, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.equal((await go()).skipped, true);
+    const back = await restoreOffsite({ store, to: tmp('offsite-real-restore-'), say: (l) => lines.push(l) });
+    assert.equal(back.ok, true, lines.join('\n'));
+    const seen = await (await fetch(`${url}/__seen`)).json();
+    assert.deepEqual(seen.keys, [RW_ID], 'every request signed with the environment\'s key');
+    for (const a of argvs) for (const s of [RW_ID, RW_SECRET, url]) assert.ok(!a.some((x) => x.includes(s)), 'no key or endpoint on a command line');
+  } finally { srv.kill(); }
 });

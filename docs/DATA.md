@@ -20,6 +20,7 @@ This file describes shapes only: it holds no data. Every value below lives seale
 - **Envelope** (`lib/lock.mjs`): `{"lock":1,"t":<ms>,"z":1,"iv":"<b64>","ct":"<b64>"}`. `z` = gzip before sealing; only `t` is readable, so a staleness check needs no key.
 - **Key**: PBKDF2-SHA256(passphrase, salt, `iter` rounds, 64 bytes); the first 32 bytes are the AES-256-GCM key. The page derives it with WebCrypto and inflates with `DecompressionStream('gzip')`.
 - **Where**: the data files sit on the `data` branch, one commit that each pass replaces. The page reads `https://raw.githubusercontent.com/<owner>/<repo>/data/<file>?t=<now>` with `cache: 'no-store'`. `lock.json` also ships with the page.
+- **Backups**: sealed, dated copies of these files (the `backup` branch and hourly artifacts) and, once a UTC day, an off-site copy in the private Cloudflare R2 bucket `assim-ls-backups` (the newest copy byte for byte, a fresh sealed D1 export, a bundle of the whole repository, a `MANIFEST.json`): docs/RESTORE.md, "Off-site copy (R2)".
 - **Missing is never zero**: an unread value is `null` and the page shows "—". Fractions are 0..1, money in USD, times in ms since epoch, durations in days.
 
 ## Key slots: guests, recovery key, passphrase change (docs/briefs/guest-access.md)

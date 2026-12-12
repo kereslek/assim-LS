@@ -6,9 +6,19 @@ name: offsite
 # archive/latest/ (a fresh sealed D1 export with its keys.json and lock), HANDOVER.md and, last, MANIFEST.json. Then every
 # object written is downloaded again and checked (SHA-256), the manifest read back byte for byte, every key's size compared,
 # and the bucket must stay under 5 GB. Every R2 call is guarded to that one bucket (the account holds another project's).
-# Idempotent: a run skips when today's MANIFEST.json is there, unless forced. Own concurrency group: never blocks the loop or
-# the backups. Public log: sizes, counts, dates, stamps, a public commit sha and yes/no; never the account, a key or the endpoint.
+# When: after every successful backup run (the loop dispatches one every 2 hours; GitHub's cron alone is unreliable), so the
+# day's copy is made after the first backup past 00:00 UTC and done before 02:00 UTC (the vault pulls at 03:00 Budapest); the
+# crons are fallbacks. Idempotent: a run skips when today's MANIFEST.json is there, unless forced (dispatch, force). Until R2
+# credentials work (docs/RESTORE.md "Off-site copy (R2)", the owner's step), the runs after a backup skip green and the
+# scheduled and dispatched runs end red, saying so. Own concurrency group: never blocks the loop or the backups.
+# Public log: sizes, counts, dates, stamps, a public commit sha and yes/no; never the account, a key or the endpoint.
 on:
+  workflow_run:
+    workflows: [backup]
+    types: [completed]
+  schedule:
+    - cron: '23 0 * * *'   # fallbacks (best-effort); skipped when the day's copy is there
+    - cron: '13 1 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -42,14 +52,14 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Off-site tests first (the bucket guard, the manifest, retention, a flipped byte, nothing private printed)
-        run: node --test test/offsite.test.mjs
       - name: rclone (Ubuntu's package)
         run: |
           if ! command -v rclone >/dev/null; then
             sudo apt-get install -y -qq rclone >/dev/null 2>&1 || { sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq rclone >/dev/null; }
           fi
           rclone version | head -n 1
+      - name: Off-site tests first (the bucket guard, the manifest, retention, a flipped byte, nothing private printed; this rclone against a local S3 stand-in)
+        run: node --test test/offsite.test.mjs
       - name: R2's free tier and limits (Cloudflare's public docs)
         if: env.MODE == 'probe'
         run: node scripts/offsite.mjs docs

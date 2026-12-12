@@ -7,7 +7,11 @@ name: restore-drill
 # Also the D1 archive's newest sealed copy on the backup branch (docs/RESTORE.md "The D1 archive"): opened with the lock and
 # every table's rows and checksum recomputed, at most 8 days old (weekly copies); offline: no D1 reads (a row-by-row
 # comparison with the database is d1.yml restore-check, by hand).
-# Public log: pass/fail, counts and ages only (scripts/restore.mjs, scripts/d1.mjs).
+# And the off-site copy in R2, from R2 alone (docs/RESTORE.md "Off-site copy (R2)"): every object the bucket's MANIFEST.json lists
+# downloaded and checked (size, SHA-256, nothing else in the bucket), the code bundle cloned (its head and refs against the
+# manifest) and verified, then, with the code from that clone, its data/latest drilled like the copies above and its
+# archive/latest opened with its own keys.json and lock (per-table rows and checksums); `r2 restore: PASS/FAIL`.
+# Public log: pass/fail, counts and ages only (scripts/restore.mjs, scripts/d1.mjs, scripts/offsite.mjs).
 on:
   schedule:
     - cron: '29 5 * * 0'   # Sundays 05:29 UTC (best-effort)
@@ -21,7 +25,7 @@ concurrency:
 jobs:
   drill:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Check out the scripts and the lock files
         uses: actions/checkout@v5
@@ -31,7 +35,7 @@ jobs:
         with:
           node-version: 22
       - name: Drill tests first (planted faults, e.g. a corrupt envelope, the wrong key, a missing file)
-        run: node --test test/restore.test.mjs test/backup.test.mjs test/d1backup.test.mjs
+        run: node --test test/restore.test.mjs test/backup.test.mjs test/d1backup.test.mjs test/offsite.test.mjs
       - name: Check out the live data branch (for the counts)
         uses: actions/checkout@v5
         with:
@@ -94,6 +98,48 @@ jobs:
           git sparse-checkout add "/$s/"
           echo "d1 archive copy: $s"
           cd .. && node scripts/d1.mjs restore-check --offline --backup "backup-branch/$s" --lock lock --max-age-d 8
+      - name: rclone (Ubuntu's package; the R2 restore)
+        if: always()
+        run: |
+          if ! command -v rclone >/dev/null; then
+            sudo apt-get install -y -qq rclone >/dev/null 2>&1 || { sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq rclone >/dev/null; }
+          fi
+          rclone version | head -n 1
+      - name: R2 - restore from the bucket alone (every object against MANIFEST.json, the bundle cloned and verified)
+        id: r2
+        if: always()
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          ASSIM_R2_RW_ACCESS_KEY_ID: ${{ secrets.ASSIM_R2_RW_ACCESS_KEY_ID }}
+          ASSIM_R2_RW_SECRET_ACCESS_KEY: ${{ secrets.ASSIM_R2_RW_SECRET_ACCESS_KEY }}
+        run: |
+          set +x
+          node scripts/offsite.mjs restore --to "$RUNNER_TEMP/r2"
+      - name: R2 - drill data/latest with the clone's own code (opened with the lock; counts against the live data branch)
+        id: r2data
+        if: always() && steps.r2.outcome == 'success'
+        working-directory: ${{ steps.r2.outputs.clone }}
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+          STAMP: ${{ steps.r2.outputs.data_stamp }}
+          LIVE: ${{ github.workspace }}/data-branch
+        run: node scripts/restore.mjs drill --label r2 --backup "$RUNNER_TEMP/r2/data/latest" --stamp "$STAMP" --lock lock --live "$LIVE" --max-age-h 50
+      - name: R2 - open archive/latest with its own keys.json and lock (per-table rows and checksums; no D1 reads)
+        id: r2arch
+        if: always() && steps.r2.outcome == 'success'
+        working-directory: ${{ steps.r2.outputs.clone }}
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: node scripts/d1.mjs restore-check --offline --backup "$RUNNER_TEMP/r2/archive/latest" --lock "$RUNNER_TEMP/r2/archive/latest/lock" --max-age-d 3
+      - name: R2 restore
+        if: always()
+        env:
+          A: ${{ steps.r2.outcome }}
+          B: ${{ steps.r2data.outcome }}
+          C: ${{ steps.r2arch.outcome }}
+        run: |
+          if [ "$A" = success ] && [ "$B" = success ] && [ "$C" = success ]; then echo 'r2 restore: PASS'; else echo "r2 restore: FAIL (files and code ${A:-skipped}, data ${B:-skipped}, archive ${C:-skipped})"; exit 1; fi
       - name: Both drills ran
         if: always()
         env:

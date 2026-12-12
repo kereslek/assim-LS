@@ -28,8 +28,9 @@
 //   the bundle (git log -1, its head and refs against the manifest) and verifies it; the drill then opens data/latest and
 //   archive/latest with the lock (scripts/restore.mjs drill, scripts/d1.mjs restore-check --offline) from the clone.
 // Environment (a rented server needs the same): CF_ACCOUNT_ID (the endpoint; or ASSIM_R2_ENDPOINT), ASSIM_R2_RW_ACCESS_KEY_ID +
-// ASSIM_R2_RW_SECRET_ACCESS_KEY (preferred) or CF_API_TOKEN (S3 keys derived from it), CF_API_TOKEN + LOCK_PASSPHRASE for the
-// archive's export, OFFSITE_GIT_TOKEN for a private repo's mirror. Tools: node 22, git, rclone.
+// ASSIM_R2_RW_SECRET_ACCESS_KEY (preferred) or CF_API_TOKEN (S3 keys derived from it; restores also take the vault's read-only
+// ASSIM_R2_ACCESS_KEY_ID + ASSIM_R2_SECRET_ACCESS_KEY), CF_API_TOKEN + LOCK_PASSPHRASE for the archive's export, OFFSITE_GIT_TOKEN
+// for a private repo's mirror. Tools: node 22, git, rclone.
 // Public output: sizes, counts, dates, stamps, a public commit sha, yes/no and category words; never the account, a key, the
 // endpoint or another bucket's name (every line goes through the redactor; rclone's own messages are never printed).
 import crypto from 'node:crypto';
@@ -414,14 +415,16 @@ export async function docs({ say = console.log, fetchImpl = globalThis.fetch } =
 }
 
 // ---- command line ---------------------------------------------------------------------------------------------------------------
+const SETUP = ['auth', 'nobucket', 'token', 'nocreds', 'noaccount'];
 function ghOut(env, pairs) {
   if (!env.GITHUB_OUTPUT) return;
   fs.appendFileSync(env.GITHUB_OUTPUT, Object.entries(pairs).map(([k, v]) => `${k}=${String(v).replace(/[\r\n]/g, ' ')}\n`).join(''));
 }
-export async function main(argv, { env = process.env, print = (s) => console.log(s) } = {}) {
+export async function main(argv, { env = process.env, print = (s) => console.log(s), exec = undefined, verifyToken = undefined } = {}) {
   const arg = (name, dflt = null) => { const i = argv.indexOf(name); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : dflt; };
   const flag = (name) => argv.includes(name);
-  let say = (s) => print(redactor([env.CF_ACCOUNT_ID, env.CF_API_TOKEN, env.ASSIM_R2_RW_ACCESS_KEY_ID, env.ASSIM_R2_RW_SECRET_ACCESS_KEY, env.ASSIM_R2_ENDPOINT, env.LOCK_PASSPHRASE, env.OFFSITE_GIT_TOKEN])(s));
+  let say = (s) => print(redactor([env.CF_ACCOUNT_ID, env.CF_API_TOKEN, env.ASSIM_R2_RW_ACCESS_KEY_ID, env.ASSIM_R2_RW_SECRET_ACCESS_KEY, env.ASSIM_R2_ACCESS_KEY_ID,
+    env.ASSIM_R2_SECRET_ACCESS_KEY, env.ASSIM_R2_ENDPOINT, env.LOCK_PASSPHRASE, env.OFFSITE_GIT_TOKEN])(s));
   const cmd = argv[0];
   try {
     if (cmd === 'docs') { await docs({ say }); return 0; }
@@ -430,13 +433,27 @@ export async function main(argv, { env = process.env, print = (s) => console.log
       const r = await probe({ env, say, repo: arg('--repo'), work });
       return Object.values(r.s3).some(Boolean) ? 0 : 1;
     }
-    const creds = await resolveCreds(env);
+    let creds;
+    try { creds = await resolveCreds(env, verifyToken ? { verifyToken } : {}); } catch (e) {
+      if (cmd !== 'due' || !(e instanceof R2Error) || !SETUP.includes(e.category)) throw e;
+      say(`offsite due: no (R2 credentials: ${e.category}; the owner's step is in docs/RESTORE.md "Off-site copy (R2)")`);
+      ghOut(env, { due: 'no' });
+      return env.GITHUB_EVENT_NAME === 'workflow_run' ? 0 : 1;
+    }
     const hide = redactor([...creds.secrets, env.OFFSITE_GIT_TOKEN, ...(env.OFFSITE_GIT_TOKEN ? [gitAuthEnv(env.OFFSITE_GIT_TOKEN).GIT_CONFIG_VALUE_0] : [])]);
     masker(env)(gitAuthEnv(env.OFFSITE_GIT_TOKEN).GIT_CONFIG_VALUE_0);
     say = (s) => print(hide(s));
-    const store = rcloneStore({ env: rcloneEnv(creds, env) });
+    const store = rcloneStore({ env: rcloneEnv(creds, env), ...(exec ? { exec } : {}) });
     if (cmd === 'due') {
-      const listing = store.list();
+      let listing;
+      try { listing = store.list(); } catch (e) {
+        if (!(e instanceof R2Error) || !SETUP.includes(e.category)) throw e;
+        // not set up yet (docs/RESTORE.md "Off-site copy (R2)": the owner's step): the scheduled and dispatched runs end red
+        // and say so; the runs after each backup (every 2 hours) skip without a red mark, so the signal is a few a day, not 12
+        say(`offsite due: no (R2 not reachable with the credentials here: ${e.category}; the owner's step is in docs/RESTORE.md "Off-site copy (R2)"); credentials: ${creds.source}`);
+        ghOut(env, { due: 'no' });
+        return env.GITHUB_EVENT_NAME === 'workflow_run' ? 0 : 1;
+      }
       const prev = listing.some((o) => o.key === MANIFEST) ? parseManifest(store.cat(MANIFEST)) : null;
       const d = dueCheck(prev, Date.now(), flag('--force'));
       say(`offsite due: ${d.due ? 'yes' : 'no'} (${d.why}); credentials: ${creds.source}`);
