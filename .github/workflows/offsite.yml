@@ -1,0 +1,133 @@
+name: offsite
+# The daily off-site copy in Cloudflare R2, in case GitHub locks the account without warning (docs/RESTORE.md "Off-site copy
+# (R2)"; scripts/offsite.mjs, lib/r2.mjs). The private bucket assim-ls-backups (no r2.dev URL, no custom domain) gets, once a
+# UTC day: code/latest.bundle (git bundle --all of a mirror clone: every branch and tag), on Sundays also
+# code/weekly-<date>.bundle (the newest 4 kept), data/latest/ (the newest sealed backup folder, byte for byte),
+# archive/latest/ (a fresh sealed D1 export with its keys.json and lock), HANDOVER.md and, last, MANIFEST.json. Then every
+# object written is downloaded again and checked (SHA-256), the manifest read back byte for byte, every key's size compared,
+# and the bucket must stay under 5 GB. Every R2 call is guarded to that one bucket (the account holds another project's).
+# Idempotent: a run skips when today's MANIFEST.json is there, unless forced. Own concurrency group: never blocks the loop or
+# the backups. Public log: sizes, counts, dates, stamps, a public commit sha and yes/no; never the account, a key or the endpoint.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'run: the daily copy (skipped when today''s is there); probe: R2 docs, credentials and the bucket (yes/no, counts)'
+        type: choice
+        options: [run, probe]
+        default: run
+      force:
+        description: 'run: upload even when today''s copy is there'
+        type: boolean
+        default: false
+permissions:
+  contents: read   # the mirror clone (the job's token), the backup branch's newest folder
+  actions: read    # the newest hourly copy (artifact backup-<stamp>)
+concurrency:
+  group: offsite
+  cancel-in-progress: false
+jobs:
+  offsite:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      MODE: ${{ inputs.mode || 'run' }}
+      FORCE: ${{ inputs.force && 'yes' || '' }}
+    steps:
+      - name: Check out the scripts and the lock files
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Off-site tests first (the bucket guard, the manifest, retention, a flipped byte, nothing private printed)
+        run: node --test test/offsite.test.mjs
+      - name: rclone (Ubuntu's package)
+        run: |
+          if ! command -v rclone >/dev/null; then
+            sudo apt-get install -y -qq rclone >/dev/null 2>&1 || { sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq rclone >/dev/null; }
+          fi
+          rclone version | head -n 1
+      - name: R2's free tier and limits (Cloudflare's public docs)
+        if: env.MODE == 'probe'
+        run: node scripts/offsite.mjs docs
+      - name: Probe (the token, the bucket, public access, S3 keys, the bundle's size; yes/no and counts)
+        if: env.MODE == 'probe'
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          ASSIM_R2_RW_ACCESS_KEY_ID: ${{ secrets.ASSIM_R2_RW_ACCESS_KEY_ID }}
+          ASSIM_R2_RW_SECRET_ACCESS_KEY: ${{ secrets.ASSIM_R2_RW_SECRET_ACCESS_KEY }}
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+          OFFSITE_GIT_TOKEN: ${{ github.token }}
+        run: |
+          set +x
+          node scripts/offsite.mjs probe --repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+      - name: Due? (today's MANIFEST.json in the bucket)
+        id: due
+        if: env.MODE == 'run'
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          ASSIM_R2_RW_ACCESS_KEY_ID: ${{ secrets.ASSIM_R2_RW_ACCESS_KEY_ID }}
+          ASSIM_R2_RW_SECRET_ACCESS_KEY: ${{ secrets.ASSIM_R2_RW_SECRET_ACCESS_KEY }}
+        run: |
+          set +x
+          node scripts/offsite.mjs due ${FORCE:+--force}
+      - name: The newest sealed data backup (the newest hourly copy)
+        id: hourly
+        if: steps.due.outputs.due == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pick=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | select(.name | test("^backup-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z$"))] | sort_by(.name) | last | if . == null then "" else "\(.name) \(.workflow_run.id)" end')
+          if [ -z "$pick" ]; then echo 'hourly copies: none (the backup branch is used)'; exit 0; fi
+          name=${pick% *}; run=${pick#* }; stamp=${name#backup-}
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" -n "$name" -D "copy/$stamp"
+          echo "data copy: the hourly copy $stamp"
+          echo "dir=copy/$stamp" >> "$GITHUB_OUTPUT"
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+      - name: Check out the backup branch, trees only (when no hourly copy is left)
+        if: steps.due.outputs.due == 'yes' && steps.hourly.outputs.dir == ''
+        uses: actions/checkout@v5
+        with:
+          ref: backup
+          path: backup-branch
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: README.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The data copy's folder
+        id: data
+        if: steps.due.outputs.due == 'yes'
+        env:
+          HDIR: ${{ steps.hourly.outputs.dir }}
+          HSTAMP: ${{ steps.hourly.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          if [ -n "$HDIR" ]; then echo "dir=$HDIR" >> "$GITHUB_OUTPUT"; echo "stamp=$HSTAMP" >> "$GITHUB_OUTPUT"; exit 0; fi
+          cd backup-branch
+          stamp=$(git ls-tree --name-only HEAD | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z$' | sort | tail -n 1 || true)
+          if [ -z "$stamp" ]; then echo 'data copy: none on the backup branch: FAIL'; exit 1; fi
+          git sparse-checkout set --no-cone README.md "/$stamp/"
+          echo "data copy: the backup branch's folder $stamp"
+          echo "dir=backup-branch/$stamp" >> "$GITHUB_OUTPUT"
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+      - name: Upload to R2, read back, check, size guard
+        if: steps.due.outputs.due == 'yes'
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          ASSIM_R2_RW_ACCESS_KEY_ID: ${{ secrets.ASSIM_R2_RW_ACCESS_KEY_ID }}
+          ASSIM_R2_RW_SECRET_ACCESS_KEY: ${{ secrets.ASSIM_R2_RW_SECRET_ACCESS_KEY }}
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+          OFFSITE_GIT_TOKEN: ${{ github.token }}
+          DIR: ${{ steps.data.outputs.dir }}
+          STAMP: ${{ steps.data.outputs.stamp }}
+        run: |
+          set +x
+          node scripts/offsite.mjs run --repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" --data "$DIR" --data-stamp "$STAMP" --lock lock --work "$RUNNER_TEMP/offsite" ${FORCE:+--force}
