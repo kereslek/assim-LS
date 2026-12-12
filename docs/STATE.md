@@ -24,7 +24,7 @@ parameters and results log live in their private strategy doc.
 - **Dashboard:** `site/app/index.html` (single file); fixtures in `tools/fixtures/`, browser tests in `tools/site-test.mjs` (after editing the page's script, run `node tools/site-test.mjs --fix-csp`).
 - **Operating guide:** the `lp-scanner-ops` skill. **Offline fakes:** `tools/fakes/`.
 
-## Status after Run 1's first day (1 Nov 2026, 13:00 Budapest)
+## Status after Run 1's first day (1 Nov 2026, 12:00 UTC)
 
 Paused for the owner's weekly usage cap; Run 1 resumes on its own on Sat 7 Nov at 06:05.
 
@@ -38,9 +38,9 @@ Paused for the owner's weekly usage cap; Run 1 resumes on its own on Sat 7 Nov a
 | Windows and loop | Part 1 done and rehearsed: `lib/snapshots.mjs`, `lib/windows.mjs`, `scripts/loop.mjs`, `loop.yml`, `watchdog.yml`, `loop/PIN` |
 | Dashboard | Built on made-up data: every section, unlock/lock, 171 browser checks, 12 planted faults caught; the Actions device run and a last screenshot pass remain |
 
-## Evening of 1 Nov (16:37 CET)
+## Evening of 1 Nov (15:37 UTC)
 
-- Real sealed data on the `data` branch (pools run 41314114983: 26 pass, 0 fail). The live loop (run 41317198288, `loop/PIN` = `f4a0ccf`) published its first pass at 16:35 CET.
+- Real sealed data on the `data` branch (pools run 41314114983: 26 pass, 0 fail). The live loop (run 41317198288, `loop/PIN` = `f4a0ccf`) published its first pass at 15:35 UTC.
 - First sealed backup on the `backup` branch (dated folder: data/* and lock/*).
 - Dashboard deployed by `pages.yml` (run 41320822386) at `/assim-LS/442edd62612a5a84cc58/`. The owner gave a standing yes: Claude triggers deploys itself and keeps sealed backups.
 - Next first: a live-page audit in Actions (WebKit and Pixel unlock with the secret, pass/fail only); `backup.yml` (daily, 30 days, restore rehearsal); the "$1.0K" ticket display; check the loop's 24 h health; enable the watchdog cron.
