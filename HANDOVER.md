@@ -21,7 +21,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | Dashboard | Live on GitHub Pages, page build `v0.8.5` (`site/app/index.html`); candidate `v0.8.6` in `tools/candidate/index.html`, not deployed |
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
 | Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy |
-| Off-site copies | **Being added 12 Dec 2026**: daily upload to Cloudflare R2 bucket `assim-ls-backups`, pulled nightly into the owner's vault |
+| Off-site copies | Daily upload to Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026), pulled nightly into the owner's vault |
 | Unit tests | 570 passing (`node --test test/*.test.mjs`, Node 22, about 2–3 min) |
 
 Further reading in the repo: `docs/DATA.md` (data contract), `docs/RESTORE.md` (backup tiers and restores),
@@ -57,9 +57,9 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `watchdog.yml` | cron `7-59/20 * * * *`; dispatch (dry run by default) | Starts `loop` when no loop run is queued/running and `live.json` on `data` is > 20 min old |
 | `backup.yml` | dispatched by the loop at start and every 2 h; cron `17 */2 * * *`; dispatch | Sealed copy → artifact; day's first → `backup` branch; weekly sealed D1 copy |
 | `backup-trim.yml` | cron `47 3 1 * *`; dispatch (dry run) | Monthly fold of the `backup` branch history (tag first) |
-| `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Off-site R2 drill **being added 12 Dec 2026** |
+| `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Then restores from R2 alone (every object against MANIFEST.json, the bundle cloned and verified, the data and D1 copies opened) and prints `r2 restore: PASS/FAIL` |
 | `restore.yml` | dispatch only (`stamp`, `confirm`, `dry_run`) | Replaces the `data` branch from one backup; real run needs `RESTORE <stamp>` |
-| `offsite.yml` | **being added 12 Dec 2026**: daily, after the day's backup | `scripts/offsite.mjs`: uploads code bundle, newest sealed data copy, newest D1 copy, this file and a manifest to R2 |
+| `offsite.yml` | daily, after the day's first successful backup (`workflow_run`); cron fallbacks 00:23 and 01:13 UTC; dispatch (`mode` run/probe, `force`) | `scripts/offsite.mjs`: uploads code bundle, newest sealed data copy, a fresh sealed D1 copy (with its keys.json and lock), this file and a manifest to R2; rclone is the pinned official release (v1.68.2), since Ubuntu's 1.60 package cannot upload to R2 (501 NotImplemented) |
 | `pages.yml` | push to `site/**` or itself; dispatch | Builds and deploys the dashboard to GitHub Pages |
 | `site.yml` | dispatch (`page`, `only`, `repeat`, `probe`, `audit`) | Browser tests on made-up fixtures: WebKit iPhone 15 + Chromium Pixel 7, 3D and 2D looks |
 | `live-audit.yml` | after deploys, cron `43 4 * * *`, dispatch | Unlocks the live page and clicks every control (pass/fail only) |
@@ -140,7 +140,7 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `CMC_API_KEY` | GitHub Actions secret (optional) | CoinMarketCap slugs for token links | pro.coinmarketcap.com dashboard |
 | `CF_ACCOUNT_ID` | GitHub Actions secret | Cloudflare account for D1/KV/Worker | Cloudflare dashboard (account home) |
 | `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain | Cloudflare → My Profile → API Tokens |
-| `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (if `offsite.yml` uses them; being added 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
+| `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (used by `offsite.yml` since 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
 | `ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` | Owner's vault, `/etc/vault/secrets.env` | **Read-only** access for the vault's nightly pull and for restores | Cloudflare → R2 → Manage R2 API tokens (Object Read only, this bucket) |
 | `GITHUB_TOKEN` | Automatic per job | Dispatch, push to `data`/`backup`/`inbox`, issues | Automatic |
 
