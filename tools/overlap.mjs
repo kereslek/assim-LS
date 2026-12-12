@@ -26,7 +26,7 @@
 // class) only, never text: the live audit runs on real data. opts.only: a list of kinds to report (default all).
 export const TEXT_OVERLAP = (opts = {}) => {
   const out = [], root = (opts.root && document.querySelector(opts.root)) || document.body;
-  const LAYERS = '#pop, #ctip, #q-list, .sh, #sheet, .pz-hint, #totop, header.top, .mc-nav, #fullv, #bbar, #bmore, #hx, #hxtip, #hxring, #gemwhy, #ws-tabs, #ws, .ebsheet'; // v0.8.0: the phone's bottom bar, its sheet, the explanation card; the gem's why; v0.8.4: the workspace, the error sheet
+  const LAYERS = '#pop, #ctip, #q-list, .sh, #sheet, .pz-hint, #totop, header.top, .mc-nav, #fullv, #bbar, #bmore, #hx, #hxtip, #hxring, #gemwhy, #ws-tabs, #ws, .ebsheet, #gwel, #gsheet'; // v0.8.7: a guest's welcome card and the guest sheet are layers over the page (the audit read the page under them as overlaps) // v0.8.0: the phone's bottom bar, its sheet, the explanation card; the gem's why; v0.8.4: the workspace, the error sheet
   const CTL = 'button, a[href], [role="button"], [role="tab"], [role="switch"], input:not([type="hidden"]), select, textarea, summary';
   const FIELD = 'input:not([type="hidden"]), select, textarea';
   const vw = document.documentElement.clientWidth;
@@ -325,4 +325,36 @@ export const STICKY_COVER = (opts = {}) => {
   const bad = [];
   for (const s of stick) for (const c of charts) if (!s.contains(c) && !c.contains(s) && hit(shown(s), c.getBoundingClientRect())) bad.push({ kind: (s.id ? '#' + s.id : s.tagName.toLowerCase() + '.' + String(s.className).split(' ')[0]) + ' over ' + (c.closest('[data-svg]') ? 'chart ' + c.closest('[data-svg]').dataset.svg : 'an axis') });
   return { n: stick.length, bad };
+};
+
+// v0.8.7 (the visual audit of 12 Dec 2026, made-up data at 360…1920 in both looks): text cut short with an ellipsis that a
+// reader has no way to read whole: no title, aria-label or hold-to-explain (data-x) on the cut box or up to five levels above
+// it, and not inside a control (a button or a link names itself). On v0.8.6 a similar pool's "0.30% · Uni v3" read
+// "0.30% · U…" on a phone, History's day card cut a tier's "vol · TVL · fee APR" line to "…", and the replay's strip cut
+// "$1,000 · entry −$1.83 aside" at 768 px. Returns { n: texts read, bad: [{ what, px }] } (element kinds and pixels only).
+export const ELLIPSIS_CUT = (opts = {}) => {
+  const roots = [].concat(opts.root || 'body').flatMap((s) => [...document.querySelectorAll(s)]);
+  const cls = (el) => (typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '') || '';
+  const name = (el) => (el.id ? '#' + el.id : el.tagName.toLowerCase() + (cls(el) ? '.' + cls(el) : ''));
+  const bad = [], done = new Set();
+  let n = 0;
+  for (const root of roots) {
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (t) => (t.nodeValue.trim() ? 1 : 2) });
+    for (let t; (t = tw.nextNode());) {
+      const el = t.parentElement;
+      if (!el || el.closest('[hidden], svg, script, style') || !el.getClientRects().length) continue;
+      if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      n++;
+      for (let a = el, k = 0; a && a !== document.body && k < 4; a = a.parentElement, k++) {
+        if (getComputedStyle(a).textOverflow !== 'ellipsis' || a.scrollWidth <= a.clientWidth + 1) continue;
+        if (done.has(a)) break;
+        done.add(a);
+        let named = false;
+        for (let b = a, j = 0; b && b !== document.body && j < 6; b = b.parentElement, j++) if (b.title || b.getAttribute('aria-label') || (b.dataset && b.dataset.x) || b.matches('button, a[href], [role="button"]')) { named = true; break; }
+        if (!named) bad.push({ what: (a.parentElement ? name(a.parentElement) + ' > ' : '') + name(a), px: a.scrollWidth - a.clientWidth });
+        break;
+      }
+    }
+  }
+  return { n, bad };
 };

@@ -33,6 +33,7 @@
 //                                                    numbers (v0.8.5: no exponent, NaN, null, "$$", float noise or $1T+ axis tick anywhere, a raw-units pool's History included)
 //                                                    lines (v0.8.5: History's day marker inside each plot only, never over a title, a button or another chart; on the day picked)
 //                                                    cover (v0.8.5: nothing sticky over a History chart as it scrolls; the legend reachable above the bottom bar)
+//                                                    cut (v0.8.7: no text cut to "…" without a way to read it: similar pools, History's day card, the replay's strip; Esc over More's note)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
 //   node tools/site-test.mjs --repeat 3              run the chosen groups 3 times over (a timing fault shows up sooner)
@@ -49,7 +50,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { writeFixtures, makeData, oldDepth, tinyCase, spikeCase, absurdCase, CLUSTER_SAME, FIXTURE_PASSPHRASE, STABLE_PROBE_ADDR, GUEST_PASS, EXPIRED_PASS, GUEST_NAME, NEW_PASS, RECOVERY_KEY, OWNER_TICKET, SHARED_PASS, MEMBER_PASS, MEMBER_NAME, ELI_PASS } from './fixtures/make-fixture.mjs';
-import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER } from './overlap.mjs';
+import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER, ELLIPSIS_CUT } from './overlap.mjs';
 import { FINGERS, HOST_BOX, STILL_BOX, pinchPts } from './gestures.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,7 +76,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -8285,10 +8286,56 @@ async function testMvalued(browser) {
     await t.ctx.close();
   }
 }
+// ---------- v0.8.7 · cut: the visual audit of 12 Dec 2026 (made-up data, 360…1920 px, both looks) ----------
+// Text cut short with an ellipsis and no way to read it whole (tools/overlap.mjs ELLIPSIS_CUT): a similar pool's tier and
+// version on a phone ("0.30% · U…"), History's day card on a phone (a tier's "vol · TVL · fee APR" line ending in "…"), the
+// replay's strip at 768 px ("$1,000 · entry −$1.8…"). And the keyboard's Esc with a note opened from the phone's More sheet
+// (the gas reading's): v0.8.6 closed the sheet under the note and left the note floating over the page. And the panel's
+// explorer links on a phone: 17 px tall targets on v0.8.6, 33 px now (padding, the rows unmoved).
+// Each fails on v0.8.6 (site/app/index.html) and passes on v0.8.7.
+const CUT = (p, root) => p.evaluate(ELLIPSIS_CUT, { root });
+const cutTxt = (r) => `${r.bad.length} of ${r.n}${r.bad.length ? ': ' + r.bad.slice(0, 3).map((x) => `${x.what} ${x.px}px`).join(', ') : ''}`;
+async function testCut(browser) {
+  const SETS = BROWSER === 'webkit' ? [['phone', { phone: true }], ['w768', { width: 768, height: 1024 }]] : [['w360', { width: 360, height: 760 }], ['w393', { width: 393, height: 852 }], ['w768', { width: 768, height: 1024 }]];
+  for (const [tag, o] of SETS) {
+    const t = await openUnlocked(browser, 'default', o), p = t.page, phone = tag !== 'w768';
+    await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); document.querySelector('#best [data-act="detail"]').click(); });
+    await p.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await calm(p, SHEET_MOVES);
+    if (phone) { // an explorer link is a 32 px tall target on a phone (v0.8.6: 17 px)
+      const ex = await p.evaluate(() => [...document.querySelectorAll('#sheet a.ext')].filter((a) => a.getClientRects().length && !a.closest('[hidden]')).map((a) => Math.round(a.getBoundingClientRect().height)));
+      ok(`cut ${tag}: every explorer link in the panel is a target 32 px tall or more (${ex.length} links: ${[...new Set(ex)].join('/')} px)`, ex.length >= 3 && ex.every((h) => h >= 32), JSON.stringify(ex.slice(0, 6)));
+    }
+    const sim = await CUT(p, '#sheet .sim');
+    ok(`cut ${tag}: the panel's similar pools show their tier and version whole, never cut to "…" (${cutTxt(sim)})`, sim.n >= 6 && sim.bad.length === 0, JSON.stringify(sim.bad.slice(0, 3)));
+    await p.click('#sheet-close').catch(() => {}); await sleep(250);
+    if (await p.evaluate(() => { const b = document.querySelector('#best [data-act="ws-hist"]'); if (!b) return false; window.dispatchEvent(new WheelEvent('wheel')); b.click(); return true; })) {
+      await wsWait(p);
+      await p.click('#ws-tabs [data-v="pair"]').catch(() => {}); await sleep(500);
+      const card = await CUT(p, '#ws .hs-card');
+      ok(`cut ${tag}: History's day card (Pair) shows each tier's volume, TVL and fee APR whole (${cutTxt(card)})`, card.n >= 4 && card.bad.length === 0, JSON.stringify(card.bad.slice(0, 3)));
+      await p.keyboard.press('Escape'); await wsWait(p, false, 3000);
+    } else ok(`cut ${tag}: the best find has a History button`, false);
+    await p.evaluate(() => { const r = document.querySelector('#bt-lead tr.row'); window.dispatchEvent(new WheelEvent('wheel')); r.scrollIntoView({ block: 'center' }); r.click(); }); await sleep(700);
+    const strip = await CUT(p, '#rp-strip');
+    ok(`cut ${tag}: the replay's strip shows its lines whole (${cutTxt(strip)})`, strip.n >= 8 && strip.bad.length === 0, JSON.stringify(strip.bad.slice(0, 3)));
+    if (phone) { // the phone's More sheet: Esc closes a note opened from it first, then the sheet
+      await p.evaluate(() => scrollTo(0, 0)); await sleep(150);
+      await p.click('#bb-more'); await sleep(450);
+      const gas = await p.evaluate(() => { const b = document.querySelector('#bmore [data-act="gas"]'); if (!b) return false; b.click(); return true; }); await sleep(350);
+      const st = () => p.evaluate(() => ({ pop: !document.querySelector('#pop').hidden, more: !document.querySelector('#bmore').hidden }));
+      const a = await st();
+      await p.keyboard.press('Escape'); await sleep(350); const b = await st();
+      await p.keyboard.press('Escape'); await sleep(350); const c = await st();
+      ok(`cut ${tag}: Esc with the gas note open over More closes the note first (More stays), Esc again closes More (${JSON.stringify([a, b, c])})`, gas && a.pop && a.more && !b.pop && b.more && !c.pop && !c.more);
+    }
+    ok(`cut ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
-const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {
