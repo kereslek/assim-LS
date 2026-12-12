@@ -370,7 +370,13 @@ export async function probe({ env = process.env, say = console.log, exec, fetchI
   }
   // S3: each credential source that is there, a list and a write / read back / delete of one small object
   const sources = [];
-  if (env.ASSIM_R2_RW_ACCESS_KEY_ID && env.ASSIM_R2_RW_SECRET_ACCESS_KEY) sources.push(['bucket keys', { ...env }]);
+  if (env.ASSIM_R2_RW_ACCESS_KEY_ID && env.ASSIM_R2_RW_SECRET_ACCESS_KEY) {
+    // R2's S3 keys: an Access Key ID of 32 hex characters, a Secret Access Key of 64 (shape only, never a character of them)
+    const id = String(env.ASSIM_R2_RW_ACCESS_KEY_ID), sec = String(env.ASSIM_R2_RW_SECRET_ACCESS_KEY);
+    const shape = (v, n) => (/^[0-9a-f]+$/i.test(v.trim()) && v.trim().length === n ? 'yes' : `no (${v.trim().length} characters${v !== v.trim() ? ', spaces or line breaks around it' : ''}${/^[0-9a-f]+$/i.test(v.trim()) ? '' : ', not only hex'})`);
+    say(`offsite probe: bucket keys look right: Access Key ID ${shape(id, 32)}; Secret Access Key ${shape(sec, 64)}`);
+    sources.push(['bucket keys', { ...env }]);
+  }
   if (env.CF_API_TOKEN && tokenId) sources.push(['the API token\'s derived keys', { ...env, ASSIM_R2_RW_ACCESS_KEY_ID: '', ASSIM_R2_RW_SECRET_ACCESS_KEY: '' }]);
   for (const [name, e2] of sources) {
     try {
@@ -384,7 +390,7 @@ export async function probe({ env = process.env, say = console.log, exec, fetchI
       store.del('data/latest/probe.txt');
       out.s3[name] = back === body;
       say(`offsite probe: S3 with ${name}: lists the bucket: yes (${n} objects); writes, reads back and deletes an object: ${back === body ? 'yes' : 'no'}`);
-    } catch (e) { out.s3[name] = false; say(`offsite probe: S3 with ${name}: no (${e.category || 'error'})`); }
+    } catch (e) { out.s3[name] = false; say(`offsite probe: S3 with ${name}: no (${e.category || 'error'}${e.detail ? `: ${e.detail}` : ''})`); }
   }
   if (!sources.length) say('offsite probe: S3: no credential source to try');
   if (repo && work) {
