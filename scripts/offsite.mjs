@@ -378,19 +378,22 @@ export async function probe({ env = process.env, say = console.log, exec, fetchI
     sources.push(['bucket keys', { ...env }]);
   }
   if (env.CF_API_TOKEN && tokenId) sources.push(['the API token\'s derived keys', { ...env, ASSIM_R2_RW_ACCESS_KEY_ID: '', ASSIM_R2_RW_SECRET_ACCESS_KEY: '' }]);
+  let step = '';
   for (const [name, e2] of sources) {
     try {
+      step = 'credentials';
       const creds = await resolveCreds(e2, { verifyToken: async () => tokenId });
       const store = rcloneStore({ env: rcloneEnv(creds), ...(exec ? { exec } : {}) });
+      step = 'list';
       const n = store.list().length;
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r2probe-')), f = path.join(dir, 'probe.txt'), body = crypto.randomBytes(24).toString('hex');
       fs.writeFileSync(f, body);
-      store.put(f, 'data/latest/probe.txt');
-      const back = String(store.cat('data/latest/probe.txt'));
-      store.del('data/latest/probe.txt');
+      step = 'write'; store.put(f, 'data/latest/probe.txt');
+      step = 'read back'; const back = String(store.cat('data/latest/probe.txt'));
+      step = 'delete'; store.del('data/latest/probe.txt');
       out.s3[name] = back === body;
       say(`offsite probe: S3 with ${name}: lists the bucket: yes (${n} objects); writes, reads back and deletes an object: ${back === body ? 'yes' : 'no'}`);
-    } catch (e) { out.s3[name] = false; say(`offsite probe: S3 with ${name}: no (${e.category || 'error'}${e.detail ? `: ${e.detail}` : ''})`); }
+    } catch (e) { out.s3[name] = false; say(`offsite probe: S3 with ${name}: no at ${step} (${e.category || 'error'}${e.detail ? `: ${e.detail}` : ''})`); }
   }
   if (!sources.length) say('offsite probe: S3: no credential source to try');
   if (repo && work) {
