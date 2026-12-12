@@ -6,6 +6,11 @@ name: live-audit
 # timings only; no screenshots, no artifacts, no page text.
 on:
   workflow_dispatch:
+    inputs:
+      links:
+        description: 'yes = only the links check: every link on the unlocked page, each external one fetched (counts per host only)'
+        required: false
+        default: ''
   workflow_run:
     workflows: [pages]
     types: [completed]
@@ -39,7 +44,14 @@ jobs:
           npm install --no-audit --no-fund --silent playwright@1.63.0
           npx playwright@1.63.0 install --with-deps webkit chromium >/dev/null
       - name: Live audit (wait for the deploy, unlock, click everything, lock)
+        if: inputs.links != 'yes'
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node tools/live-audit.mjs --profile all --wait 300
+      - name: Links (v0.8.7, on dispatch with links=yes; counts per host only, never a URL)
+        if: inputs.links == 'yes'
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: node tools/live-audit.mjs --links --wait 300

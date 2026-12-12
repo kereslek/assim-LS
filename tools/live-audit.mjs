@@ -3,6 +3,7 @@
 // visible control, in two profiles (WebKit as an iPhone 15, Chromium at 1440×900).
 //
 //   LOCK_PASSPHRASE=… node tools/live-audit.mjs [--profile phone|laptop|all] [--url <page>] [--wait 300]
+//   LOCK_PASSPHRASE=… node tools/live-audit.mjs --links …   v0.8.7: only the links (every link's shape; external ones fetched, counts per host)
 //
 // PRIVACY: the unlocked page shows the owner's sealed data. This script prints ONLY pass/fail, counts,
 // control kinds and timings: never page text, numbers, names, error messages or screenshots, and it
@@ -1159,6 +1160,98 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
   }
 }
 
+// ---------- v0.8.7 · links: every link's shape, then each external link fetched (counts per host only) ----------
+// `--links`: unlock in Chromium at 1440×900, read every <a href> of the main view and of the detail panel of up to
+// LA_LINK_POOLS pools (the panel holds the explorer and DEX links), then fetch each unique external link from here (HEAD,
+// GET when HEAD is refused), politely: one host's links one after another, 600 ms apart, LA_LINK_CAP per host at most.
+// PRIVACY: a link names a token or a pool the owner watches. Nothing of a URL is ever printed: only the host (from a fixed
+// list of the hosts the page builds links to; any other host counts as "other host"), and per host the number of links
+// found, checked, answering 2xx (and how many of those after a redirect), 404/410, refused by bot protection (403/429/503
+// from a host behind one, or a Cloudflare challenge), and other answers (by status class or "network").
+const LINK_HOSTS = ['etherscan.io', 'basescan.org', 'bscscan.com', 'arbiscan.io', 'app.uniswap.org', 'www.coingecko.com', 'coinmarketcap.com', 'github.com', 'pancakeswap.finance', 'aerodrome.finance', 'dexscreener.com', 'www.geckoterminal.com'];
+const LINKS_OF = () => [...document.querySelectorAll('a[href]')].map((a) => {
+  const h = a.getAttribute('href') || '', rel = (a.rel || '').split(/\s+/);
+  if (h.startsWith('#')) return { t: 'anchor', ok: h.length > 1 && (!!document.getElementById(decodeURIComponent(h.slice(1))) || /^#p=/.test(h)) };
+  let u; try { u = new URL(a.href); } catch (e) { return { t: 'bad' }; }
+  if (u.origin === location.origin) return { t: 'same' };
+  return { t: 'ext', href: u.href, host: u.hostname, cls: a.classList.contains('ext') || a.classList.contains('tkl') ? 'data' : 'app', https: u.protocol === 'https:', blank: a.target === '_blank', rel: rel.includes('noopener') && rel.includes('noreferrer') };
+});
+async function probeLink(u) {
+  const UA = { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 link-check', accept: 'text/html,*/*;q=0.8' };
+  const one = async (method) => {
+    const r = await fetch(u, { method, redirect: 'follow', headers: UA, signal: AbortSignal.timeout(15000) });
+    const bot = !!(r.headers.get('cf-mitigated') || r.headers.get('cf-ray') || /cloudflare|akamai|ddos-guard/i.test(r.headers.get('server') || ''));
+    if (method === 'GET') r.body?.cancel().catch(() => {});
+    return { s: r.status, red: r.redirected, bot };
+  };
+  try {
+    let a = await one('HEAD');
+    if (a.s === 405 || a.s === 501 || a.s === 400 || a.s >= 403) { try { const b = await one('GET'); if (b.s < a.s || a.s === 405 || a.s === 501 || a.s === 400) a = b; } catch (e) { /* keep HEAD's answer */ } }
+    if (a.s >= 200 && a.s < 300) return a.red ? 'okRedirect' : 'ok';
+    if (a.s === 404 || a.s === 410) return 'notFound';
+    if (a.s === 403 || a.s === 429 || (a.s === 503 && a.bot) || (a.bot && a.s >= 400)) return 'botBlocked';
+    return `http${Math.floor(a.s / 100)}xx`;
+  } catch (e) { return 'network'; }
+}
+async function linksProfile(wantBuild) {
+  const R = recorder('links'), t0 = Date.now();
+  const cap = Math.max(1, Math.min(200, +(process.env.LA_LINK_CAP || 60))), maxPools = Math.max(1, Math.min(400, +(process.env.LA_LINK_POOLS || 400)));
+  const browser = await pw.chromium.launch();
+  const all = [];
+  let pools = 0, unlocked = false;
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+    await ctx.addInitScript(INIT);
+    const page = await ctx.newPage();
+    await page.goto(bust(PAGE_URL), { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForSelector('#lockscreen:not([hidden])', { timeout: 30000 });
+    await page.fill('#pass', PASS); await page.click('#unlock-btn');
+    await page.waitForSelector('#app:not([hidden])', { timeout: 60000 });
+    await page.waitForFunction(() => { const b = document.querySelector('#best'); return b && b.children.length > 0; }, null, { timeout: 30000 });
+    await sleep(800); unlocked = true;
+    R.ok('links: BUILD matches the latest site commit', (await page.evaluate(() => (window.LPS && window.LPS.build) || null)) === wantBuild);
+    all.push(...(await page.evaluate(LINKS_OF)));
+    for (let k = 0; k < 3 && (await page.$('#all-more [data-act="more"]')); k++) { await page.click('#all-more [data-act="more"]').catch(() => {}); await sleep(600); }
+    const n = Math.min(maxPools, await page.evaluate(() => document.querySelectorAll('#all-tbl tbody tr.row[data-act="detail"]').length));
+    for (let i = 0; i < n; i++) {
+      const ok = await page.evaluate((i) => { const r = document.querySelectorAll('#all-tbl tbody tr.row[data-act="detail"]')[i]; if (!r) return false; window.dispatchEvent(new WheelEvent('wheel')); r.click(); return true; }, i);
+      if (!ok) break;
+      await page.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await sleep(250);
+      all.push(...(await page.evaluate(LINKS_OF)).filter((l) => l.t === 'ext'));
+      pools++;
+      await page.keyboard.press('Escape'); await sleep(200);
+    }
+  } catch (e) { console.log(`[links] the walk stopped: ${errName(e)}`); }
+  await browser.close().catch(() => {});
+  R.ok('links: unlocked and read', unlocked && all.length > 0);
+  const anchors = all.filter((l) => l.t === 'anchor'), ext = all.filter((l) => l.t === 'ext');
+  const uniq = new Map(); for (const l of ext) if (!uniq.has(l.href)) uniq.set(l.href, l);
+  const shapeBad = [...uniq.values()].filter((l) => !l.https || !l.blank || !l.rel).length;
+  console.log(`[links] ${pools} pools' panels read; ${anchors.length} in-page anchors (${anchors.filter((a) => !a.ok).length} unresolved), ${uniq.size} unique external links (${shapeBad} not https + new tab + noopener noreferrer), ${all.filter((l) => l.t === 'bad').length} unparseable`);
+  R.ok('links: every in-page anchor resolves', anchors.every((a) => a.ok));
+  R.ok('links: every external link is https and opens a new tab with noopener noreferrer', shapeBad === 0);
+  const byHost = new Map();
+  for (const l of uniq.values()) { const h = LINK_HOSTS.includes(l.host) ? l.host : 'other host'; if (!byHost.has(h)) byHost.set(h, []); byHost.get(h).push(l); }
+  const res = {};
+  await Promise.all([...byHost].map(async ([h, list]) => {
+    const c = res[h] = { found: list.length, checked: 0, ok: 0, okRedirect: 0, notFound: 0, botBlocked: 0, other: {} };
+    if (h === 'other host') return; // never fetched: not a host the page builds links to
+    for (const l of list.filter((x) => x.cls === 'data').slice(0, cap)) {
+      const k = await probeLink(l.href); c.checked++;
+      if (k in c && k !== 'other') c[k]++; else c.other[k] = (c.other[k] || 0) + 1;
+      await sleep(600);
+    }
+  }));
+  for (const [h, c] of Object.entries(res).sort()) {
+    const oth = Object.entries(c.other).map(([k, v]) => `${k} ×${v}`).join(', ');
+    console.log(`[links] ${h}: ${c.found} found, ${c.checked} checked · ok ${c.ok + c.okRedirect} (${c.okRedirect} after a redirect) · 404 ${c.notFound} · bot-blocked ${c.botBlocked} · other ${Object.values(c.other).reduce((a, b) => a + b, 0)}${oth ? ` (${oth})` : ''}`);
+  }
+  R.ok('links: no external link answers 404 or 410', Object.values(res).every((c) => c.notFound === 0));
+  R.ok('links: no external link fails outright (5xx, network)', Object.values(res).every((c) => Object.keys(c.other).length === 0));
+  console.log(`[links] timings: total ${secs(t0)}`);
+  return R.print();
+}
+
 // ---------- main ----------
 // anything unexpected prints its class name only: a raw message could carry page text
 for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => { console.log(`live audit: FAIL (stopped: ${errName(e)})`); process.exit(1); });
@@ -1173,6 +1266,7 @@ const PROFILES = {
   phone: [`${PHONE_BROWSER} (iPhone 15)`, PHONE_BROWSER, (() => { const d = { ...pw.devices['iPhone 15'] }; delete d.defaultBrowserType; return d; })()],
   laptop: ['chromium (1440×900)', 'chromium', { viewport: { width: 1440, height: 900 } }],
 };
+if (args.includes('--links')) { failed += await linksProfile(want); console.log(`live audit (links): ${failed ? 'FAIL' : 'PASS'} (${failed} failed checks) in ${secs(t0)}`); process.exit(failed ? 1 : 0); }
 for (const k of PROFILE === 'all' ? ['phone', 'laptop'] : [PROFILE]) {
   const [tag, type, o] = PROFILES[k];
   failed += await runProfile(tag, type, o, want);
