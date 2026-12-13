@@ -20,7 +20,7 @@ import { makeRpc, getJson, mapLimit } from '../lib/rpc.mjs';
 import { makeMulticall, MULTICALL3 } from '../lib/multicall.mjs';
 import { encodeCall, decodeWords, signed, toAddress } from '../lib/abi.mjs';
 import { readV4Slot0, readV3Slot0, readUint, decodeModifyLiquidity, DYNAMIC_FEE, ZERO, TOPICS, poolKeysCall, readPoolKey } from '../lib/pools.mjs';
-import { feeGrowthCalls, readFeeGrowth } from '../lib/maps.mjs';
+import { feeGrowthCalls, readFeeGrowth, readMaps } from '../lib/maps.mjs';
 import { firstBlockAt } from '../lib/exactfees.mjs';
 import { logsAdaptive } from '../lib/logs-adaptive.mjs';
 import { SWAP_TOPICS, EXTRA_TOPICS, decodeSwap, decodeExtra } from '../lib/swaps.mjs';
@@ -194,6 +194,21 @@ async function pagedApi(base, q, from, to, label, src) {
   return all;
 }
 const logSrc = new Map();
+// The window's events, read twice: the API in block chunks (Etherscan's paging once stopped at 1,000 logs with no error) and
+// the chain's RPC nodes; the union by tx and log index, with both counts printed.
+async function getLogsBoth(CH, address, t0, t1, from, to) {
+  const q = `address=${address}&topic0=${t0}${t1 ? `&topic1=${t1}&topic0_1_opr=and` : ''}`;
+  const CHUNK = CH.id === 'ethereum' ? 25_000 : 2_000_000;
+  let api = null;
+  for (const [base, src] of [...(ESKEY ? [[`https://api.etherscan.io/v2/api?chainid=${CH.etherscan}&apikey=${ESKEY}`, 'etherscan']] : []), [CH.blockscout, 'blockscout']]) {
+    try { const got = []; for (let a = from; a <= to; a += CHUNK) got.push(...(await pagedApi(base, q, a, Math.min(to, a + CHUNK - 1), src, src))); api = { logs: got, src }; break; } catch (e) { logSrc.set(`${src} refused (${cat(e)})`, (logSrc.get(`${src} refused (${cat(e)})`) || 0) + 1); }
+  }
+  const lr = makeRpc(CH.rpcs.filter((u) => !CH.noLogs.some((x) => u.includes(x))), { timeout: 30000, maxRefusals: 1000 });
+  const rpcLogs = await logsAdaptive(lr, { address, topics: [t0, ...(t1 ? [t1] : [])] }, from, to, { step: CH.id === 'ethereum' ? 3000 : 10000, maxStep: CH.logMax, segments: CH.id === 'ethereum' ? 6 : 12, confirmEmpty: CH.confirmEmpty, retries: 2 });
+  const seen = new Map();
+  for (const l of [...(api?.logs || []), ...(rpcLogs || [])]) { const li = l.logIndex === '0x' ? '0x0' : l.logIndex; const k2 = `${lower(l.transactionHash)}:${parseInt(li, 16)}`; if (!seen.has(k2)) seen.set(k2, { ...l, logIndex: li, topics: (l.topics || []).filter(Boolean) }); }
+  return { logs: api || rpcLogs ? [...seen.values()] : null, api: api ? api.logs.length : null, apiSrc: api?.src ?? null, rpc: rpcLogs ? rpcLogs.length : null };
+}
 async function getLogsAll(CH, address, t0, t1, from, to, { rpcMaxSpan = CH.id === 'ethereum' ? 3_000_000 : 15_000_000 } = {}) {
   const q = `address=${address}&topic0=${t0}${t1 ? `&topic1=${t1}&topic0_1_opr=and` : ''}`;
   if (ESKEY) {
@@ -296,6 +311,29 @@ for (const t of targets) {
       let name = null;
       if (ESKEY) { try { const j = await getJson(`https://api.etherscan.io/v2/api?chainid=${CH.etherscan}&module=contract&action=getsourcecode&address=${key.hooks}&apikey=${ESKEY}`, {}, 20000); const r0 = j?.result?.[0]; name = r0 ? (r0.SourceCode ? `verified "${String(r0.ContractName).slice(0, 40)}"` : 'NOT verified') : null; } catch { /* unread */ } }
       hookTxt = `${key.hooks} · code ${code ? Math.max(0, (code.length - 2) / 2) + ' bytes' : '—'} · ${name ?? 'source unread'} · permission bits: ${hookFlags(key.hooks).join(', ') || 'none'}`;
+      if (ESKEY) {
+        try {
+          const j = await getJson(`https://api.etherscan.io/v2/api?chainid=${CH.etherscan}&module=contract&action=getsourcecode&address=${key.hooks}&apikey=${ESKEY}`, {}, 20000);
+          let src = String(j?.result?.[0]?.SourceCode || '');
+          if (src.startsWith('{{')) { try { const o = JSON.parse(src.slice(1, -1)); src = Object.entries(o.sources || {}).map(([f, v]) => `// FILE ${f}\n${v.content}`).join('\n'); } catch { /* as is */ } }
+          else if (src.startsWith('{')) { try { const o = JSON.parse(src); src = Object.entries(o.sources || o).map(([f, v]) => `// FILE ${f}\n${v.content ?? ''}`).join('\n'); } catch { /* as is */ } }
+          const fns = [];
+          const re = /function\s+(_?beforeAddLiquidity|_?beforeSwap|_?afterSwap|_?afterAddLiquidity|_?afterRemoveLiquidity)\s*\(/g;
+          let m;
+          while ((m = re.exec(src)) && fns.length < 10) {
+            let i = src.indexOf('{', m.index), depth = 0, k3 = i;
+            if (i < 0) break;
+            for (; k3 < src.length; k3++) { if (src[k3] === '{') depth++; else if (src[k3] === '}') { depth--; if (!depth) break; } }
+            const body = src.slice(m.index, k3 + 1).replace(/\s+/g, ' ');
+            if (body.length < 40 || /HookNotImplemented/.test(body) || /onlyPoolManager[^{]*\{ *return (self\.)?_/.test(body)) continue;
+            fns.push(body.slice(0, 520));
+          }
+          say(`hook source (${src.length} chars, public verified code): ${fns.length ? '' : 'no hook functions found'}`);
+          for (const f of fns) say(`  ${f}`);
+          const gate = /OnlyInitializer|onlyInitializer|Unauthorized|NotAllowed|CannotAddLiquidity|OnlyMigrator|onlyMigrator|OnlyOwner/.exec(src);
+          say(`  add-liquidity gate words in the source: ${gate ? gate[0] : 'none found'}`);
+        } catch (e) { say(`hook source: ${cat(e)}`); }
+      }
     }
   }
   const tierKey = v4 ? (key.fee === DYNAMIC_FEE ? 'DYNAMIC (0x800000)' : `${(key.fee / 1e4).toFixed(4)}%`) : `${(key.fee / 1e4).toFixed(2)}%`;
@@ -339,11 +377,15 @@ for (const t of targets) {
   const from = X.bound.get(TODAY - NDAYS * DAY) ?? (X.head - Math.round((NDAYS * 86400) / CH.secPerBlock));
   const swT = v4 ? SWAP_TOPICS.v4 : SWAP_TOPICS.v3;
   const addr = v4 ? C.v4PoolManager : id, t1 = v4 ? id : null;
-  const swLogs = await getLogsAll(CH, addr, swT, t1, from, X.head);
-  const exLogs = await getLogsAll(CH, addr, v4 ? EXTRA_TOPICS.donate : EXTRA_TOPICS.flash, t1, from, X.head);
-  const prLogs = await getLogsAll(CH, addr, v4 ? T.protoV4 : T.setFeeV3, t1, from, X.head);
+  const swB = await getLogsBoth(CH, addr, swT, t1, from, X.head), swLogs = swB.logs;
+  const exB = await getLogsBoth(CH, addr, v4 ? EXTRA_TOPICS.donate : EXTRA_TOPICS.flash, t1, from, X.head), exLogs = exB.logs;
+  const prB = await getLogsBoth(CH, addr, v4 ? T.protoV4 : T.setFeeV3, t1, from, X.head), prLogs = prB.logs;
+  say(`log reads: swaps API ${swB.api ?? 'unread'} (${swB.apiSrc ?? '—'}) · RPC ${swB.rpc ?? 'unread'} · union ${swLogs?.length ?? '—'}; ${v4 ? 'donations' : 'flash'} API ${exB.api ?? '—'} · RPC ${exB.rpc ?? '—'}; protocol events API ${prB.api ?? '—'} · RPC ${prB.rpc ?? '—'}`);
   if (!swLogs) { say('swaps: UNREAD'); continue; }
-  const swaps = swLogs.map((l) => ({ ...decodeSwap({ ...l, topics: l.topics.filter(Boolean) }), ts: parseInt(l.timeStamp || '0', 16) || null })).filter((s) => s && s.in != null).sort((a, b) => a.block - b.block || a.logIndex - b.logIndex);
+  const Bsorted = [...X.bound].sort((a, b) => a[1] - b[1]);
+  const tsOfBlock = (b) => { for (let i = 0; i < Bsorted.length; i++) { const [ta, ba] = Bsorted[i], nx = Bsorted[i + 1]; const [tb, bb] = nx || [X.headTs * 1000, X.head]; if (b >= ba && b <= bb) return Math.round((ta + ((b - ba) / Math.max(1, bb - ba)) * (tb - ta)) / 1000); } return null; };
+  const swaps = swLogs.map((l) => ({ ...decodeSwap({ ...l, topics: l.topics.filter(Boolean) }) })).filter((s) => s && s.in != null).sort((a, b) => a.block - b.block || a.logIndex - b.logIndex);
+  for (const s of swaps) s.blockTs = tsOfBlock(s.block);
   const extras = (exLogs || []).map((l) => decodeExtra({ ...l, topics: l.topics.filter(Boolean) })).filter(Boolean);
   say(`events (${NDAYS} d from block ${from}): swaps ${swaps.length}, ${v4 ? 'donations' : 'flash loans'} ${exLogs ? extras.length : 'unread'}, protocol-setting changes ${prLogs ? prLogs.length : 'unread'}${prLogs?.length ? ' (the current setting is used for every swap: CHECK)' : ''}`);
 
@@ -382,6 +424,14 @@ for (const t of targets) {
     const e0 = days.get(d) || { fees: 0, vol: 0, swaps: 0, cf: 0, txs: new Set() }; e0.fees += u; e0.extra = (e0.extra || 0) + u; days.set(d, e0);
   }
   const dKeys = [...days.keys()].sort((a, b) => a - b);
+  // σ from the pool's own price path at the last swap of each hour (hours with no swap carry the price forward)
+  const sigmaPath = (stepH) => {
+    const t0h = Math.floor((TODAY - NDAYS * DAY) / 3600e3), t1h = Math.floor(TODAY / 3600e3), lastOf = new Map();
+    for (const s of swaps) { const tt = s.blockTs ?? null; if (tt == null) continue; lastOf.set(Math.floor(tt / (stepH * 3600)), Number(s.sqrtPriceX96)); }
+    let prev = null, s2h = 0, n = 0;
+    for (let h = Math.floor((t0h) / stepH); h < Math.floor(t1h / stepH); h++) { const v = lastOf.get(h) ?? prev; if (v != null && prev != null) { const r = 2 * Math.log(v / prev); s2h += r * r; n++; } if (v != null) prev = v; }
+    return n > 24 / stepH ? Math.sqrt(s2h / ((n * stepH) / 24)) : null;
+  };
   const lpTot = sum(dKeys.map((d) => days.get(d).fees)), volTot = sum(dKeys.map((d) => days.get(d).vol)), cfTot = sum(dKeys.map((d) => days.get(d).cf)), exTot = sum(dKeys.map((d) => days.get(d).extra || 0));
   let startMs = TODAY - NDAYS * DAY;
   if (isNum(created) && created > from) { const ct = await X.blockTs(created); if (isNum(ct)) startMs = ct * 1000; }
@@ -404,6 +454,8 @@ for (const t of targets) {
     say(`${day(tday)} | ${String(e0?.swaps ?? 0).padStart(5)} | ${usd(ex).padStart(9)} | ${usd(e0?.vol).padStart(8)} | ${usd(c?.usd).padStart(8)} ×${r2(rc).padStart(6)} | ${r2(c?.Lratio).padStart(6)} | ${usd(sR?.usd).padStart(8)} ×${r2(rs)}`);
   }
   const tot = (a, i) => sum(a.map((x) => x[i]));
+  const holes = B.filter(([tday]) => tday < TODAY && (cDay.get(tday)?.usd ?? 0) > 5 && !(days.get(tday)?.swaps > 0)).length;
+  say(`log completeness: ${holes ? `${holes} days whose fee counters moved with NO swap read: the swap logs are INCOMPLETE` : 'every day the counters moved has swaps'}`);
   say(`counters method over the window: chain reads ${usd(tot(cmpC, 0))} vs exact ${usd(tot(cmpC, 1))} (× ${r2(tot(cmpC, 1) > 0 ? tot(cmpC, 0) / tot(cmpC, 1) : null)}, ${cmpC.length} days); median day ratio ${r2(median(cmpC.filter((x) => x[1] > 0).map((x) => x[0] / x[1])))}; days off by > 25%: ${cmpC.filter((x) => x[1] > 0 && Math.abs(x[0] / x[1] - 1) > 0.25).length}`);
   if (cmpS.length) say(`scanner's stored rows over the window: ${usd(tot(cmpS, 0))} vs exact ${usd(tot(cmpS, 1))} (× ${r2(tot(cmpS, 1) > 0 ? tot(cmpS, 0) / tot(cmpS, 1) : null)}, ${cmpS.length} days)`);
 
@@ -443,9 +495,16 @@ for (const t of targets) {
   const pos = new Map();
   let liqOk = true;
   if (v4) {
-    const ml = await getLogsAll(CH, C.v4PoolManager, TOPICS.modifyLiquidity, id, created ?? C.v4PoolManagerBlock, X.head, { rpcMaxSpan: CH.id === 'ethereum' ? 600_000 : 20_000_000 });
+    let mlFrom = created;
+    if (mlFrom == null) {
+      try { const j = await getJson(`https://api.geckoterminal.com/api/v2/networks/${CH.gecko}/pools/${id}`, { headers: { accept: 'application/json' } }, 20000); const at = Date.parse(j?.data?.attributes?.pool_created_at || ''); if (isNum(at)) { const b = blockAtTime(CH, at / 1000 - 86400); mlFrom = b ?? (await firstBlockAt(X.blockTs, at / 1000 - 86400, { guess: X.head - Math.round((X.headTs - at / 1000) / CH.secPerBlock), spb: CH.secPerBlock, head: X.head })); say(`creation (GeckoTerminal): ${new Date(at).toISOString().slice(0, 16)} UTC → liquidity history read from block ${mlFrom}`); } } catch (e) { say(`creation (GeckoTerminal): ${cat(e)}`); }
+      await pause(2500);
+    }
+    const ml = await getLogsAll(CH, C.v4PoolManager, TOPICS.modifyLiquidity, id, mlFrom ?? C.v4PoolManagerBlock, X.head, { rpcMaxSpan: CH.id === 'ethereum' ? 600_000 : 25_000_000 });
     if (!ml) liqOk = false;
-    for (const l of ml || []) { const m = decodeModifyLiquidity({ ...l, topics: l.topics.filter(Boolean) }); if (!m) continue; const k2 = `${m.tickLower}:${m.tickUpper}`; pos.set(k2, (pos.get(k2) || 0n) + m.liquidityDelta); }
+    const bySnd = new Map();
+    for (const l of ml || []) { const m = decodeModifyLiquidity({ ...l, topics: l.topics.filter(Boolean) }); if (!m) continue; const k2 = `${m.tickLower}:${m.tickUpper}`; pos.set(k2, (pos.get(k2) || 0n) + m.liquidityDelta); if (m.liquidityDelta > 0n) bySnd.set(lower(m.sender), (bySnd.get(lower(m.sender)) || 0) + 1); }
+    if (ml) say(`liquidity adds: ${sum([...bySnd.values()])} from ${bySnd.size} distinct callers; through the Uniswap PositionManager ${bySnd.get(lower(C.v4PositionManager)) ?? 0}; through the hook itself ${key.hooks && !/^0x0{40}$/i.test(key.hooks) ? bySnd.get(lower(key.hooks)) ?? 0 : '—'}`);
   } else {
     const mi = await getLogsAll(CH, id, T.mint, null, created, X.head, { rpcMaxSpan: 0 }), bu = await getLogsAll(CH, id, T.burn, null, created, X.head, { rpcMaxSpan: 0 });
     if (!mi || !bu) liqOk = false;
@@ -454,9 +513,16 @@ for (const t of targets) {
   }
   const tick = sNow.tick, u1Now = usdPerRaw(1, sp, ethNow);
   const live2 = [...pos].filter(([, L]) => L > 0n).map(([k2, L]) => { const [a, b] = k2.split(':').map(Number); return { a, b, L: Number(L) }; });
+  if (!live2.length) liqOk = false;
   const activeSum = live2.filter((x) => x.a <= tick && tick < x.b).reduce((s, x) => s + x.L, 0);
-  const band = (r) => { const tk = Math.max(1, Math.round(r / Math.log(1.0001))); return sum(live2.map((x) => valueRaw(x.L, Math.max(x.a, tick - tk), Math.min(x.b, tick + tk), sp))) * u1Now; };
-  const tvlPos = sum(live2.map((x) => valueRaw(x.L, x.a, x.b, sp))) * u1Now;
+  // the same from the pool's tick map now (StateView / pool ticks: the scanner's reading method, this script's band maths)
+  let segs = null;
+  try { const m = (await readMaps(X.mc, [{ v: t.v, id, tickSpacing: key.tickSpacing, tick, liquidity: sNow.L }], { stateView: C.v4StateView }))[0]; if (m && Array.isArray(m.segments)) segs = m.segments.map((x) => ({ a: x.lo, b: x.hi, L: Number(x.L) })).filter((x) => x.L > 0); } catch { /* unread */ }
+  if ((!liqOk || !live2.length) && segs) { live2.splice(0, live2.length, ...segs); liqOk = true; say('liquidity: from the tick map (the history was unread)'); }
+  const bandOf = (list, r) => { const tk = Math.max(1, Math.round(r / Math.log(1.0001))); return sum(list.map((x) => valueRaw(x.L, Math.max(x.a, tick - tk), Math.min(x.b, tick + tk), sp))) * u1Now; };
+  const band = (r) => (liqOk && live2.length ? bandOf(live2, r) : null);
+  if (segs) say(`tick map now: in ±9% ${usd(bandOf(segs, 0.09))}, TVL ${usd(sum(segs.map((x) => valueRaw(x.L, x.a, x.b, sp))) * u1Now)}`);
+  const tvlPos = liqOk ? sum(live2.map((x) => valueRaw(x.L, x.a, x.b, sp))) * u1Now : null;
   let tvlBal = null;
   if (!v4) {
     const a = await X.mc([key.t0, key.t1].map((tk) => ({ target: tk, data: encodeCall('balanceOf(address)', [{ t: 'address', v: id }]) })));
@@ -512,6 +578,9 @@ for (const t of targets) {
   const Fx3 = (lpTot - top3) / Math.max(1, span - 3), Ex3 = econ(Fx3, Vr, sig, r);
   say(`economics (σ ${pc(sig, 2)}/d, hold ${holdDays} d → r ±${pc(r, 0)}, concentration ${r2(isNum(r) ? concentration(r) : null, 1)}×, gas ${usd(gasUsd)}/re-range): F ${usd(Fday)}/d over V ${usd(Vr)} → fee APR ${pc(E?.feeApr, 0)} · LVR ${pc(E?.lvr, 0)} · re-ranges ${r2(E?.N, 1)}/yr · swaps ${pc(E?.swapsC, 1)} (the scanner's ≤0.3% route) / ${pc(E?.swapsOwn, 1)} (this pool's own fee) · gas ${pc(E?.gas, 2)} · NET ${pc(E?.net, 0)} (${usd(isNum(E?.net) ? E.net * TICKET / 365 : null)}/d) · with the own-fee swaps ${pc(E?.netOwn, 0)}`);
   say(`counterfactual $1,000 re-centred at ±${pc(rForCf, 0)} earning each swap's LP fee × L_you÷(L_swap+L_you): fee APR ${pc(cfApr, 0)} (${usd(cfTot / span)}/d) → net ${pc(netCf, 0)}; without the top 3 days: fee APR ${pc(Ex3?.feeApr, 0)}, net ${pc(Ex3?.net, 0)}`);
+  const sH = sigmaPath(1), s4 = sigmaPath(4), s24 = sigmaPath(24);
+  const lvrH = isNum(sH) && isNum(r) ? lvrApr(sH, r) : null;
+  say(`σ by sampling (the pool's own swap prices): hourly ${pc(sH, 2)}/d · 4-hourly ${pc(s4, 2)}/d · daily ${pc(s24, 2)}/d → LVR at ±${pc(r, 0)}: ${pc(isNum(sig) && isNum(r) ? lvrApr(sig, r) : null, 0)} (daily closes) vs ${pc(lvrH, 0)} (hourly); net with the hourly σ at the same range ${pc(isNum(E?.feeApr) && isNum(lvrH) ? E.feeApr - lvrH - E.swapsC - E.gas : null, 0)}`);
   const w30 = t.s?.w?.['30d'];
   summary.push({ label: t.label, s: w30 ? { tier: t.s.feeTier, sigma: w30.sigma, r: w30.range, V: w30.inRangeUsd, F: isNum(w30.lpFeesUsd) && w30.days > 0 ? w30.lpFeesUsd / w30.days : null, vol: isNum(w30.volUsd) && w30.days > 0 ? w30.volUsd / w30.days : null, feeApr: w30.feeApr, lvr: w30.lvr, net: w30.net, tvl: t.s.tvlUsd ?? t.s.mapUsd, gem: w30.gem?.total } : null,
     i: { tier, keyFee: key.fee, hook: v4 ? (/^0x0{40}$/i.test(key.hooks) ? 'none' : hookFlags(key.hooks).join('+') || 'no bits') : 'v3', sigma: sig, r, V: Vr, F: Fday, vol: volTot / span, feeApr: E?.feeApr, lvr: E?.lvr, net: E?.net, netOwn: E?.netOwn, cf: cfApr, netCf, tvl: v4 ? tvlPos : tvlBal, gtVol: gtVol > 0 ? gtVol / Math.max(1, gtDays) : null, top3: lpTot > 0 ? top3 / lpTot : null, senders: senders.length, top1: known > 0 && senders[0] ? senders[0].vol / known : null } });
