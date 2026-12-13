@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-ux3yzYu4kKYxhGtt+Y3Gi6UJHDaD2GbdAyjxLS6aHN0='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-YV5o30tus3LU+phEm6WHJ1R7C/Z9Fe2ytxmXpJxxxmI='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
+<meta name="lps-live" content="https://assim-ls-api.kereslek.workers.dev/live/">
 <meta name="lps-inbox-key" content="2BstasoElqR8WNv+t+dB9qn10uZGd4j25nlykgFv0U4=">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2306080B'/><rect x='3.4' y='10.5' width='4.2' height='5' rx='.6' fill='%230E9F69'/><rect x='8.6' y='8' width='4.2' height='13.5' rx='.6' fill='%2312B477'/><rect x='13.8' y='8' width='4.4' height='19.5' rx='.6' fill='%2316C784'/><rect x='19.2' y='8' width='4.2' height='13.5' rx='.6' fill='%2312B477'/><rect x='24.4' y='10.5' width='4.2' height='5' rx='.6' fill='%230E9F69'/></svg>">
 <link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAAFHklEQVR4nOzcS28VZRzH8f/MnB4LtBSokYsUEgQEjW0XajEhEt2Y4MLExERjom9EX4ZuTVy4QwMxGkiIqEBxAZXQKm2hSZt4WqylFCttz1weh7hqw48wl9aBfj/paiY9Z+Y533OZmcxTq7duMuBBfAME4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIA1LNqic49nz9rZf8PZ1ea4tlFDdm46sTza8u2UK4YpX/wq7Wj47WDu30OzZadsncvej65OIXPyXDUyvXbazXP+gLevcGO7dYRm4xTCZmmt/+Gl+8YRUTBLW6VYm/t3Pjp+/4nW1eLbDs/PYNwYEdFsXxUGPZipag/fOPawd25AjuP+k/Bru31Xr3Nk9eMbdsVf3D1+pv9/rtrZZdupvpztZe3RedH7H5JauSyn2t1Pr2WWHBG4dXLnnxWX9bmxWW9hF0d61cWHibvcBvef2gVUzl4vCe2WyF3e/A95Yt2dFhJVn5UL5XSnal7Hi5qvebw1lx6RvRkjIe6FEk7v7TFbdW2/voOFqBRByQiAMScUAiDkjEAYk4IBEHJOKAlP8MqQu82vGeoLfL296R9RShi2I3ORddGE1+HDZowZuHgyPPeTs7sl6GdHGSjnBydTz87pqX92Rx/jhqxw61HO+2XNJd9bq21d/vW5q840ZuGR7E7+lqee8VyyV9u3q7t/q7tyYz80n/mOWS/2sl3XQrLDiy3yD4PXussCIjnP+Tw+ss41Jk5yaDUMrgFHmZilyVLeUyYvWuRVZIGYPj8j8IRyuQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkj543Az/1hhbuaeQShlcNzt/C9TgThGpqywZHjSICQjJQxOkRHOH0d4ejDqzz+vqkuS8MxQ8kvOm7HWg+TSWPj9NVfg3oLo5+Ho9KDlVeCmpiiJvrwYfX3Z277Zsk6nF8VJY85bDA0PFZ8aiM4M+rs6LOuUvXHibt21+SXP8is81eT8kpuftuyKbPS6kr6F3Nhf9n/gaAUScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IFUuDjd91wqL/7htayguY5uTxqxVTOXiCM+PujC2YqJz120NxT/8bsW4hWbUf9MqJghqdauUvxejgXG/q9Nre8rLOmNJ+jo1ZsMTl8NTAyuWB/u3148etDKEF0aSG38ue9Khhgsj7+k2v32DZeQWm/HI1NJnZ934jFVM4clbVoEbm1785IQ9VsJvrqR/9mThBykk4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSFWcgmE1xKNTVpL4t4atD+vlkyO5Ob10ruj8O6nm2aFkonKzrKwSr966ydaN+rsvB91d/pbM8++kkjsL8cB48+STNkPLQ6yvOJAJP0ghEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQB6V8AAAD//8aEH94AAAAGSURBVAMAowUmcQur3eAAAAAASUVORK5CYII=">
@@ -2568,7 +2569,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.8.7';
+const BUILD = 'v0.8.8';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -2626,7 +2627,15 @@ const QP = new URLSearchParams(location.search);
 const META = (document.querySelector('meta[name="lps-data"]') || {}).content || '';
 const OVERRIDE = LOCAL && QP.getAll('base').length > 0; // tests point the page at a local fixture folder
 const BASES = (OVERRIDE ? QP.getAll('base') : META.split(/\s+/)).filter(Boolean).map((b) => (b.endsWith('/') ? b : b + '/'));
-const LOCK_URLS = OVERRIDE ? BASES.map((b) => b + 'lock.json') : ['lock.json', ...BASES.map((b) => b + 'lock.json')];
+// v0.8.8: the second source, the Worker's live mirror on Cloudflare (docs/DATA.md "Primary lease and live data mirror"): the same
+// sealed files under /live/, so the page still loads while GitHub is down. A test points it at a local folder (?live=, local
+// only); a test page without one reads one source, as before.
+const LIVE_META = (document.querySelector('meta[name="lps-live"]') || {}).content || '';
+const LIVE_BASES = (OVERRIDE ? QP.getAll('live') : LIVE_META.split(/\s+/)).filter(Boolean).map((b) => (b.endsWith('/') ? b : b + '/'));
+// plain: the Worker refuses any query string (docs/DATA.md) and serves every file no-store, so its URLs carry no cache-buster
+const SRCS = [{ name: 'GitHub', bases: BASES }, { name: 'Cloudflare', bases: LIVE_BASES, plain: true }].filter((s) => s.bases.length);
+const busted = (src, u) => (src.plain ? u : u + '?t=' + Date.now());
+const LOCK_URLS = [...(OVERRIDE ? [] : [['lock.json', {}]]), ...SRCS.flatMap((s) => s.bases.map((b) => [b + 'lock.json', s]))];
 
 // ---------- formatting (missing is never zero: every formatter returns a dash for a non-number) ----------
 const dtf = (o) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, ...o });
@@ -3151,13 +3160,17 @@ async function getJson(url, sig = null) {
     throw e;
   } finally { clearTimeout(tm); }
 }
-// every base is read; the newest sealed copy wins (raw and Pages can lag each other)
-async function fetchEnv(file, sig = null) {
-  const res = await Promise.allSettled(BASES.map((b) => getJson(b + file + '?t=' + Date.now(), sig)));
+// ---------- v0.8.8 · two sources: GitHub and its Cloudflare copy, read at once ----------
+const SRC_GRACE = 3000; // once one source has answered (a file, or a plain 404), the others get this long more, then they're called off
+const isEnv = (x) => !!x && x.lock === 1 && isNum(x.t);
+// one source's copy of a file: the newest of its bases (raw and Pages can lag each other); rejects with notFound when every
+// base says 404
+async function srcGet(src, file, ok, sig = null, what = 'sealed') {
+  const res = await Promise.allSettled(src.bases.map((b) => getJson(busted(src, b + file), sig)));
   let best = null, err = null, all404 = res.length > 0;
   for (const r of res) {
-    if (r.status === 'fulfilled' && r.value && r.value.lock === 1 && isNum(r.value.t)) { if (!best || r.value.t > best.t) best = r.value; all404 = false; }
-    else if (r.status === 'fulfilled') { err = new Error('not a sealed file'); all404 = false; }
+    if (r.status === 'fulfilled' && ok(r.value)) { if (!best || (r.value.t || 0) > (best.t || 0)) best = r.value; all404 = false; }
+    else if (r.status === 'fulfilled') { err = new Error('not a ' + what + ' file'); all404 = false; }
     else { err = r.reason; if (r.reason.status !== 404) all404 = false; }
   }
   if (best) return best;
@@ -3165,11 +3178,82 @@ async function fetchEnv(file, sig = null) {
   e.notFound = all404;
   throw e;
 }
+// fn(source, signal) for every source at once; results in SRCS order, as Promise.allSettled gives them. Once one source has
+// answered (its file, or a 404: "there is none"), the rest get SRC_GRACE ms more and are then called off (a source that hangs never holds the page for
+// getJson's 15 s): a source called off reads as "timed out".
+function bySource(fn, sig = null) {
+  return new Promise((resolve) => {
+    const out = SRCS.map(() => null), acs = SRCS.map(() => new AbortController());
+    let left = SRCS.length, tm = 0, over = false;
+    const finish = () => { if (over) return; over = true; clearTimeout(tm); resolve(out); };
+    if (sig) { const off = () => acs.forEach((a) => a.abort()); if (sig.aborted) off(); else sig.addEventListener('abort', off, { once: true }); }
+    if (!left) { finish(); return; }
+    SRCS.forEach((s, i) => {
+      Promise.resolve().then(() => fn(s, acs[i].signal)).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason })).then((r) => {
+        if (over) return;
+        out[i] = r;
+        if (--left === 0) { finish(); return; }
+        if ((r.status === 'fulfilled' || r.reason.notFound) && !tm) tm = setTimeout(() => {
+          out.forEach((x, j) => { if (!x) { const e = new Error('timed out'); e.late = true; out[j] = { status: 'rejected', reason: e }; acs[j].abort(); } });
+          finish();
+        }, SRC_GRACE);
+      });
+    });
+  });
+}
+// the newest copy of one file across the sources: { v, src } (src: its index in SRCS; GitHub on a tie), or rejects
+// (notFound: every source that answered says 404)
+async function newestOf(file, ok, sig = null, what = 'sealed') {
+  const res = await bySource((s, g) => srcGet(s, file, ok, g, what), sig);
+  let best = null, at = -1, err = null, all404 = res.length > 0;
+  res.forEach((r, i) => {
+    if (r.status === 'fulfilled') { if (!best || (r.value.t || 0) > (best.t || 0)) { best = r.value; at = i; } all404 = false; }
+    else { err = r.reason; if (!r.reason.notFound) all404 = false; }
+  });
+  if (best) return { v: best, src: at };
+  const e = new Error((err && err.message) || 'no data source');
+  e.notFound = all404;
+  throw e;
+}
+async function fetchEnv(file, sig = null) { return (await newestOf(file, isEnv, sig)).v; }
+// One pass from the two sources, never halves of two. Each source's set is read at once (bySource); its live.json's t is the
+// pass, and owner.json is written in the same pass (the same t). A set is whole when it holds every file asked for (a file no
+// source has counts as held) and its owner.json, when asked for, is of its own pass. A whole set beats a newer half (a copy
+// caught mid-upload); then the newer pass wins, GitHub on a tie. The chosen source's files are taken as they are; only a file
+// it could not give comes from another source (owner.json only of the same pass). With no live.json anywhere, the first
+// source's error stands for every file (the stale badge). Returns { got: [as Promise.allSettled, per name], src: the source's name }.
+async function readPass(names, sig = null) {
+  const files = names.map((f) => f + '.json'), oi = names.indexOf('owner');
+  const sets = await bySource(async (s, g) => {
+    const got = await Promise.allSettled(files.map((f) => srcGet(s, f, isEnv, g)));
+    if (got[0].status === 'rejected') throw got[0].reason; // no live.json here: no pass to give
+    return got;
+  }, sig);
+  const ok = sets.map((r, i) => ({ i, got: r && r.status === 'fulfilled' ? r.value : null })).filter((x) => x.got);
+  if (!ok.length) { const r = sets.find((x) => x && x.status === 'rejected'), e = (r && r.reason) || new Error('no data source'); return { got: files.map(() => ({ status: 'rejected', reason: e })), src: null }; }
+  const held = files.map((_, k) => ok.some((x) => x.got[k].status === 'fulfilled'));
+  const samePass = (r, t) => r.status === 'fulfilled' && (r.value.t === t);
+  for (const x of ok) {
+    x.t = x.got[0].value.t;
+    x.whole = x.got.every((r, k) => r.status === 'fulfilled' || (r.reason.notFound && !held[k])) && (oi < 0 || x.got[oi].status !== 'fulfilled' || samePass(x.got[oi], x.t));
+  }
+  ok.sort((a, b) => (b.whole - a.whole) || (b.t - a.t) || (a.i - b.i));
+  const w = ok[0];
+  const got = w.got.map((r, k) => {
+    if (r.status === 'fulfilled' && (k !== oi || samePass(r, w.t))) return r;
+    const alt = ok.filter((x) => x !== w).map((x) => x.got[k]).filter((q) => q.status === 'fulfilled' && (k !== oi || samePass(q, w.t))).sort((a, b) => b.value.t - a.value.t)[0];
+    if (alt) return alt;
+    const e = new Error(r.status === 'rejected' ? r.reason.message : 'of another pass');
+    e.notFound = ok.every((x) => x.got[k].status === 'rejected' && x.got[k].reason.notFound);
+    return { status: 'rejected', reason: e };
+  });
+  return { got, src: SRCS[w.i].name };
+}
 async function getLock() {
   let last = null;
-  for (const u of LOCK_URLS) {
+  for (const [u, src] of LOCK_URLS) {
     try {
-      const l = await getJson(u + '?t=' + Date.now());
+      const l = await getJson(busted(src, u));
       if (l && typeof l.salt === 'string' && isNum(l.iter) && l.check) return l;
       last = new Error('not a lock file');
     } catch (e) { last = e; }
@@ -3187,23 +3271,23 @@ async function refresh() {
     // v0.7.0: the keys first (keys.json; before the loop's first run on key slots there is none and the owner key opens all)
     if ((await resolveKeys(ac.signal)) === 'ended') { await guestEnded(); return; }
     const own = isOwner() && S.keys ? ['owner', 'guests'] : []; // the owner's own files: never fetched for a guest or a member
-    const got = await Promise.allSettled([...FILES, ...own].map((f) => fetchEnv(f + '.json', ac.signal)));
+    const pass = await readPass([...FILES, ...own], ac.signal), got = pass.got; // v0.8.8: GitHub and Cloudflare, one whole pass
     if (got[0].status === 'rejected') { const e = got[0].reason; e.kind = 'fetch'; throw e; }
     let changed = false;
     const env = got[0].value;
-    if (!S.live || env.t !== S.t.live) {
+    if (!S.live || env.t > S.t.live) { // v0.8.8: a newer pass only (a source a pass behind never takes the page back)
       let live;
       try { live = JSON.parse(await openMarket(env)); } catch (e) {
         const k = new Error('the data doesn’t open with this device’s key: it was sealed under a different passphrase'); k.kind = 'key'; throw k;
       }
       if (!live || live.v !== 1 || !Array.isArray(live.pools)) { const k = new Error('the data has an unexpected shape'); k.kind = 'shape'; throw k; }
-      S.live = live; S.t.live = env.t; changed = true;
+      S.live = live; S.t.live = env.t; S.src = pass.src; changed = true;
     }
     for (const [i, name] of [[1, 'hist'], [2, 'bt']]) {
       const r = got[i];
       S.sideErr[name] = null;
       if (r.status === 'fulfilled') {
-        if (r.value.t !== S.t[name] || !S[name]) {
+        if (r.value.t > S.t[name] || !S[name]) {
           try { S[name] = JSON.parse(await openMarket(r.value)); S.t[name] = r.value.t; S.missing[name] = false; changed = true; }
           catch (e) { S.sideErr[name] = 'doesn’t open with this key'; }
         }
@@ -3213,7 +3297,7 @@ async function refresh() {
     }
     for (const [i, name] of [[3, 'own'], [4, 'gl']]) { // owner.json (the settings) and guests.json (the access list), private key
       const r = got[i];
-      if (!r || r.status !== 'fulfilled' || (r.value.t === S.t[name] && S[name])) continue;
+      if (!r || r.status !== 'fulfilled' || (S[name] && !(r.value.t > S.t[name]))) continue;
       try { S[name] = JSON.parse(await openWith(r.value, S.pks)); S.t[name] = r.value.t; changed = true; } catch (e) { /* shown once they open */ }
     }
     if (S.own && isOwner()) mergeOwner(S.live, S.own);
@@ -3497,8 +3581,9 @@ function renderFresh() {
   else { cls = 'stale'; txt = `${fw('STALE')}${at}${ageTxt(age)} old`; }
   if (el.className !== 'badge ' + cls) el.className = 'badge ' + cls;
   if (tx.innerHTML !== txt) tx.innerHTML = txt;
-  el.title = 'Scanner pass ' + full(t);
-  el.setAttribute('aria-label', `${{ fresh: 'Fresh', late: 'Late', stale: 'Stale' }[cls]} data: scanner pass ${hm(t)}`);
+  const via = S.live && S.src ? S.src : ''; // v0.8.8: the source this pass came from (GitHub or its Cloudflare copy)
+  el.title = 'Scanner pass ' + full(t) + (via ? ' · via ' + via : '');
+  el.setAttribute('aria-label', `${{ fresh: 'Fresh', late: 'Late', stale: 'Stale' }[cls]} data: scanner pass ${hm(t)}${via ? ', via ' + via : ''}`);
 }
 function renderBanner() {
   const b = $('#banner');
@@ -8479,17 +8564,8 @@ const sameKeys = (a, b) => !!a && !!b && a.t === b.t && a.mk.ct === b.mk.ct && a
 const cleanName = (s) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f-\x9f]|\u2028|\u2029/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
 const LOCK_SVG = '<svg viewBox="0 0 10 10" aria-hidden="true"><rect x="2" y="4.4" width="6" height="4.4" rx="1" fill="currentColor"/><path d="M3.4 4.6V3.4a1.6 1.6 0 0 1 3.2 0v1.2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>';
 // the newest copy of a readable file of every source; null when every source says there is none
-async function getNewest(file, ok, sig = null) {
-  const res = await Promise.allSettled(BASES.map((b) => getJson(b + file + '?t=' + Date.now(), sig)));
-  let best = null, all404 = res.length > 0, err = null;
-  for (const r of res) {
-    if (r.status === 'fulfilled' && ok(r.value)) { if (!best || (r.value.t || 0) > (best.t || 0)) best = r.value; all404 = false; }
-    else if (r.status === 'fulfilled') { all404 = false; err = new Error('not a ' + file + ' file'); }
-    else { err = r.reason; if (r.reason.status !== 404) all404 = false; }
-  }
-  if (best) return best;
-  if (all404) return null;
-  throw err || new Error('no ' + file);
+async function getNewest(file, ok, sig = null) { // v0.8.8: across both sources (newestOf)
+  try { return (await newestOf(file, ok, sig, file)).v; } catch (e) { if (e.notFound) return null; throw e; }
 }
 const getKeys = (sig) => getNewest('keys.json', isKeys, sig);
 async function openSlot(slot, key, kind) {
@@ -9698,7 +9774,7 @@ const XG = {
     how: 'The ring runs from the pass on screen to the next one the scanner expects; the time beside it counts down (“due now” once due, “late” in amber 5 minutes after). A tap reads the three sealed files again; the page also checks by itself every minute.',
     valueLine: (el) => xTip(el) },
   fresh: { title: 'Data age', meaning: 'How old the scanner pass on screen is.',
-    how: 'Fresh under 15 minutes, late under an hour, stale after that. “Refresh failed”: the newest pass couldn’t be read, so the last good one is shown, marked stale.', valueLine: (el) => xJoin(xText(el), xAsOf()) },
+    how: 'Fresh under 15 minutes, late under an hour, stale after that. “Refresh failed”: the newest pass couldn’t be read, so the last good one is shown, marked stale. The page reads GitHub and its Cloudflare copy at once and shows the newer whole pass; “via” says which one.', valueLine: (el) => xJoin(xText(el), xAsOf(), S.live && S.src ? 'via ' + S.src : '') },
   sealed: { title: 'Sealed', meaning: 'Every data file is encrypted, so only a browser holding the key from your passphrase can read it.',
     how: 'AES-256-GCM, with the key derived from the passphrase by PBKDF2-SHA256. This browser keeps the key, which can’t be read back out, until you sign out on this device.' },
   gas: { title: 'Gas', meaning: 'What Ethereum charges to run a transaction now; opening or re-centring a position pays it.',

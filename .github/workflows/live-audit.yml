@@ -2,6 +2,7 @@ name: live-audit
 # Audits the LIVE dashboard after each Pages deploy, daily, and on demand: waits until the newest page
 # is served, unlocks it with the real passphrase, clicks every visible control and locks it again, in
 # WebKit as an iPhone 15 and in Chromium at 1440×900.
+# A dispatch with host=cloudflare audits the Cloudflare Pages mirror (mirror.yml) instead: the same page, the same walk.
 # PRIVACY: the unlocked page shows the owner's data. The log prints pass/fail, counts, control kinds and
 # timings only; no screenshots, no artifacts, no page text.
 on:
@@ -11,6 +12,11 @@ on:
         description: 'yes = only the links check: every link on the unlocked page, each external one fetched (counts per host only)'
         required: false
         default: ''
+      host:
+        description: 'Which copy to audit: github (GitHub Pages) or cloudflare (the Cloudflare Pages mirror, mirror.yml)'
+        type: choice
+        options: [github, cloudflare]
+        default: github
   workflow_run:
     workflows: [pages]
     types: [completed]
@@ -23,6 +29,8 @@ concurrency:
   cancel-in-progress: false
 env:
   PAGES_BRANCH: claude/ecstatic-dirac-wkrqja # the branch the pages workflow deploys from
+  # the page's address on each host: the unguessable folder is pages.yml's SLUG (scheduled and after-deploy runs: GitHub)
+  PAGE_URL: ${{ inputs.host == 'cloudflare' && 'https://assim-ls.pages.dev/442edd62612a5a84cc58/' || 'https://kereslek.github.io/assim-LS/442edd62612a5a84cc58/' }}
 jobs:
   audit:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
@@ -48,10 +56,10 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
-        run: node tools/live-audit.mjs --profile all --wait 300
+        run: node tools/live-audit.mjs --profile all --wait 300 --url "$PAGE_URL"
       - name: Links (v0.8.7, on dispatch with links=yes; counts per host only, never a URL)
         if: inputs.links == 'yes'
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
-        run: node tools/live-audit.mjs --links --wait 300
+        run: node tools/live-audit.mjs --links --wait 300 --url "$PAGE_URL"

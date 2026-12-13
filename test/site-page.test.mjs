@@ -101,3 +101,13 @@ test('chain colours and marks live in one map (CHAINS), each colour written once
   for (const c of ['#8A9EF5', '#2F6BFF', '#F0B90B', '#28A0F0']) assert.equal(html.split(c).length - 1, 1, `${c} appears once, in CHAINS`);
   assert.match(src, /const CHAIN_UNKNOWN = '#6B7684'/);
 });
+
+test('v0.8.8: the second data source is the Worker\'s /live/ copy, on the host the CSP already allows', (t) => {
+  const live = (/<meta name="lps-live" content="([^"]*)">/.exec(html) || [])[1];
+  if (live === undefined) { t.skip('a page from before v0.8.8 reads one source'); return; }
+  const ar = (/const AR_API = '([^']+)'/.exec(html) || [])[1];
+  assert.equal(live, ar + '/live/', 'the Worker\'s live mirror');
+  assert.ok(csp.includes(`connect-src 'self' https://raw.githubusercontent.com ${ar};`), 'the CSP lets the page read it');
+  assert.match(scripts[0], /const SRCS = \[\{ name: 'GitHub', bases: BASES \}, \{ name: 'Cloudflare', bases: LIVE_BASES, plain: true \}\]/);
+  assert.match(scripts[0], /const busted = \(src, u\) => \(src\.plain \? u : u \+ '\?t=' \+ Date\.now\(\)\);/, 'the Worker refuses a query string: no cache-buster for it');
+});

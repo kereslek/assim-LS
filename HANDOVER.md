@@ -5,7 +5,7 @@ restore it from backups alone, for example if the GitHub account were locked wit
 public) and is also copied off-site with every backup. It holds **no secrets and no personal data**: secrets are named,
 never shown. Where something is not recorded in the repo, it says **unknown — ask the owner**.
 
-Written 12 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
+Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
 services, secret names, how to restore, or the rules (CLAUDE.md, "Handover file").
 
 ## 1. What it is, status, date
@@ -18,7 +18,8 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | Part | State on 12 Dec 2026 |
 |---|---|
 | Scanner loop | Live, 24/7 as chained GitHub Actions jobs (`loop.yml`), code pinned by `loop/PIN` |
-| Dashboard | Live on GitHub Pages, page build `v0.8.5` (`site/app/index.html`); candidate `v0.8.6` in `tools/candidate/index.html`, not deployed |
+| Dashboard | Live on GitHub Pages, page build `v0.8.7` (`site/app/index.html`); candidate `v0.8.8` in `tools/candidate/index.html` (reads GitHub and the Worker's `/live/` copy at once), not deployed |
+| Cloudflare Pages mirror | **Built, not yet run** (13 Dec 2026): `mirror.yml` deploys the same site to the Pages project `assim-ls` (`assim-ls.pages.dev`) after every Pages deploy; waits for the owner to add "Cloudflare Pages: Edit" to `CF_API_TOKEN` (section 3) |
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
 | Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy |
 | Off-site copies | Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026): the full copy daily, and the sealed data refreshed after every later backup, so data in R2 is at most about 2 h old (none 00:30–03:30 UTC); pulled nightly into the owner's vault, so data there is under about 24 h old |
@@ -61,8 +62,9 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `restore.yml` | dispatch only (`stamp`, `confirm`, `dry_run`) | Replaces the `data` branch from one backup; real run needs `RESTORE <stamp>` |
 | `offsite.yml` | after every successful backup, about every 2 h (`workflow_run` for backups started by hand or cron; `backup.yml` dispatches it itself for the loop's backups, since GitHub fires no `workflow_run` for a run its job token started); cron fallbacks 00:23 and 03:41 UTC; dispatch (`mode` run/probe, `force`); no run starts 00:30–03:30 UTC (the vault's pull) | `scripts/offsite.mjs`: the day's first run uploads the code bundle (+ a weekly one on Sundays, 4 kept), the newest sealed data copy, a fresh sealed D1 copy (with its keys.json and lock), this file and a manifest to R2; later runs that day replace only `data/latest/` with a newer backup and rewrite the manifest (each checked: read back, sizes, SHA-256); rclone is the pinned official release (v1.68.2), since Ubuntu's 1.60 package cannot upload to R2 (501 NotImplemented) |
 | `pages.yml` | push to `site/**` or itself; dispatch | Builds and deploys the dashboard to GitHub Pages |
+| `mirror.yml` | after every successful `pages` run (`workflow_run`); dispatch | `scripts/mirror.mjs`: the same site (blank root, `robots.txt`, `<SLUG>/index.html`, `<SLUG>/lock.json`) plus `_headers` (`X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`) by direct upload (wrangler 4.40.0, pinned, through `npx`) to the Cloudflare Pages project `assim-ls`, made if missing; then checks every file's bytes and both headers on `assim-ls.pages.dev`. Log: yes/no, counts, sizes only |
 | `site.yml` | dispatch (`page`, `only`, `repeat`, `probe`, `audit`) | Browser tests on made-up fixtures: WebKit iPhone 15 + Chromium Pixel 7, 3D and 2D looks |
-| `live-audit.yml` | after deploys, cron `43 4 * * *`, dispatch | Unlocks the live page and clicks every control (pass/fail only) |
+| `live-audit.yml` | after deploys, cron `43 4 * * *`, dispatch (`links`, `host` github/cloudflare) | Unlocks the live page and clicks every control (pass/fail only); `host=cloudflare` audits the Pages mirror |
 | `site-check.yml` | cron `41 6 * * 1`; dispatch | Live site headers and TLS, pass/fail |
 | `pools.yml` | push to `scripts/pools.mjs`, `scripts/scan.mjs`, itself; dispatch | One full scan outside the loop (pool list + scan + publish) |
 | `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits) |
@@ -100,6 +102,15 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
   the `data` branch. Hosted at the account's `github.io` project site under that folder.
 - The page reads sealed data from `raw.githubusercontent.com/<owner>/assim-LS/data/` (its `<meta name="lps-data">`) and the
   archive API from the Worker host (both also in its CSP `connect-src`).
+- **Two data sources (from v0.8.8):** the page also reads the Worker's live copy of the same sealed files,
+  `https://assim-ls-api.<subdomain>.workers.dev/live/<name>` (its `<meta name="lps-live">`; docs/DATA.md "Primary lease and
+  live data mirror"), in parallel with GitHub. It shows the newer *whole* pass (a copy caught mid-upload never mixes in; a
+  source that fails or hangs is passed over after 3 s; both down = the stale badge). The freshness badge's label and hold
+  card say "via GitHub" or "via Cloudflare".
+- **Hosts:** GitHub Pages (`<account>.github.io/assim-LS/<SLUG>/`) and, once `mirror.yml` runs, the Cloudflare Pages mirror
+  `https://assim-ls.pages.dev/<SLUG>/` (same files plus `_headers`). If GitHub is down, open the mirror: the page loads its
+  lock file from its own folder and the data from the Worker. The Worker's CORS must allow the mirror's origin
+  `https://assim-ls.pages.dev` as well as the github.io one.
 - Release path: edit `tools/candidate/index.html` → test it with `site.yml` (`page=tools/candidate/index.html`) → copy to
   `site/app/index.html` → commit/push (the push triggers `pages.yml`) → `live-audit.yml`.
 
@@ -111,6 +122,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `assim-ls-api` | Worker on the account's `workers.dev` subdomain | Read-only API over D1: `/v1/meta`, `/v1/days`, `/v1/hours`, `/v1/find`; bearer tokens; CORS only for the dashboard origin |
 | `assim-ls-auth` | KV namespace | SHA-256 hashes of API tokens with role and end; its id recorded in D1 `meta` |
 | `assim-ls-backups` | R2 bucket (new, 12 Dec 2026) | Off-site copies (section 5) |
+| `assim-ls` | Pages project (made by `mirror.yml` on its first run; not yet run on 13 Dec 2026) | The dashboard's mirror at `assim-ls.pages.dev`: direct upload, production branch `main`, no Git connection, no custom domain |
 
 Worker bindings: `DB` (D1), `AUTH` (KV), `BUILD` (plain text, the commit). The Worker has no secrets. Its host is
 `assim-ls-api.<account subdomain>.workers.dev`.
@@ -139,7 +151,7 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `ETHERSCAN_KEY` | GitHub Actions secret | Etherscan API (`lib/etherscan.mjs`) | etherscan.io → API keys |
 | `CMC_API_KEY` | GitHub Actions secret (optional) | CoinMarketCap slugs for token links | pro.coinmarketcap.com dashboard |
 | `CF_ACCOUNT_ID` | GitHub Actions secret | Cloudflare account for D1/KV/Worker | Cloudflare dashboard (account home) |
-| `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain | Cloudflare → My Profile → API Tokens |
+| `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain; **Cloudflare Pages: Edit** for `mirror.yml` (not yet added on 13 Dec 2026) | Cloudflare → My Profile → API Tokens (edit the token, add Account → Cloudflare Pages → Edit) |
 | `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (used by `offsite.yml` since 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
 | `ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` | Owner's vault, `/etc/vault/secrets.env` | **Read-only** access for the vault's nightly pull and for restores | Cloudflare → R2 → Manage R2 API tokens (Object Read only, this bucket) |
 | `GITHUB_TOKEN` | Automatic per job | Dispatch, push to `data`/`backup`/`inbox`, issues | Automatic |
@@ -169,6 +181,7 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 | Promote loop code | edit `loop/PIN` to the full SHA of a tested commit, commit, push; the next loop run uses it |
 | Page deploy | copy `tools/candidate/index.html` → `site/app/index.html`, commit, push (triggers `pages.yml`), or `gh api -X POST repos/$R/actions/workflows/pages.yml/dispatches -f ref=$B`; then dispatch `live-audit.yml` |
 | Worker deploy / test | `worker.yml` with `inputs[mode]=deploy`, then `test`, then `sync`. Locally: `CF_ACCOUNT_ID=… CF_API_TOKEN=… node scripts/worker.mjs deploy` |
+| Pages mirror | runs by itself after each `pages` deploy; by hand `gh api -X POST repos/$R/actions/workflows/mirror.yml/dispatches -f ref=$B`; audit it with `live-audit.yml` `-f 'inputs[host]=cloudflare'`. Locally: `node scripts/mirror.mjs build <dir>`, then `npx wrangler@4.40.0 pages deploy <dir> --project-name assim-ls --branch main` |
 | D1 jobs | `d1.yml` with `inputs[mode]=check|setup|import|verify|audit|fix|restore-check|restore`. Locally: `node scripts/d1.mjs <mode>` (needs `CF_*`; `LOCK_PASSPHRASE` for import/verify/audit/fix/backup/restore) |
 | Backup now | `gh api -X POST repos/$R/actions/workflows/backup.yml/dispatches -f ref=$B` (also makes a D1 copy) |
 | Restore drill | `restore-drill.yml` dispatch |
@@ -229,7 +242,9 @@ WantedBy=timers.target
 
 7. Not portable as-is: `scripts/alarm.mjs` (GitHub issues), the watchdog mode of `loop.mjs` and the `restore.mjs --apply`
    loop check (both need `GITHUB_REPOSITORY` and the GitHub API; off GitHub the restore refuses — see 5a step 4).
-8. **Publishing the page elsewhere if Pages is gone:** any static host (e.g. Cloudflare Pages) serving the `pages.yml` layout
+8. **Publishing the page elsewhere if Pages is gone:** the Cloudflare Pages mirror (`mirror.yml`, section 2.4) already serves
+   it; to run it without GitHub Actions: `node scripts/mirror.mjs build <dir> --lock <lock.json>`, then wrangler as in the
+   table above. Otherwise any static host serving the `pages.yml` layout
    (blank `index.html`, `robots.txt`, `<SLUG>/index.html`, `<SLUG>/lock.json`). Then change, in one commit: the page's
    `<meta name="lps-data">` and CSP `connect-src` (where the `data` branch files are served: a raw-file URL of the new git
    host, or upload them to the static host after each pass), `ORIGIN` in `worker/api.mjs` (then redeploy the Worker),
@@ -289,7 +304,8 @@ adds about the size of the code bundle (~330 MB). Pruning old nights is the owne
 7. **Worker.** `worker.yml` mode `deploy` (or `node scripts/worker.mjs deploy`); the account needs a workers.dev subdomain
    (Cloudflare → Workers & Pages). Then `test` and `sync`. If the subdomain differs, update the Worker host in the page CSP,
    `lib/apitoken.mjs`, `tools/site-test.mjs` and the tests. **Check:** `test` passes; unauthenticated `/v1/meta` returns 401.
-8. **Page.** Enable Pages with source "GitHub Actions" (or a static host, 4.1 step 8); dispatch `pages.yml`.
+8. **Page.** Enable Pages with source "GitHub Actions" (or a static host, 4.1 step 8); dispatch `pages.yml` (its success starts
+   `mirror.yml`, the Cloudflare Pages copy; needs "Cloudflare Pages: Edit" on `CF_API_TOKEN`).
    **Check:** the page unlocks with the passphrase and shows the restored data's times; `live-audit.yml` and `site-check.yml` pass.
 9. **Loop.** Enable `loop` and `watchdog`; dispatch `loop` live (section 4), or start the systemd service.
    **Check:** within ~10 min a new pass appears (`live.json` time moves), `backup.yml` runs, and `restore-drill.yml` passes.

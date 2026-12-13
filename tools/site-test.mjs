@@ -34,6 +34,7 @@
 //                                                    lines (v0.8.5: History's day marker inside each plot only, never over a title, a button or another chart; on the day picked)
 //                                                    cover (v0.8.5: nothing sticky over a History chart as it scrolls; the legend reachable above the bottom bar)
 //                                                    cut (v0.8.7: no text cut to "…" without a way to read it: similar pools, History's day card, the replay's strip; Esc over More's note)
+//                                                    sources (v0.8.8: GitHub and its Cloudflare copy read at once: the newer whole pass, one down, one hanging, both down, a half copy)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
 //   node tools/site-test.mjs --repeat 3              run the chosen groups 3 times over (a timing fault shows up sooner)
@@ -76,7 +77,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -8332,10 +8333,104 @@ async function testCut(browser) {
     await t.ctx.close();
   }
 }
+// ---------- v0.8.8 · sources: GitHub and its Cloudflare copy (the Worker's /live/ mirror), read at once ----------
+// The page reads both (?base= stands for GitHub, ?live= for the Worker's /live/, local tests only) and shows the newer whole pass;
+// a source that is down or hangs is passed over without a word; with both down the last good pass stays, marked stale. A copy
+// caught mid-upload (the next pass's live.json there, its owner.json not yet) never mixes into a pass: the owner gets the
+// whole older pass, a guest (who reads no owner file) the newer one. The badge's label says where the pass came from.
+// /fxdown/ answers nothing (the connection fails at once); /fxhang/ never answers. Each check fails on v0.8.7.
+const SRC_LOOK = (p) => p.evaluate(() => { const b = document.querySelector('#fresh'); return { aria: b.getAttribute('aria-label') || '', cls: b.className, txt: document.querySelector('#fresh-t').textContent, banner: !document.querySelector('#banner').hidden, text: document.body.innerText }; });
+async function srcOpen(browser, base, live, o = {}) {
+  const t = await newPage(browser, o);
+  t.reqs = []; t.qs = [];
+  t.page.on('request', (r) => { const u = new URL(r.url()); t.reqs.push(u.pathname); if (/\.json$/.test(u.pathname)) t.qs.push([u.pathname, u.search]); });
+  await t.ctx.route((u) => u.pathname.startsWith('/fxdown/'), (r) => r.abort());
+  await t.ctx.route((u) => u.pathname.startsWith('/fxhang/'), () => {}); // never answers (the page's own timers call it off)
+  await t.page.goto(`${ORIGIN}/app/index.html?base=${base}${live ? '&live=' + live : ''}`);
+  await unlockWith(t.page, o.pass || FIXTURE_PASSPHRASE);
+  await waitApp(t.page);
+  return t;
+}
+async function srcRefresh(p, ms = 20000) { // one refresh to its end; its time in ms
+  const t0 = Date.now();
+  await p.evaluate((ms) => Promise.race([window.LPS.refresh(), new Promise((r) => setTimeout(r, ms))]), ms);
+  return Date.now() - t0;
+}
+async function testSources(browser) {
+  const half = path.join(FX, 'keyedhalf'); // keyed, caught mid-upload: the next pass's live.json (its readable t 5 min on), the old owner.json
+  if (!fs.existsSync(half)) {
+    fs.cpSync(path.join(FX, 'keyed'), half, { recursive: true });
+    const f = path.join(half, 'live.json'), e = JSON.parse(fs.readFileSync(f, 'utf8'));
+    e.t += 5 * 60e3; fs.writeFileSync(f, JSON.stringify(e));
+  }
+  const o = { phone: true }, ticket = `$${OWNER_TICKET.toLocaleString('en-US')}`;
+  const via = (s, name) => new RegExp(`, via ${name}$`).test(s.aria);
+  const run = async (name, fn) => { try { await fn(); } catch (e) { ok(`sources: ${name} ran to the end`, false, String(e.message).split('\n')[0].slice(0, 140)); } };
+  // 1. the newer pass wins, on either side; both sources are read
+  for (const [tag, gh, cf, want] of [['newer on Cloudflare', 'amber', 'default', 'Cloudflare'], ['newer on GitHub', 'default', 'amber', 'GitHub']]) {
+    await run(tag, async () => {
+      const t = await srcOpen(browser, `/fx/${gh}/`, `/fx/${cf}/`, o), s = await SRC_LOOK(t.page);
+      const both = ['amber', 'default'].every((c) => t.reqs.includes(`/fx/${c}/live.json`));
+      ok(`sources: ${tag} → the newer pass shows (FRESH), via ${want}, both sources read`, /fresh/.test(s.cls) && /^FRESH/.test(s.txt) && via(s, want) && both && !s.banner, `${s.txt} | ${s.aria} | both ${both}`);
+      // the Worker refuses any query string (docs/DATA.md): its URLs carry none; GitHub's keep the cache-buster
+      const cfq = t.qs.filter(([u]) => u.startsWith(`/fx/${cf}/`)), ghq = t.qs.filter(([u]) => u.startsWith(`/fx/${gh}/`));
+      ok(`sources: ${tag} → Cloudflare's URLs carry no query (${cfq.length} reads), GitHub's carry ?t= (${ghq.length} reads)`, cfq.length >= 3 && cfq.every(([, q]) => q === '') && ghq.length >= 3 && ghq.every(([, q]) => /^\?t=\d+$/.test(q)), JSON.stringify(cfq.find(([, q]) => q) || ghq.find(([, q]) => !q) || []));
+      ok(`sources: ${tag} → no page errors`, t.errors.length === 0, t.errors[0]);
+      await t.ctx.close();
+    });
+  }
+  // 2. one source down: the other serves the whole pass silently (the owner's keys, lock and own files included)
+  for (const [tag, gh, cf, want] of [['GitHub down', '/fxdown/keyed/', '/fx/keyed/', 'Cloudflare'], ['Cloudflare down', '/fx/keyed/', '/fxdown/keyed/', 'GitHub']]) {
+    await run(tag, async () => {
+      const t = await srcOpen(browser, gh, cf, o), s = await SRC_LOOK(t.page);
+      ok(`sources: ${tag} → the owner unlocks and sees the pass (FRESH, own ticket), via ${want}, no banner`, /^FRESH/.test(s.txt) && via(s, want) && !s.banner && s.text.includes(ticket), `${s.txt} | ${s.aria} | banner ${s.banner} | ticket ${s.text.includes(ticket)}`);
+      ok(`sources: ${tag} → no page errors`, t.errors.length === 0, t.errors[0]);
+      await t.ctx.close();
+    });
+  }
+  // 3. one source hangs on a refresh: the other's answer ends it within seconds; a source a pass behind never takes the page back
+  await run('GitHub hangs', async () => {
+    const t = await srcOpen(browser, '/fx/default/', '/fx/amber/', o), p = t.page;
+    await p.route('**/fx/default/**', () => {});
+    const ms = await srcRefresh(p), s = await SRC_LOOK(p);
+    ok(`sources: GitHub hangs on a refresh → done in ${(ms / 1000).toFixed(1)} s (under 9 s, not the 15 s timeout), no failure, still the newer pass via GitHub`, ms < 9000 && !s.banner && /^FRESH/.test(s.txt) && via(s, 'GitHub'), `${ms} ms | ${s.txt} | ${s.aria} | banner ${s.banner}`);
+    await p.unroute('**/fx/default/**');
+    ok('sources: GitHub hangs → no page errors', t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  });
+  // 4. both down: the last good pass stays, marked stale; back up: the banner clears
+  await run('both down', async () => {
+    const t = await srcOpen(browser, '/fx/default/', '/fx/amber/', o), p = t.page, h2 = await p.textContent('#best h2');
+    await p.route('**/fx/default/**', (r) => r.abort()); await p.route('**/fx/amber/**', (r) => r.abort());
+    await srcRefresh(p);
+    const a = await SRC_LOOK(p);
+    await p.unroute('**/fx/default/**'); await p.unroute('**/fx/amber/**');
+    await srcRefresh(p);
+    const b = await SRC_LOOK(p);
+    ok('sources: both down → the last good pass stays, STALE · REFRESH FAILED with the banner; back up → FRESH via GitHub, banner gone', a.banner && /REFRESH FAILED/.test(a.txt) && /stale/.test(a.cls) && (await p.textContent('#best h2')) === h2 && !b.banner && /^FRESH/.test(b.txt) && via(b, 'GitHub'), `${a.txt} → ${b.txt} | ${b.aria}`);
+    ok('sources: both down → no page errors', t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  });
+  // 5. a copy caught mid-upload never mixes into a pass: the owner gets the whole pass, whichever side it is on
+  for (const [tag, gh, cf, want] of [['half on Cloudflare', 'keyed', 'keyedhalf', 'GitHub'], ['half on GitHub', 'keyedhalf', 'keyed', 'Cloudflare']]) {
+    await run(tag, async () => {
+      const t = await srcOpen(browser, `/fx/${gh}/`, `/fx/${cf}/`, o), s = await SRC_LOOK(t.page);
+      ok(`sources: ${tag} (the next live.json, the old owner.json) → the owner gets the whole pass via ${want}, own ticket shown`, via(s, want) && s.text.includes(ticket) && /^FRESH/.test(s.txt), `${s.aria} | ticket ${s.text.includes(ticket)}`);
+      ok(`sources: ${tag} → no page errors`, t.errors.length === 0, t.errors[0]);
+      await t.ctx.close();
+    });
+  }
+  await run('guest and the half copy', async () => { // a guest reads no owner file: the newer pass is whole for a guest
+    const t = await srcOpen(browser, '/fx/keyed/', '/fx/keyedhalf/', { ...o, pass: SHARED_PASS }), s = await SRC_LOOK(t.page);
+    ok('sources: a guest with the half copy on Cloudflare → the newer pass via Cloudflare (a guest reads no owner file), never the owner\'s ticket', via(s, 'Cloudflare') && !s.text.includes(ticket) && !t.reqs.some((r) => /\/(owner|guests)\.json$/.test(r)), `${s.aria}`);
+    ok('sources: guest → no page errors', t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  });
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
-const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {

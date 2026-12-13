@@ -1,0 +1,82 @@
+name: mirror
+# The dashboard's Cloudflare Pages mirror (HANDOVER.md "Cloudflare Pages mirror"; scripts/mirror.mjs): after every successful
+# pages deploy, and on dispatch, the same site (the blank root page, robots.txt, the page in its unguessable folder, the
+# lock file) plus a _headers file (X-Robots-Tag noindex, Referrer-Policy no-referrer) goes by direct upload to the Pages
+# project assim-ls, so the dashboard stays reachable while GitHub is down. Its data then comes from the Worker's /live/
+# copy: the page reads GitHub and Cloudflare at once (v0.8.8).
+# Needs CF_ACCOUNT_ID and CF_API_TOKEN, the token with "Cloudflare Pages: Edit". Only the Pages project assim-ls is ever
+# made, read or deployed: the account holds another project's resources, which nothing here names.
+# The public log shows yes/no, counts and sizes: never the account, a deployment id or host, or wrangler's own output
+# (kept in a file that is never printed or uploaded).
+on:
+  workflow_run:
+    workflows: [pages]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+env:
+  PROJECT: assim-ls
+  PAGES_BRANCH: claude/ecstatic-dirac-wkrqja # the branch the pages workflow deploys from
+jobs:
+  mirror:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'claude/ecstatic-dirac-wkrqja')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # the commit pages just deployed, or the newest commit of the deployed branch
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || env.PAGES_BRANCH }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Mirror and page checks first (the guard, the folder, headers, CSP hash)
+        run: node --test test/mirror.test.mjs test/site-page.test.mjs
+      - name: Build the mirror's folder (what pages publishes, plus _headers)
+        run: |
+          set -euo pipefail
+          # the lock file ships with the page when the data branch has one (salt, rounds, sealed check string only)
+          if git fetch -q --depth=1 origin data 2>/dev/null && git show FETCH_HEAD:lock.json > "$RUNNER_TEMP/lock.json" 2>/dev/null; then
+            node scripts/mirror.mjs build "$RUNNER_TEMP/mirror" --lock "$RUNNER_TEMP/lock.json"
+          else
+            node scripts/mirror.mjs build "$RUNNER_TEMP/mirror"
+          fi
+      - name: The Pages project (made if missing)
+        id: project
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set +x
+          node scripts/mirror.mjs guard "$PROJECT"
+          rc=0; node scripts/mirror.mjs project --host-file "$RUNNER_TEMP/host" || rc=$?
+          # until the owner adds "Cloudflare Pages: Edit" to the token, a run after a pages deploy is skipped quietly; a dispatch fails
+          if [ "$rc" = 3 ] && [ "$EVENT" = workflow_run ]; then echo "mirror: skipped (the token has no Cloudflare Pages: Edit yet)"; echo "skip=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
+          exit "$rc"
+      - name: Deploy (direct upload; wrangler's output stays in a file)
+        if: steps.project.outputs.skip != 'yes'
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set +x
+          node scripts/mirror.mjs guard "$PROJECT"
+          mkdir -p "$RUNNER_TEMP/wr" && cd "$RUNNER_TEMP/wr" # outside the repo: never npm install in it
+          if CLOUDFLARE_API_TOKEN="$CF_API_TOKEN" CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID" WRANGLER_SEND_METRICS=false CI=true npx --yes wrangler@4.40.0 pages deploy "$RUNNER_TEMP/mirror" --project-name "$PROJECT" --branch main --commit-hash "$SHA" --commit-message "dashboard mirror" --commit-dirty=true > "$RUNNER_TEMP/wrangler.log" 2>&1; then
+            echo "deployed: yes"
+          else
+            # a category word only (fixed list), never wrangler's text
+            why=$(grep -oiE 'authentication|unauthorized|permission|not found|rate limit|timed out|too large' "$RUNNER_TEMP/wrangler.log" | head -1 | tr 'A-Z ' 'a-z_' || true)
+            echo "deployed: no (${why:-error})"
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/wrangler.log"
+      - name: Check the deployed copy (every file's bytes, the two headers; yes/no)
+        if: steps.project.outputs.skip != 'yes'
+        run: node scripts/mirror.mjs check "$RUNNER_TEMP/mirror" --host-file "$RUNNER_TEMP/host"
