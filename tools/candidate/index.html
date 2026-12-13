@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-QuHxc5hmDilZMzn/JWnkv52MlnEhg30WtmsK3UanW98='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-fPqi7LagigfTsXTCn5wHU5w0yGMau1TF2U6l/ltt044='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -10447,7 +10447,7 @@ function slpData(p) {
   const w30 = W(p, '30d'), own = slpSig(px, L.t - 30 * D, L.t + H, 5);
   const sig0 = w30 && isNum(w30.sigma) && w30.sigma >= 0 ? w30.sigma : own;
   const d = {
-    p, map, fr: map ? frLayer(p.shape) : null, first, n, f, src, tv, tvNow, px, F, Fn: rd.length, Fof: n - k0, young,
+    p, map, fr: map ? frLayer(p.shape) : null, first, n, f, src, tv, tvNow, px, F, Fn: rd.length, Fof: n - k0, young, age: ageDays(p),
     sig: young ? null : sig0, sigSrc: w30 && isNum(w30.sigma) ? 'the 30D window' : 'its daily prices', gas: slpGas(p),
     swapRate: isNum(p.feeTier) && p.feeTier >= 0 ? 0.5 * (Math.min(p.feeTier, 0.003) + 0.0005) : null, wins: {},
   };
@@ -10543,7 +10543,8 @@ function slpVerdict(p, e) {
   const d = slpData(p), X = SLP.amt, days = SLP.days, pt = e.pt, wl = slpWl(e.wi, true).replace('Full range', 'full range'), nm = chainOf(p.chain).name;
   const uv = p.verified === false ? 'Unverified pool: its fees can’t be checked against its swaps · ' : '';
   if (!d.map) return { c: 'warn', t: 'Can’t judge: the liquidity map wasn’t read', s: uv + 'Your share of the fees comes from the map, so the fees and the net are —.' };
-  if (d.young) return { c: 'warn', t: `Too new to judge — ${d.n} day${d.n === 1 ? '' : 's'} of data`, s: uv + `Needs ${SLP_MIN_DAYS} days or more: σ (for LVR, time in range and re-centres) and the band come from the pool’s own history.` };
+  if (d.young && !d.n) return { c: 'warn', t: 'Not enough data to judge: no fee days read', s: uv + (S.hist ? 'History holds no fee days for this pool yet: the fees a day, σ and the band come from them.' : 'The history file isn’t loaded: the fees a day, σ and the band come from it.') };
+  if (d.young) return { c: 'warn', t: isNum(d.age) && d.age >= SLP_MIN_DAYS ? `Not enough history to judge — ${d.n} day${d.n === 1 ? '' : 's'} read` : `Too new to judge — ${d.n} day${d.n === 1 ? '' : 's'} of data`, s: uv + `Needs ${SLP_MIN_DAYS} days or more: σ (for LVR, time in range and re-centres) and the band come from the pool’s own history.` };
   const miss = [!isNum(d.F) && `fees a day (${d.Fn} of the last ${d.Fof} days read)`, !isNum(d.sig) && 'σ (volatility)', !isNum(d.gas.usd) && `${nm} gas`, !isNum(pt.swaps) && 'the fee tier', !isNum(pt.share) && 'the map around the price'].filter(Boolean);
   if (miss.length || !isNum(pt.net)) return { c: 'warn', t: 'Not enough data to judge', s: uv + (miss.length ? `${miss.join(', ')} not read: shown as —.` : 'A part of the sum is not read: shown as —.') };
   const be = slpBreak(p, e.wi), k = (c) => (uv && c === 'ok' ? 'warn' : c);

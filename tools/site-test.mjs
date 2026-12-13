@@ -8563,6 +8563,10 @@ async function testSim(browser) {
     ok(`sim: ★ BEST marks the highest expected net above $0, once (${top ? top.w + ' ' + top.net : 'none pays'}); its head says "Best: …"`, C.open && (top ? C.flags === 1 && C.cols.find((c) => c.best) === top && top.cellBest && /^Best: /.test(C.head) : C.flags === 0), JSON.stringify(C.cols));
     ok(`sim: like with like: the compare's ±10% net = the card's at ±10% (${(C.cols || [])[1] && C.cols[1].net} vs ${card10})`, C.open && !!C.cols[1] && C.cols[1].net === card10);
     if (SHOTS) { await simShow(p, '#slp-cmp'); await snap(p, 'sim-phone-compare'); }
+    await simSet(p, 'amt', '25000'); await sleep(150); C = await p.evaluate(SIM_CMP);
+    const top25 = C.open ? C.cols.filter((c) => c.net != null && c.net > 0).sort((x, y) => y.net - x.net)[0] : null;
+    ok(`sim: at $25,000 ★ BEST moves to the highest net, not the first row (${top25 ? top25.w + ' ' + top25.net : 'none'}; ±5% ${C.open && C.cols[0] ? C.cols[0].net : '—'})`, C.open && !!top25 && top25 !== C.cols[0] && C.flags === 1 && top25.best, JSON.stringify(C.cols));
+    await simSet(p, 'amt', '1000'); await sleep(120);
     const wasOpen = C.open; await p.click('#slp-cmpb', { timeout: 3000 }).catch(() => {}); await sleep(150);
     ok('sim: a second press folds it again', wasOpen && !(await p.evaluate(SIM_LOOK)).cmpOpen);
     // every figure explains itself: a hold-to-explain key on each, and each card says what, how and this value
@@ -8596,6 +8600,12 @@ async function testSim(browser) {
     await simPool(p, 'MIRRA'); await simSet(p, 'days', '90'); await sleep(150); L = await p.evaluate(SIM_LOOK);
     ok(`sim: an 18-day pool held 90 days → its band "—": needs 8 past 90-day windows, says how many it has ("${L && L.band}")`, !L.none && /^Band p10–p90: — · needs 8 past 90-day windows or more \(this pool has [0-7]\)$/.test(L.band) && !/^Too new/.test(L.v), L && L.band);
     await simSet(p, 'days', '30'); await p.click('#sheet-close', { timeout: 3000 }).catch(() => {}); await sleep(250);
+    await simPool(p, 'UNI/WETH'); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: an old pool with no fee days in History → "Not enough data to judge: no fee days read", never "too new" ("${L.v}")`, !L.none && L.v === 'Not enough data to judge: no fee days read' && L.net.big === '—' && L.fees.big === '—', `${L.v} ${L.fees.big}`);
+    await p.click('#sheet-close', { timeout: 3000 }).catch(() => {}); await sleep(250);
+    await simPool(p, 'QUARX'); await p.evaluate(() => { const c = document.querySelector('#slp-cmp'); if (c && c.hidden) document.querySelector('#slp-cmpb').click(); }); await sleep(200); C = await p.evaluate(SIM_CMP);
+    ok(`sim: where no width pays, no ★ BEST and the compare says so ("${C.head}")`, C.open && C.flags === 0 && C.cols.every((c) => c.net != null && c.net <= 0) && /^None of these widths pays at \$1,000$/.test(C.head), JSON.stringify(C));
+    await p.click('#sheet-close', { timeout: 3000 }).catch(() => {}); await sleep(250);
     await simPool(p, 'TALI'); L = await p.evaluate(SIM_LOOK);
     ok(`sim: an unverified pool's verdict says its fees can't be checked, and is never green ("${L && (L.vs || '').slice(0, 50)}")`, !L.none && /^Unverified pool: its fees can’t be checked/.test(L.vs) && !/\bok\b/.test(L.vc), L && L.vc);
     ok('sim: no page errors (the card, its controls, the edge cases)', t.errors.length === 0, t.errors[0]);
