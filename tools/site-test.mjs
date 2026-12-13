@@ -35,6 +35,7 @@
 //                                                    cover (v0.8.5: nothing sticky over a History chart as it scrolls; the legend reachable above the bottom bar)
 //                                                    cut (v0.8.7: no text cut to "…" without a way to read it: similar pools, History's day card, the replay's strip; Esc over More's note)
 //                                                    sources (v0.8.8: GitHub and its Cloudflare copy read at once: the newer whole pass, one down, one hanging, both down, a half copy)
+//                                                    sim (v0.8.9: "Should I LP here?": the what-if card in the pool panel, its controls, sums, missing data, compare, fit, holds)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
 //   node tools/site-test.mjs --repeat 3              run the chosen groups 3 times over (a timing fault shows up sooner)
@@ -77,7 +78,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -8430,10 +8431,226 @@ async function testSources(browser) {
     await t.ctx.close();
   });
 }
+// ---------- v0.8.9 · sim: "Should I LP here?", the what-if card in the pool panel (the owner's pick A, C's compare folded in) ----------
+// Made-up fixtures only. The card sits after the breakdown; its controls change what it shows; its sums hold (net = fees − LVR −
+// gas − swaps, APR = net ÷ amount × 365 ÷ days, the compare's ±10% = the card's ±10%); missing data shows "—" and the verdict
+// says why (too new, the map not read, too few past windows, unverified); the folded compare opens and marks the best width;
+// nothing overlaps, is cut or leaves the card at 360…1920 in both looks; every figure explains itself on a hold; every control
+// is a 44 px target; a guest sees the card at $1,000, never the owner's ticket. Each check fails on v0.8.8 (no card).
+const SIM_ID = (pre) => (FXD.live.pools.find((q) => String(q.pair).startsWith(pre)) || {}).id;
+async function simPool(p, pre) { // open a pool's panel and bring the card into view
+  const id = SIM_ID(pre);
+  await p.evaluate((id) => { window.dispatchEvent(new WheelEvent('wheel')); const b = document.createElement('button'); b.dataset.act = 'detail'; b.dataset.id = id; b.hidden = true; document.body.append(b); b.click(); b.remove(); }, id);
+  await p.waitForSelector('#sheet:not([hidden]) #slp', { timeout: 6000 }).catch(() => {});
+  await sleep(250);
+  await simShow(p);
+  return id;
+}
+const simShow = async (p, sel = '#slp') => { await p.evaluate((sel) => { const s = document.querySelector(sel), sb = document.querySelector('#sheet-body'); if (s && sb) sb.scrollTop += s.getBoundingClientRect().top - sb.getBoundingClientRect().top - 12; }, sel); await sleep(150); };
+const SIM_LOOK = () => { // the card as drawn
+  const c = document.querySelector('#slp'), no = { big: null, ln: '', lab: '' };
+  if (!c) return { v: null, vs: '', vc: '', net: no, fees: no, lvr: no, gas: no, tir: no, band: '', days: '', note: '', wo: '', amt: null, focus: '', pressed: '', cmpOpen: false, exp: null, after: '', before: '', text: '', none: true };
+  const tx = (s) => { const e = c.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : null; };
+  const tile = (k) => { const e = c.querySelector(`.slp-t[data-x="${k}"]`); return e ? { big: e.querySelector('.slp-big').textContent.trim(), ln: e.querySelector('.slp-ln').textContent.replace(/\s+/g, ' ').trim(), lab: e.querySelector('.lbl').textContent.trim() } : { big: null, ln: '', lab: '' }; };
+  const prev = c.previousElementSibling, next = c.nextElementSibling, cm = document.querySelector('#slp-cmp');
+  return { v: tx('#slp-res .slp-v b'), vs: tx('#slp-res .slp-v span'), vc: (c.querySelector('#slp-res .slp-v') || {}).className || '', net: tile('slpNet'), fees: tile('slpFees'), lvr: tile('slpLvr'), gas: tile('slpGas'), tir: tile('slpTir'),
+    band: tx('#slp-res .slp-band, #slp-res .slp-bna'), days: tx('.slp-days'), note: tx('.slp-note'), wo: tx('#slp-wo'), amt: (c.querySelector('#slp-amt') || {}).value, focus: document.activeElement ? document.activeElement.id : '',
+    pressed: [...c.querySelectorAll('[data-act="slp-set"][aria-pressed="true"]')].map((b) => b.dataset.k + ':' + b.dataset.v).sort().join(','), cmpOpen: !!cm && !cm.hidden, exp: (document.querySelector('#slp-cmpb') || { getAttribute: () => null }).getAttribute('aria-expanded'),
+    after: prev ? prev.textContent.trim().slice(0, 9) : '', before: next ? next.textContent.trim().slice(0, 12) : '', text: c.innerText };
+};
+const simMoney = (s) => { const m = String(s || '').replace(/,/g, '').match(/([+−-]?)\$(\d+(?:\.\d+)?)/); return m ? (m[1] === '−' || m[1] === '-' ? -1 : 1) * +m[2] : null; };
+const simPctOf = (s) => { const m = String(s || '').match(/([+−-]?)(\d+(?:\.\d+)?)%/); return m ? (m[1] === '−' || m[1] === '-' ? -1 : 1) * +m[2] : null; };
+function simSums(L, amt, days) { // the card's own figures add up (each shown rounded: $1 above $10, a cent below)
+  const f = simMoney(L.fees.big), l = Math.abs(simMoney(L.lvr.big)), g = Math.abs(simMoney(L.gas.big)), sw = (L.gas.ln.match(/swaps (\S+)/) || [])[1], s = sw ? Math.abs(simMoney(sw)) : 0, n = simMoney(L.net.big);
+  const apr = simPctOf(L.net.ln), want = n != null ? ((n / amt) * 365 * 100) / days : null;
+  return { diff: [f, l, g, n].every((x) => x != null) ? +Math.abs(f - l - g - s - n).toFixed(2) : null, apr, want: want != null ? +want.toFixed(2) : null, aprOk: apr != null && want != null && Math.abs(apr - want) <= (0.5 / amt) * 365 * 100 / days + 0.6 };
+}
+const simSet = (p, k, v) => p.evaluate(({ k, v }) => { const b = document.querySelector(`#slp [data-act="slp-set"][data-k="${k}"][data-v="${v}"]`); if (!b) return false; b.click(); return true; }, { k, v });
+const simWidth = (p, i) => p.evaluate((i) => { const r = document.querySelector('#slp-w'); if (!r) return false; r.value = String(i); r.dispatchEvent(new Event('input', { bubbles: true })); return true; }, i);
+const SIM_CMP = () => { // the folded compare as drawn: which layout shows, each width's net, the ★ BEST flags
+  const cm = document.querySelector('#slp-cmp'); if (!cm || cm.hidden) return { open: false };
+  const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none';
+  const list = cm.querySelector('.slp-cl'), tbl = cm.querySelector('.slp-tb'), mode = vis(list) && !vis(tbl) ? 'rows' : vis(tbl) && !vis(list) ? 'table' : 'both';
+  const money = (s) => { const m = String(s || '').replace(/,/g, '').match(/([+−-]?)\$(\d+(?:\.\d+)?)/); return m ? (m[1] === '−' ? -1 : 1) * +m[2] : null; };
+  const cols = mode === 'table' ? [...tbl.querySelectorAll('thead th')].slice(1).map((th, i) => ({ w: th.firstChild.textContent.trim(), best: !!th.querySelector('.slp-bf'), net: money(tbl.querySelector(`tr.netrow td:nth-child(${i + 2})`).textContent), cellBest: tbl.querySelector(`tr.netrow td:nth-child(${i + 2})`).classList.contains('best') }))
+    : [...list.querySelectorAll('.slp-cr')].map((r) => ({ w: r.querySelector('.slp-cw').firstChild.textContent.trim(), best: !!r.querySelector('.slp-bf'), net: money(r.querySelector('.slp-cn').firstChild.textContent), cellBest: r.classList.contains('best') }));
+  return { open: true, mode, cols, head: (cm.querySelector('.slp-v b') || {}).textContent || '', flags: [...cm.querySelectorAll('.slp-bf')].filter(vis).length };
+};
+const SIM_X = () => { // every figure on the card (a digit or a dash) and the element that explains it
+  const keys = window.__lpsHooks && window.__lpsHooks.v080 ? window.__lpsHooks.v080().keys : [], out = [];
+  if (!document.querySelector('#slp')) return out;
+  const tw = document.createTreeWalker(document.querySelector('#slp'), NodeFilter.SHOW_TEXT);
+  for (let n; (n = tw.nextNode());) {
+    const t = n.nodeValue.trim(), el = n.parentElement;
+    if (!/[\d—]/.test(t) || !el || el.closest('[hidden], svg') || !el.getClientRects().length || getComputedStyle(el).display === 'none') continue;
+    const x = el.closest('[data-x]');
+    out.push({ t: t.slice(0, 24), k: x ? x.dataset.x : null, ok: !!x && keys.includes(x.dataset.x) });
+  }
+  return out;
+};
+const SIM_TAP = () => { // every control on the card: a 44 px tall target, 32 px wide at least; text at its size floor
+  const c = document.querySelector('#slp'), bad = [], small = [];
+  if (!c) return { n: 0, bad: ['no card'], small: [] };
+  for (const e of c.querySelectorAll('button, input')) { if (!e.getClientRects().length || e.closest('[hidden]')) continue; const r = e.getBoundingClientRect(); if (r.height < 43.5 || r.width < 32) bad.push(`${e.dataset.act}:${e.dataset.v || ''} ${Math.round(r.width)}×${Math.round(r.height)}`); }
+  const tw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+  for (let n; (n = tw.nextNode());) {
+    const el = n.parentElement; if (!n.nodeValue.trim() || !el || el.closest('[hidden], svg') || !el.getClientRects().length) continue;
+    const cs = getComputedStyle(el), fs = parseFloat(cs.fontSize), mono = /mono/i.test(cs.fontFamily);
+    if (fs < 10 || (fs < 12 && !mono)) small.push(`${el.className || el.tagName} ${fs}px`);
+  }
+  return { n: c.querySelectorAll('button, input').length, bad, small: [...new Set(small)] };
+};
+const SIM_FIT = () => { // the card inside the panel, nothing past its edges, no sideways scroll in it
+  const c = document.querySelector('#slp'), out = [];
+  if (!c) return ['no card'];
+  const r = c.getBoundingClientRect();
+  if (c.scrollWidth > c.clientWidth + 1) out.push(`card scrolls sideways ${c.scrollWidth - c.clientWidth}px`);
+  const sb = document.querySelector('#sheet-body').getBoundingClientRect();
+  if (r.left < sb.left - 1 || r.right > sb.right + 1) out.push('card past the panel');
+  for (const e of c.querySelectorAll('*')) {
+    if (e.closest('[hidden], svg, .slp-tb') || !e.getClientRects().length) continue;
+    const q = e.getBoundingClientRect(); if (q.width && (q.left < r.left - 1 || q.right > r.right + 1)) out.push(`${e.className || e.tagName} past the card`);
+  }
+  const tb = c.querySelector('.slp-tb');
+  if (tb && tb.getClientRects().length && tb.scrollWidth > tb.clientWidth + 1) out.push(`compare table scrolls ${tb.scrollWidth - tb.clientWidth}px`);
+  return [...new Set(out)].slice(0, 6);
+};
+async function testSim(browser) {
+  const phoneO = DEVICE ? { phone: true } : { width: 393, height: 852 };
+  // 1 · the card, its controls and its sums (a phone; the laptop's layout in the sweep below)
+  {
+    const t = await openUnlocked(browser, 'default', phoneO), p = t.page;
+    await simPool(p, 'VELNA/WETH');
+    let L = await p.evaluate(SIM_LOOK);
+    ok('sim: the card "Should I LP here?" is in the pool panel, after the breakdown and before Every window', !L.none && /Should I LP here\?/.test(L.text) && /^Breakdown/.test(L.after) && /^Every window/.test(L.before), L.none ? 'no card' : `${L.after} | ${L.before}`);
+    ok(`sim: verdict first, then net, fees, LVR ≈ IL, gas, in range, the band, the fee days and the note ("${L.v}")`, /^(Worth it at ≥ \$[\d,]+|Fees don’t cover LVR|Re-centre costs eat)/.test(L.v) && L.net.lab === 'Net · 30 d' && L.fees.big && L.lvr.lab === 'LVR ≈ IL' && L.gas.big && L.tir.big && /Band · past windows|needs 8 past/i.test(L.band) && /fees: exact \d+ of \d+ days/.test(L.days) && /^Simulation: every number is an estimate/.test(L.note), JSON.stringify([L.v, L.net, L.band, L.days]));
+    ok('sim: defaults $1,000 · 30 d · re-centred when out of range · ±10% (a public example, never the owner\'s ticket)', L.amt === '1,000' && L.pressed === 'amt:1000,days:30,pol:out' && /^±10% −9\.1% \/ \+10%/.test(L.wo) && !L.text.includes(`$${OWNER_TICKET.toLocaleString('en-US')}`), `${L.amt} ${L.pressed} ${L.wo}`);
+    ok('sim: every model figure is labelled: ≈ SIMULATION, "≈ expected" on the net, model on LVR and time in range', /≈ SIMULATION/.test(L.text) && /≈ expected/.test(L.text) && /^model/.test(L.lvr.ln) && /^model/.test(L.tir.ln), L.lvr.ln);
+    let s = simSums(L, 1000, 30);
+    ok(`sim: net = fees − LVR − gas − swaps (off by $${s.diff}) and APR = net ÷ amount × 365 ÷ days (${s.apr}% vs ${s.want}%)`, s.diff != null && s.diff <= 1.6 && s.aprOk, JSON.stringify([L.net, L.fees, L.lvr, L.gas]));
+    ok(`sim: the band is p10 ≤ median ≤ p90 from past 30-day windows ("${(L.band || '').slice(0, 70)}")`, (() => { const m = (L.band || '').match(/(\d+) × 30 d replayed p10 (\S+) median (\S+) p90 (\S+)/); return !!m && +m[1] >= 8 && simMoney(m[2]) <= simMoney(m[3]) && simMoney(m[3]) <= simMoney(m[4]); })(), L.band);
+    if (SHOTS) await snap(p, 'sim-phone-card');
+    // controls: an amount chip, a typed amount (the box keeps its focus), the hold, the re-centre rule, the width (slider and keys)
+    const n0 = simMoney(L.net.big);
+    await simSet(p, 'amt', '5000'); await sleep(120); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: the $5k chip → $5,000 everywhere, pressed, the net changes (${n0} → ${simMoney(L.net.big)})`, L.amt === '5,000' && /amt:5000/.test(L.pressed) && /At \$5,000/.test(L.vs || '') && simMoney(L.net.big) !== n0, `${L.amt} ${L.vs}`);
+    s = simSums(L, 5000, 30);
+    ok(`sim: at $5,000 the sums still hold (off by $${s.diff}; APR ${s.apr}% vs ${s.want}%)`, s.diff != null && s.diff <= 1.6 && s.aprOk);
+    await p.click('#slp-amt', { clickCount: 3, timeout: 3000 }).catch(() => {}); await p.keyboard.type('2500'); await sleep(150); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: typing 2500 in the box → the card at $2,500 as you type, the box keeps its focus ("${(L.vs || '').slice(0, 40)}")`, /At \$2,500/.test(L.vs || '') && L.focus === 'slp-amt' && !/amt:/.test(L.pressed), `${L.vs} focus ${L.focus} ${L.pressed}`);
+    await p.keyboard.press('Tab'); await sleep(150); L = await p.evaluate(SIM_LOOK);
+    ok('sim: leaving the box writes the amount back as $2,500', L.amt === '2,500', L.amt);
+    await simSet(p, 'amt', '1000'); await simSet(p, 'days', '7'); await sleep(120); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: 7 d → "Net · 7 d", the band from 7-day windows, the sums for 7 days`, L.net.lab === 'Net · 7 d' && /7 d replayed|past 7-day windows/.test(L.band) && simSums(L, 1000, 7).aprOk, `${L.net.lab} ${L.band}`);
+    await simSet(p, 'days', '30'); await simSet(p, 'pol', 'never'); await sleep(120); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: re-centre Never → no re-centres, no swaps, time in range below 100% ("${L.tir.big} · ${L.tir.ln}")`, /never re-centred/.test(L.tir.ln) && !/swaps/.test(L.gas.ln) && simPctOf(L.tir.big) < 100 && /after LVR, gas$/.test(L.net.ln), `${L.tir.big} ${L.tir.ln} | ${L.gas.ln}`);
+    await simSet(p, 'pol', 'out'); await simWidth(p, 0); await sleep(120); L = await p.evaluate(SIM_LOOK);
+    const n2 = L.net.big;
+    ok(`sim: the slider at its left stop → ±2%, more re-centres (${L.tir.ln})`, /^±2% −2% \/ \+2%/.test(L.wo) && +((L.tir.ln.match(/([\d.]+) re-centres/) || [])[1] || 0) > 10, L.wo);
+    await simWidth(p, 10); await sleep(120); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: full range → "Full range 0 → ∞", always in range, never leaves, no swaps`, /^Full range 0 → ∞/.test(L.wo) && L.tir.big === '100%' && /never leaves/.test(L.tir.ln) && !/swaps/.test(L.gas.ln) && L.net.big !== n2, `${L.wo} ${L.tir.big} ${L.tir.ln}`);
+    await p.focus('#slp-w', { timeout: 3000 }).catch(() => {}); await p.keyboard.press('ArrowLeft'); await sleep(150); L = await p.evaluate(SIM_LOOK);
+    ok('sim: the slider takes the arrow keys (full range ← → ±50%) and keeps its focus', /^±50%/.test(L.wo) && L.focus === 'slp-w', `${L.wo} ${L.focus}`);
+    await simWidth(p, 4); await sleep(120);
+    // the folded compare: closed at first; open, it shows the four widths, one ★ BEST on the highest net above $0
+    L = await p.evaluate(SIM_LOOK);
+    const card10 = simMoney(L.net.big);
+    ok('sim: "Compare widths ▸" is folded at first', !L.cmpOpen && L.exp === 'false');
+    await p.click('#slp-cmpb', { timeout: 3000 }).catch(() => {}); await sleep(200);
+    let C = await p.evaluate(SIM_CMP);
+    const pays = C.open ? C.cols.filter((c) => c.net != null && c.net > 0) : [], top = pays.sort((a, b) => b.net - a.net)[0];
+    ok(`sim: open, the phone shows one row per width: ±5%, ±10%, ±25%, Full (${C.mode}: ${(C.cols || []).map((c) => c.w).join(' ')})`, C.open && C.mode === 'rows' && (C.cols || []).map((c) => c.w).join(' ') === '±5% ±10% ±25% Full' && (await p.getAttribute('#slp-cmpb', 'aria-expanded')) === 'true', JSON.stringify(C));
+    ok(`sim: ★ BEST marks the highest expected net above $0, once (${top ? top.w + ' ' + top.net : 'none pays'}); its head says "Best: …"`, C.open && (top ? C.flags === 1 && C.cols.find((c) => c.best) === top && top.cellBest && /^Best: /.test(C.head) : C.flags === 0), JSON.stringify(C.cols));
+    ok(`sim: like with like: the compare's ±10% net = the card's at ±10% (${(C.cols || [])[1] && C.cols[1].net} vs ${card10})`, C.open && !!C.cols[1] && C.cols[1].net === card10);
+    if (SHOTS) { await simShow(p, '#slp-cmp'); await snap(p, 'sim-phone-compare'); }
+    const wasOpen = C.open; await p.click('#slp-cmpb', { timeout: 3000 }).catch(() => {}); await sleep(150);
+    ok('sim: a second press folds it again', wasOpen && !(await p.evaluate(SIM_LOOK)).cmpOpen);
+    // every figure explains itself: a hold-to-explain key on each, and each card says what, how and this value
+    await p.click('#slp-cmpb', { timeout: 3000 }).catch(() => {}); await sleep(150);
+    const X = await p.evaluate(SIM_X), noKey = X.filter((x) => !x.ok), keys = [...new Set(X.filter((x) => x.ok).map((x) => x.k))];
+    ok(`sim: every figure on the card (${X.length}) has its explanation (${keys.length} kinds)`, X.length >= 40 && noKey.length === 0 && keys.length >= 10, JSON.stringify(noKey.slice(0, 4)));
+    const badCard = [];
+    for (const k of keys) {
+      await p.evaluate((k) => { const e = [...document.querySelectorAll(`#slp [data-x="${k}"]`)].find((x) => x.getClientRects().length); window.dispatchEvent(new WheelEvent('wheel')); e.scrollIntoView({ block: 'center' }); window.__lpsHooks.hxShow(e); }, k); await sleep(150);
+      const c = await p.evaluate(HX_CARD);
+      if (!(c.open && c.title.length > 3 && c.meaning.length > 20 && /^How: .{40,}/.test(c.how) && /^Here: ./.test(c.value) && noJunk(c.title + c.meaning + c.how + c.value))) badCard.push(`${k}: ${c.title} | ${c.value.slice(0, 40)}`);
+      await p.evaluate(() => window.__lpsHooks.hxShow(null)); await sleep(60);
+    }
+    ok(`sim: each kind's card has its title, what it means, how it is worked out and this figure (${keys.join(' ')})`, keys.length >= 10 && badCard.length === 0, badCard.slice(0, 2).join(' || '));
+    if (BROWSER === 'chromium') { // a real hold (WebKit's long-press timing is the holdx group's known flake)
+      const a = await p.evaluate(HX_HOLD, { sel: '#slp .slp-t.net .slp-big', ms: 470 });
+      ok(`sim: a 470 ms hold on the net opens its card (${a.hx ? a.hx.k : 'none'})`, a.card && a.hx && a.hx.k === 'slpNet', JSON.stringify(a));
+      await hxEsc(p);
+    }
+    const T = await p.evaluate(SIM_TAP);
+    ok(`sim: every control on the card is a 44 px target (${T.n}), text 12 px or more (mono 10 px)`, T.n >= 12 && T.bad.length === 0 && T.small.length === 0, JSON.stringify([T.bad.slice(0, 3), T.small.slice(0, 3)]));
+    ok('sim: no NaN, undefined or $0 stand-ins, no exponent or float noise on the card', !L.none && noJunk(await p.evaluate(() => document.querySelector('#slp').innerText)) && (await NUMS(p, '#slp')).bad === 0, numTxt(await NUMS(p, '#slp')));
+    // missing is never zero: a 5-day pool, a map not read, too few past windows, an unverified pool
+    await p.click('#sheet-close', { timeout: 3000 }).catch(() => {}); await sleep(250);
+    await simPool(p, 'PRAXO'); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: a 5-day pool → "Too new to judge — 5 days of data"; net, LVR and time in range "—", never $0 or 0% ("${L && L.v}")`, !L.none && L.v === 'Too new to judge — 5 days of data' && /warn/.test(L.vc) && L.net.big === '—' && L.lvr.big === '—' && L.tir.big === '—' && /needs 8 past 30-day windows or more \(5 days of data\)/.test(L.band) && !/^[+−]?\$0(\.00)?$/.test(L.fees.big), L && JSON.stringify([L.v, L.net.big, L.fees.big, L.band]));
+    await p.click('#sheet-close', { timeout: 3000 }).catch(() => {}); await sleep(250);
+    await simPool(p, 'LOMA'); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: a pool whose map wasn't read → "Can’t judge: the liquidity map wasn’t read", fees and net "—" ("${L && L.fees.ln}")`, !L.none && L.v === 'Can’t judge: the liquidity map wasn’t read' && L.fees.big === '—' && L.net.big === '—' && /map not read/.test(L.fees.ln), L && JSON.stringify([L.v, L.fees]));
+    await p.click('#sheet-close', { timeout: 3000 }).catch(() => {}); await sleep(250);
+    await simPool(p, 'MIRRA'); await simSet(p, 'days', '90'); await sleep(150); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: an 18-day pool held 90 days → its band "—": needs 8 past 90-day windows, says how many it has ("${L && L.band}")`, !L.none && /^Band p10–p90: — · needs 8 past 90-day windows or more \(this pool has [0-7]\)$/.test(L.band) && !/^Too new/.test(L.v), L && L.band);
+    await simSet(p, 'days', '30'); await p.click('#sheet-close', { timeout: 3000 }).catch(() => {}); await sleep(250);
+    await simPool(p, 'TALI'); L = await p.evaluate(SIM_LOOK);
+    ok(`sim: an unverified pool's verdict says its fees can't be checked, and is never green ("${L && (L.vs || '').slice(0, 50)}")`, !L.none && /^Unverified pool: its fees can’t be checked/.test(L.vs) && !/\bok\b/.test(L.vc), L && L.vc);
+    ok('sim: no page errors (the card, its controls, the edge cases)', t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+  // 2 · fit: no text on text, nothing cut or past the card, at every width, both looks (the folded compare open; a narrow
+  // range, full range and Never too). The WebKit job checks 3D too, at the phone (its 3D job is near its time limit).
+  const looks = MODE ? (BROWSER === 'webkit' ? [MODE, MODE === '2d' ? '3d' : '2d'] : [MODE]) : ['2d', '3d'];
+  for (const look of looks) {
+    const found = [], views = { n: 0 }, errs = [];
+    const sets = BROWSER === 'webkit' && look !== MODE ? [[0]] : [[0, 360, 430], [768, 1300, 1440, 1920]];
+    for (const set of sets) {
+      const w0 = set[0], t = await openUnlocked(browser, 'default', { ...(w0 ? { width: w0, height: 900 } : phoneO), mode: look }), p = t.page, vp0 = p.viewportSize();
+      await simPool(p, 'VELNA/WETH'); await p.click('#slp-cmpb').catch(() => {}); await sleep(150);
+      for (const w of set) {
+        if (w && vp0 && w !== vp0.width) { await p.setViewportSize({ width: w, height: vp0.height }); await sleep(350); }
+        const tag = (w || 'phone') + ' ' + look;
+        for (const [step, fn] of [['±10%', null], ['±2%', () => simWidth(p, 0)], ['full, never', async () => { await simWidth(p, 10); await simSet(p, 'pol', 'never'); }], ['back', async () => { await simWidth(p, 4); await simSet(p, 'pol', 'out'); }]]) {
+          if (step !== '±10%' && w !== set[0] && w !== 1440) continue;
+          if (fn) { await fn(); await sleep(150); }
+          if (step === 'back') continue;
+          views.n++;
+          for (const half of ['#slp', '#slp-cmp']) {
+            await simShow(p, half);
+            for (const x of await OVL(p, '#slp')) found.push(`${tag} ${step} · ${x.kind} ${x.sec}: ${x.a} × ${x.b}`);
+          }
+          const cut = await CUT(p, '#slp');
+          for (const b of cut.bad) found.push(`${tag} ${step} · cut ${b.what} ${b.px}px`);
+          for (const f of await p.evaluate(SIM_FIT)) found.push(`${tag} ${step} · ${f}`);
+          const C = await p.evaluate(SIM_CMP);
+          if (C.mode !== (p.viewportSize().width < 700 ? 'rows' : 'table')) found.push(`${tag} ${step} · the compare shows ${C.mode}`);
+        }
+        if (SHOTS && (w === 1440 || !w)) { await simShow(p); await snap(p, `sim-${w || 'phone'}-${look}`); await simShow(p, '#slp-cmp'); await snap(p, `sim-${w || 'phone'}-${look}-compare`); }
+      }
+      if (t.errors.length) errs.push(t.errors[0]);
+      await t.ctx.close();
+    }
+    ok(`sim ${look}: nothing on the card overlaps, is cut or leaves it; the compare is rows on a phone, a table on a laptop (${views.n} views)`, found.length === 0 && views.n >= 4, `${found.length}: ${found.slice(0, 4).join(' | ')}`);
+    ok(`sim ${look}: the sweep ran without page errors`, errs.length === 0, errs[0]);
+  }
+  // 3 · a guest: the card is there for the market data, at the public $1,000, never the owner's ticket
+  {
+    const t = await unlockAs(browser, 'keyed', SHARED_PASS, phoneO), p = t.page;
+    await waitApp(p); await p.click('#gw-ok').catch(() => {}); await sleep(200);
+    await simPool(p, 'VELNA/WETH');
+    const L = await p.evaluate(SIM_LOOK);
+    ok('sim guest: the card shows at $1,000 with a verdict; the owner\'s ticket appears nowhere on it', !L.none && L.amt === '1,000' && !!L.v && !L.text.includes(`$${OWNER_TICKET.toLocaleString('en-US')}`), L && `${L.amt} ${L.v}`);
+    ok('sim guest: no page errors', t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
-const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources', 'sim']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {

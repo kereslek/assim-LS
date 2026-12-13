@@ -19,7 +19,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 |---|---|
 | Scanner loop | Live, 24/7 as chained GitHub Actions jobs (`loop.yml`), code pinned by `loop/PIN` |
 | Scanner on a server (primary) | **Kit built, not deployed** (13 Dec 2026): `tools/server/` runs the same loop as a systemd service on an Oracle Cloud Always Free VM (Ampere A1, Ubuntu 24.04), holding the Worker's lease; GitHub's loop becomes the standby. Waits for the owner to create the VM (`tools/server/README.md`) and for a `loop/PIN` with server mode |
-| Dashboard | Live on GitHub Pages, page build `v0.8.7` (`site/app/index.html`); candidate `v0.8.8` in `tools/candidate/index.html` (reads GitHub and the Worker's `/live/` copy at once), not deployed |
+| Dashboard | Live on GitHub Pages, page build `v0.8.7` (`site/app/index.html`); candidate `v0.8.9` in `tools/candidate/index.html` (v0.8.8: reads GitHub and the Worker's `/live/` copy at once; v0.8.9: the "Should I LP here?" what-if card in the pool panel, a model on the page's own data, nothing new published), not deployed |
 | Cloudflare Pages mirror | **Built, not yet run** (13 Dec 2026): `mirror.yml` deploys the same site to the Pages project `assim-ls` (`assim-ls.pages.dev`) after every Pages deploy; waits for the owner to add "Cloudflare Pages: Edit" to `CF_API_TOKEN` (section 3) |
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
 | Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy |
