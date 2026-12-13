@@ -221,6 +221,29 @@ const NEW_EXTRAS = [
 ];
 const NEW_POOL_MS = 72 * H, NEW_POOL_SENDERS = 20, BLOCKS_DAY = { ethereum: 7200, base: 43200 };
 
+// v0.9.0 (one price orientation per pair): two pairs whose pools hold their tokens in opposite on-chain orders. LUXA is the
+// LCX case: a v3 pool LUXA/WETH (token0 LUXA, price ≈ 0.0000180 WETH per LUXA) and a deeper v4 pool ETH/LUXA (native ETH as
+// token0, price ≈ 55,556 LUXA per ETH); the page shows both as LUXA per ETH. USDT/USDC is a stablecoin pair near parity, one
+// pool each way round (the fixed ranking makes USDC the unit); RIVO/USDC (below) straddles the parity band. `flip` builds the pool, then swaps its tokens (price 1/x,
+// its sparkline 1/x). Their own random stream, after every other pool, so no earlier draw moves.
+const ONE = { '24h': 1, '7d': 1, '30d': 1 };
+export const ORIENT_EXTRAS = [
+  { base: 'LUXA', quote: 'WETH', chain: 'ethereum', v: 3, fee: 0.01, shape: 'mixed', tvl: 1.3e6, inside9: 300e3, lps: 8, sigma: 0.04, volDay: 60e3,
+    ageDays: 240, pairAgeDays: 400, persistence: 0.2, markout: 0.5, traders7d: 50, usd: 0.0612, vmul: ONE, smul: ONE, firstGemAgoH: 9 },
+  { base: 'LUXA', quote: 'ETH', chain: 'ethereum', v: 4, fee: 0.003, shape: 'served', tvl: 2.1e6, inside9: 900e3, lps: 12, sigma: 0.04, volDay: 210e3,
+    ageDays: 150, pairAgeDays: 400, persistence: 0.2, markout: 0.5, traders7d: 90, usd: 0.0612, vmul: ONE, smul: ONE, firstGemAgoH: 9, flip: true },
+  { base: 'USDT', quote: 'USDC', chain: 'base', v: 3, fee: 0.0001, shape: 'served', tvl: 3.1e6, inside9: 2.9e6, lps: 30, sigma: 0.0008, volDay: 2.4e6,
+    ageDays: 500, pairAgeDays: 500, persistence: 0.1, markout: 0.5, traders7d: 300, usd: 1.0004, vmul: ONE, smul: ONE, firstGemAgoH: 9 },
+  { base: 'USDT', quote: 'USDC', chain: 'base', v: 3, fee: 0.0005, shape: 'served', tvl: 1.2e6, inside9: 1.1e6, lps: 14, sigma: 0.0008, volDay: 600e3,
+    ageDays: 320, pairAgeDays: 500, persistence: 0.1, markout: 0.5, traders7d: 120, usd: 1.0003, vmul: ONE, smul: ONE, firstGemAgoH: 9, flip: true },
+  // RIVO: a pair whose pools straddle the parity band (USDC as token0 in both): the deep one at 2.10 RIVO per USDC, the shallow
+  // one at 1.90 (inside 0.5–2, where a pool judged alone would turn round to 0.526 USDC per RIVO); the pair reads RIVO per USDC
+  { base: 'RIVO', quote: 'USDC', chain: 'base', v: 3, fee: 0.003, shape: 'mixed', tvl: 2.4e6, inside9: 500e3, lps: 9, sigma: 0.035, volDay: 110e3,
+    ageDays: 260, pairAgeDays: 260, persistence: 0.2, markout: 0.5, traders7d: 60, usd: 0.47619, vmul: ONE, smul: ONE, firstGemAgoH: 9, flip: true },
+  { base: 'RIVO', quote: 'USDC', chain: 'base', v: 3, fee: 0.01, shape: 'mixed', tvl: 400e3, inside9: 90e3, lps: 4, sigma: 0.035, volDay: 12e3,
+    ageDays: 200, pairAgeDays: 260, persistence: 0.2, markout: 0.5, traders7d: 30, usd: 0.526316, vmul: ONE, smul: ONE, firstGemAgoH: 9, flip: true },
+];
+
 // docs/DATA.md: pool.dex, pool.cex (the exchange screen), Window.flow (lib/flowq.mjs) and the cexled / retail lenses
 function addLanes(r, pools, now) {
   const order = [...pools].filter((p) => p.tvlUsd != null).sort((a, b) => b.tvlUsd - a.tvlUsd);
@@ -452,6 +475,15 @@ export function makeData({ now = Date.now(), seed = 7, mode = 'default' } = {}) 
   // pools under 72 hours old for the discovery lanes: their own stream, so no earlier draw moves
   const rNew = rng(seed + 2203);
   pools.push(...NEW_EXTRAS.map((spec) => buildPool(spec, rNew)));
+  const rOri = rng(seed + 2309); // v0.9.0: the pairs held both ways round, last
+  pools.push(...ORIENT_EXTRAS.map((spec) => {
+    const p = buildPool(spec, rOri);
+    if (!spec.flip) return p;
+    [p.t0, p.t1] = [p.t1, p.t0];
+    p.pair = p.t0.sym + '/' + p.t1.sym; p.price = sig(1 / p.price, 6);
+    for (const w of Object.values(p.w)) if (w && w.spark && Array.isArray(w.spark.px)) w.spark.px = w.spark.px.map((x) => (x > 0 ? sig(1 / x, 6) : x));
+    return p;
+  }));
   addLanes(rng(seed + 2207), pools, now); // dex, the exchange screen, flow quality, the cexled and retail lenses
 
   // gemFirstAt: the first pass where the default window's gem reached the bar
@@ -528,9 +560,10 @@ export function makeData({ now = Date.now(), seed = 7, mode = 'default' } = {}) 
   for (const p of live.pools) for (const t of [p.t0, p.t1]) tokenLinks(t); // v0.7.8: no rng draw, so nothing else shifts
 
   // the pools under 72 hours old take their history from a stream of their own, so every other pool's rows stay as they were
-  const isNewP = (p) => NEW_EXTRAS.includes(p._spec), olds = pools.filter((p) => !isNewP(p));
+  const isNewP = (p) => NEW_EXTRAS.includes(p._spec), isOriP = (p) => ORIENT_EXTRAS.includes(p._spec), olds = pools.filter((p) => !isNewP(p) && !isOriP(p));
   const history = makeHistory(rng(seed + 1401), olds, now); // its own stream: 14 and 90 days of rows
   Object.assign(history.pools, makeHistory(rng(seed + 2211), pools.filter(isNewP), now).pools);
+  Object.assign(history.pools, makeHistory(rng(seed + 2313), pools.filter(isOriP), now).pools); // v0.9.0
   const backtest = mode === 'nogems' ? { v: 1, t: now, ticket: TICKET, provisional: true, pools: {} } : makeBacktest(r, olds, now);
   return { live, history, backtest };
 }

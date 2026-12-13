@@ -36,6 +36,8 @@
 //                                                    cut (v0.8.7: no text cut to "…" without a way to read it: similar pools, History's day card, the replay's strip; Esc over More's note)
 //                                                    sources (v0.8.8: GitHub and its Cloudflare copy read at once: the newer whole pass, one down, one hanging, both down, a half copy)
 //                                                    sim (v0.8.9: "Should I LP here?": the what-if card in the pool panel, its controls, sums, missing data, compare, fit, holds)
+//                                                    orient (v0.9.0: one price orientation per pair: names, units, 1/x, [1/b, 1/a], % again, mirrored maps, CSV, search)
+//                                                    chips (v0.9.0: every chip a toggle, "this" too; one left: its own map, re-fitted; double-tap alone/all; History)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
 //   node tools/site-test.mjs --repeat 3              run the chosen groups 3 times over (a timing fault shows up sooner)
@@ -78,7 +80,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim,orient,chips').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -88,6 +90,46 @@ const FXD = makeData({ now: Date.now() });
 const poolOf = (id) => FXD.live.pools.find((x) => x.id === id);
 const FXT = tinyCase(FXD); // v0.6.2: the tiny case (four tiers, quiet hours, sub-cent replays)
 const bestId = (page) => page.getAttribute('#best [data-act="detail"]', 'data-id');
+// v0.9.0 · one price orientation per pair, worked out here on its own from the made-up data (the rule, never the page's code):
+// "QUOTE per BASE" with the number ≥ 1, from the pair's deepest pool's price; between 0.5 and 2 (or none read) the fixed ranking:
+// USD stablecoins (USDC, USDT, DAI, then others), then ETH/WETH, then BTC wrappers, then A–Z; WETH and native ETH one coin
+const oSym = (s) => (String(s).toUpperCase() === 'ETH' ? 'WETH' : String(s).toUpperCase());
+const oUsd = ['USDC', 'USDT', 'DAI'];
+const oRank = (t) => { const s = String(t.sym).toUpperCase(); return oUsd.includes(s) ? oUsd.indexOf(s) / 10 : t.addr === STABLE_PROBE_ADDR || /^USD/.test(s) ? 0.5 : oSym(s) === 'WETH' ? 1 : /BTC/.test(s) ? 2 : 3; };
+function oriModel(pools) { // pool id → true when it reads the other way round from its on-chain order (token0 per token1)
+  const g = new Map(), out = new Map();
+  for (const q of pools) { const k = [q.t0.sym, q.t1.sym].map(oSym).sort().join('/'); (g.get(k) || g.set(k, []).get(k)).push(q); }
+  for (const ps of g.values()) {
+    const pr = ps.filter((q) => q.price > 0), on = pr.filter((q) => !q.offMarket), ref = (on.length ? on : pr).slice().sort((a, b) => (b.tvlUsd ?? -1) - (a.tvlUsd ?? -1) || String(a.id).localeCompare(String(b.id)))[0];
+    const q = ref || ps[0], r = ref ? ref.price : q.t0.usd > 0 && q.t1.usd > 0 ? q.t0.usd / q.t1.usd : null;
+    let quote;
+    if (r != null && (r > 2 || r < 0.5)) quote = oSym((r > 2 ? q.t1 : q.t0).sym);
+    else { const a = oRank(q.t0), b = oRank(q.t1), s0 = oSym(q.t0.sym), s1 = oSym(q.t1.sym); quote = a < b ? s0 : b < a ? s1 : s0 < s1 ? s0 : s1; }
+    for (const x of ps) out.set(x.id, oSym(x.t0.sym) !== oSym(x.t1.sym) && oSym(x.t0.sym) === quote);
+  }
+  return out;
+}
+const ORI_FX = oriModel(FXD.live.pools);
+const fxInv = (q) => !!ORI_FX.get(q.id);
+const fxName = (q) => (fxInv(q) ? String(q.pair).split('/').reverse().join('/') : q.pair); // the pool's name as shown
+const NM = (raw) => { const q = FXD.live.pools.find((x) => x.pair === raw); return q ? fxName(q) : raw; }; // a fixture pair's name as shown
+const fxUnit = (q) => (fxInv(q) ? `${q.t0.sym} per ${q.t1.sym}` : `${q.t1.sym} per ${q.t0.sym}`);
+const fxPx = (q, x) => (typeof x !== 'number' || !(x > 0) ? null : fxInv(q) ? 1 / x : x);
+const FXSH = new Map();
+function fxShape(q) { // the pool's map as shown: offsets mirrored (o → −o), edges reversed, below and above swapped
+  if (!fxInv(q) || !q.shape) return q.shape;
+  if (FXSH.has(q.id)) return FXSH.get(q.id);
+  const sh = q.shape, neg = (x) => (typeof x === 'number' ? -x : x), m = { ...sh };
+  if (Array.isArray(sh.depth)) m.depth = sh.depth.map(([o, v]) => [neg(o), v]).reverse();
+  if (Array.isArray(sh.depthEdges)) m.depthEdges = sh.depthEdges.map(neg).reverse();
+  if (Array.isArray(sh.depthSpan)) m.depthSpan = [neg(sh.depthSpan[1]), neg(sh.depthSpan[0])];
+  if (Array.isArray(sh.fullRangeSpan)) m.fullRangeSpan = [neg(sh.fullRangeSpan[1]), neg(sh.fullRangeSpan[0])];
+  if (sh.beyond) m.beyond = { below: sh.beyond.above, above: sh.beyond.below };
+  if (sh.walls) m.walls = { below: neg(sh.walls.above), above: neg(sh.walls.below) };
+  FXSH.set(q.id, m);
+  return m;
+}
+const dq = (q) => (q ? { ...q, shape: fxShape(q) } : q); // a pool as its chart shows it
 
 // ---------- results: names and short reasons only ----------
 const results = [];
@@ -201,7 +243,7 @@ async function testUnlock(browser) {
   await page.fill('#pass', FIXTURE_PASSPHRASE);
   await page.click('#unlock-btn');
   await waitApp(page);
-  ok('unlock: the right passphrase opens the data', (await page.textContent('#best h2')) === 'NUMA/USDC');
+  ok('unlock: the right passphrase opens the data', (await page.textContent('#best h2')) === NM('NUMA/USDC'));
   ok('unlock: fixture data carries the MOCKUP ribbon', await page.isVisible('#ribbon'));
   ok('unlock: footer shows the BUILD constant', /build v\d/.test(await page.textContent('#foot-l')));
   ok('unlock: opens at the top', (await page.evaluate(() => scrollY)) === 0);
@@ -365,7 +407,7 @@ async function testStates(browser) {
   await t.page.waitForSelector('#banner:not([hidden])', { timeout: 10000 });
   b = await badge(t.page);
   await snap(t.page, 'state-refresh-failed');
-  ok('states: a failed refresh keeps the last good data', (await t.page.textContent('#best h2')) === 'VELNA/WETH' && (await t.page.isVisible('#app')));
+  ok('states: a failed refresh keeps the last good data', (await t.page.textContent('#best h2')) === NM('VELNA/WETH') && (await t.page.isVisible('#app')));
   ok('states: …marked stale with a banner', /stale/.test(b.cls) && /REFRESH FAILED/.test(b.txt) && /Couldn’t refresh/.test(await t.page.textContent('#banner')), b.txt);
   await t.page.unroute('**/live.json*');
   await t.page.evaluate(() => window.LPS.refresh());
@@ -390,7 +432,7 @@ async function testStates(browser) {
   await sleep(300);
   for (const wk of ['24h', '7d', '30d']) {
     await setWin(t.page, wk);
-    ok(`planted ${wk}: an unverified pool is never the best find`, (await t.page.textContent('#best h2')) !== 'TALI/WETH');
+    ok(`planted ${wk}: an unverified pool is never the best find`, (await t.page.textContent('#best h2')) !== NM('TALI/WETH'));
     ok(`planted ${wk}: …and carries UNVERIFIED with a void score`, (await t.page.innerText('#all tbody')).includes('UNVERIFIED') && (await t.page.$$('#all tbody .pill.void')).length > 0);
   }
   for (const [q, cols] of [['ZINTH', ['tvl', 'room', 'net']], ['CALDO', ['sigma', 'edge', 'net']], ['BRISK', ['feeApr', 'net', 'edge']], ['LOMA', ['room', 'net']]]) {
@@ -404,7 +446,7 @@ async function testStates(browser) {
   }
   await fillQ(t.page, '');
   await setWin(t.page, '24h');
-  ok('states: a not-checked pool may be a gem, tagged NOT CHECKED', (await t.page.textContent('#best h2')) === 'NUMA/USDC' && (await t.page.innerText('#best')).includes('NOT CHECKED'));
+  ok('states: a not-checked pool may be a gem, tagged NOT CHECKED', (await t.page.textContent('#best h2')) === NM('NUMA/USDC') && (await t.page.innerText('#best')).includes('NOT CHECKED'));
   await setWin(t.page, '30d');
   await fillQ(t.page, 'PRAXO');
   await sleep(300);
@@ -452,7 +494,7 @@ async function testStates(browser) {
   const now = Date.now();
   t = await openUnlocked(browser, 'default', { storage: { 'lps.lastVisit': String(now - 2 * 3600e3) } });
   const ns = await t.page.innerText('#ns-body');
-  ok('states: new since 2 h ago lists only the newer gem', ns.includes('NUMA/USDC') && !ns.includes('VELNA/WETH'), ns.slice(0, 40));
+  ok('states: new since 2 h ago lists only the newer gem', ns.includes(NM('NUMA/USDC')) && !ns.includes(NM('VELNA/WETH')), ns.slice(0, 40));
   await t.ctx.close();
   t = await openUnlocked(browser, 'default', { storage: { 'lps.lastVisit': String(now + 60e3) } });
   ok('states: nothing new says "Nothing new"', /Nothing new/.test(await t.page.innerText('#ns-body')));
@@ -465,7 +507,7 @@ async function testTabs(browser) {
     const t = await openUnlocked(browser, 'default', { phone, width: 1440 }), p = t.page, tag = phone ? 'phone' : 'laptop';
     const tabs = await p.$$eval('#best [role="tab"]', (ts) => ts.map((x) => ({ id: x.dataset.id, pair: x.querySelector('.tn').textContent, tags: x.innerText })));
     ok(`tabs ${tag}: ten pools of the window`, tabs.length === 10, tabs.length);
-    ok(`tabs ${tag}: the best find is selected first`, (await p.textContent('#best h2')) === 'VELNA/WETH' && (await p.getAttribute('#best [aria-selected="true"]', 'data-id')) === tabs.find((x) => x.pair === 'VELNA/WETH').id);
+    ok(`tabs ${tag}: the best find is selected first`, (await p.textContent('#best h2')) === NM('VELNA/WETH') && (await p.getAttribute('#best [aria-selected="true"]', 'data-id')) === tabs.find((x) => x.pair === NM('VELNA/WETH')).id);
     const cards = new Set(), bad = [];
     for (const x of tabs) {
       await p.evaluate((id) => { window.dispatchEvent(new WheelEvent('wheel')); const b = [...document.querySelectorAll('#best [role="tab"]')].find((e) => e.dataset.id === id); b.scrollIntoView({ block: 'center', inline: 'nearest' }); b.click(); }, x.id);
@@ -475,12 +517,12 @@ async function testTabs(browser) {
       cards.add(c.body);
     }
     ok(`tabs ${tag}: every tab swaps the whole card (${tabs.length} pressed)`, bad.length === 0 && cards.size === tabs.length, bad.join(', ') + ` ${cards.size} cards`);
-    const tali = tabs.find((x) => x.pair === 'TALI/WETH');
-    ok(`tabs ${tag}: an unverified pool sits last, tagged, never a gem`, tali && /UNVERIFIED/.test(tali.tags) && /HOOK/.test(tali.tags) && tabs[tabs.length - 1].pair === 'TALI/WETH');
+    const tali = tabs.find((x) => x.pair === NM('TALI/WETH'));
+    ok(`tabs ${tag}: an unverified pool sits last, tagged, never a gem`, tali && /UNVERIFIED/.test(tali.tags) && /HOOK/.test(tali.tags) && tabs[tabs.length - 1].pair === NM('TALI/WETH'));
     await p.evaluate((id) => [...document.querySelectorAll('#best [role="tab"]')].find((e) => e.dataset.id === id).click(), tali.id);
     await sleep(120);
     ok(`tabs ${tag}: …its card says so`, /NEVER A GEM/.test(await p.innerText('#best')));
-    const numa = tabs.find((x) => x.pair === 'NUMA/USDC');
+    const numa = tabs.find((x) => x.pair === NM('NUMA/USDC'));
     await p.evaluate((id) => [...document.querySelectorAll('#best [role="tab"]')].find((e) => e.dataset.id === id).click(), numa.id);
     await sleep(120);
     ok(`tabs ${tag}: checks read "Safe ? 3/4 · Data 8/8" (not run is never a pass)`, /Safe \? 3\/4 · Data 8\/8 · 1 not run/.test(await p.innerText('#best .checks')), (await p.innerText('#best .checks')).slice(0, 40));
@@ -492,13 +534,13 @@ async function testTabs(browser) {
     const after = await p.evaluate(() => ({ sel: document.querySelector('#best [aria-selected="true"]').dataset.id, focus: document.activeElement && document.activeElement.dataset.id }));
     ok(`tabs ${tag}: arrow keys move the selection and the focus`, after.sel !== before && after.focus === after.sel);
     // remembered per device; reset when the window's top 10 doesn't hold it
-    const kova = tabs.find((x) => x.pair === 'KOVA/WETH');
+    const kova = tabs.find((x) => x.pair === NM('KOVA/WETH'));
     await p.evaluate((id) => [...document.querySelectorAll('#best [role="tab"]')].find((e) => e.dataset.id === id).click(), kova.id);
     await p.reload();
     await waitApp(p);
-    ok(`tabs ${tag}: the choice is remembered after a reload`, (await p.textContent('#best h2')) === 'KOVA/WETH');
+    ok(`tabs ${tag}: the choice is remembered after a reload`, (await p.textContent('#best h2')) === NM('KOVA/WETH'));
     await setWin(p, '24h');
-    ok(`tabs ${tag}: a pool outside the new window's top 10 resets to its best find`, (await p.textContent('#best h2')) === 'NUMA/USDC' && (await p.evaluate(() => localStorage.getItem('lps.best'))) === null);
+    ok(`tabs ${tag}: a pool outside the new window's top 10 resets to its best find`, (await p.textContent('#best h2')) === NM('NUMA/USDC') && (await p.evaluate(() => localStorage.getItem('lps.best'))) === null);
     ok(`tabs ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
     await t.ctx.close();
   }
@@ -517,11 +559,11 @@ async function testDaily(browser) {
     ok(`daily ${tag}: a steady pool says STEADY`, a.chip === 'STEADY' && !a.oneoff);
     ok(`daily ${tag}: gem now parts carry the new names`, ['Yield now', 'Thinness', 'Flow', 'Staying power'].every((n) => a.gem.toLowerCase().includes(n.toLowerCase())) && /\/45/.test(a.gem) && /\/10/.test(a.gem));
     ok(`daily ${tag}: checks read "Safe ✓ 4/4 · Data 8/8"`, /Safe ✓ 4\/4 · Data 8\/8/.test(a.checks), a.checks.slice(0, 30));
-    await pick('KOVA/WETH'); a = await read();
+    await pick(NM('KOVA/WETH')); a = await read();
     ok(`daily ${tag}: a one-day spike says BURSTY`, a.chip === 'BURSTY');
-    await pick('NUMA/USDC'); a = await read();
+    await pick(NM('NUMA/USDC')); a = await read();
     ok(`daily ${tag}: a rising pool says EMERGING`, a.chip === 'EMERGING');
-    await pick('BOJA/USDC'); a = await read();
+    await pick(NM('BOJA/USDC')); a = await read();
     ok(`daily ${tag}: a one-trader day carries a one-off warning and tag`, a.oneoff && /ONE-OFF/.test(a.tags));
     ok(`daily ${tag}: no NaN`, noJunk(await p.innerText('#best')));
     ok(`daily ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
@@ -542,7 +584,7 @@ async function testPairs(browser) {
     });
     let a = await read();
     await snap(p, 'pair-' + tag);
-    ok(`pairs ${tag}: the title opens the pair view, one row per pool`, a.title === 'VELNA/WETH' && a.n === 4, `${a.title} ${a.n}`);
+    ok(`pairs ${tag}: the title opens the pair view, one row per pool`, a.title === NM('VELNA/WETH') && a.n === 4, `${a.title} ${a.n}`);
     ok(`pairs ${tag}: one gold BEST TO ENTER row, never an unverified pool`, a.gold.length === 1 && /BEST TO ENTER/.test(a.gold[0].txt) && !/UNVERIFIED/.test(a.gold[0].txt), a.gold.map((g) => g.txt.slice(0, 30)).join('|'));
     ok(`pairs ${tag}: unverified pools are tagged`, /UNVERIFIED/.test(a.body));
     ok(`pairs ${tag}: the volume bar splits across the pools and adds up`, a.segs === 4 && Math.abs(a.shares.reduce((x, y) => x + y, 0) - 100) <= 3, a.shares.join('+'));
@@ -557,7 +599,7 @@ async function testPairs(browser) {
     await p.evaluate((id) => document.querySelector(`#sheet tr[data-id="${id}"]`).click(), pick);
     await sleep(1400);
     const c = await p.evaluate(() => ({ open: !document.querySelector('#sheet').hidden, full: document.querySelector('#best [data-act="detail"]').dataset.id, h: document.querySelector('#best h2').textContent, kick: document.querySelector('#best').innerText, top: document.querySelector('#best').getBoundingClientRect().top }));
-    ok(`pairs ${tag}: a row opens that pool in the best-find card`, !c.open && c.full === pick && c.h === 'VELNA/WETH' && c.top >= -2 && c.top < 400, `${c.open} ${c.h} ${Math.round(c.top)}`);
+    ok(`pairs ${tag}: a row opens that pool in the best-find card`, !c.open && c.full === pick && c.h === NM('VELNA/WETH') && c.top >= -2 && c.top < 400, `${c.open} ${c.h} ${Math.round(c.top)}`);
     // the pair name opens the view from the table and from next best too
     await setWin(p, '30d');
     await fillQ(p, 'VELNA');
@@ -566,7 +608,7 @@ async function testPairs(browser) {
     await p.waitForSelector('#sheet:not([hidden])');
     await p.click('#sheet-pair');
     await sleep(150);
-    ok(`pairs ${tag}: a pool's detail links to its pair view`, (await p.textContent('#sheet-title')) === 'VELNA/WETH' && (await p.$$('#sheet tr[data-act="pair-row"]')).length === 4);
+    ok(`pairs ${tag}: a pool's detail links to its pair view`, (await p.textContent('#sheet-title')) === NM('VELNA/WETH') && (await p.$$('#sheet tr[data-act="pair-row"]')).length === 4);
     await p.click('#sheet-close');
     // a pool with no data in this window opens from the pair view with dashes (it used to throw in the best-find card)
     await fillQ(p, 'PRAXO');
@@ -601,7 +643,7 @@ async function testCharts(browser) {
     ok(`charts ${tag}: + zooms in around the price (±25% then ±12%)`, s1 === '25' && s2 === '12', `${s1} ${s2}`);
     ok(`charts ${tag}: …keeps the focus on the button for the keyboard`, (await p.evaluate(() => document.activeElement && document.activeElement.dataset.act)) === 'zoom');
     await press('[data-act="zreset"][data-chart="liq-best"]'); await sleep(100);
-    const sp0 = poolOf(await bestId(p)).shape.depthSpan, ws = [(await pzView(p, 'liq-best')).w];
+    const sp0 = fxShape(poolOf(await bestId(p))).depthSpan, ws = [(await pzView(p, 'liq-best')).w];
     for (let k = 0; k < 8 && (await p.isEnabled('[data-act="zoom"][data-chart="liq-best"][data-dir="-1"]')); k++) { await press('[data-act="zoom"][data-chart="liq-best"][data-dir="-1"]'); await sleep(100); ws.push((await pzView(p, 'liq-best')).w); }
     const capW = await p.evaluate(() => document.querySelector('[data-chartbox="liq-best"] .pz-cap1').textContent);
     ok(`charts ${tag}: reset, then − steps out (at most ×4 a press) to the whole field, no further (${capW})`, ws.length >= 2 && ws.slice(1).every((w, i) => w > ws[i] && w / ws[i] <= 4.01) && near(ws.at(-1), sp0[1] - sp0[0], 2e-3) && /[÷−].*…\s×/.test(capW), ws.map((w) => w.toFixed(3)).join('→') + ' ' + capW);
@@ -715,12 +757,12 @@ async function testPan(browser) {
     ok(`pan ${tag}: charts take sideways drags and pinches, vertical swipes stay the page's (touch-action ${ta})`, ta === 'pan-y');
     let v = await pzView(p, 'liq-best');
     ok(`pan ${tag}: the liquidity chart opens on the price, ±45% wide`, near(v.c, 0) && near(v.w, 0.9), JSON.stringify(v));
-    const SP = poolOf(await bestId(p)).shape.depthSpan, edge0 = SP[0] + 0.45; // the view's centre can go no lower
-    await pzDrag(p, 'liq-best', phone ? 140 : 260, { up: false });
+    const SP = fxShape(poolOf(await bestId(p))).depthSpan, NL = -SP[0] <= SP[1], edge0 = NL ? SP[0] + 0.45 : SP[1] - 0.45; // the view's centre goes no further (v0.9.0: towards the nearer end, the map may read mirrored)
+    await pzDrag(p, 'liq-best', (NL ? 1 : -1) * (phone ? 140 : 260), { up: false });
     const end = await pzEndRead(p, 'liq-best', ''), mid = await pzView(p, 'liq-best');
     await p.mouse.up();
     v = await pzSettled(p, 'liq-best');
-    ok(`pan ${tag}: the bars past ±45% are reachable, and past the map's end a drag rubber-bands over a plain end (nothing lies beyond: no hatch, no "no data"), then springs back`, mid.c < edge0 - 0.005 && /pz-end l none\|$/.test(end) && near(v.c, edge0, 2e-3), `${mid.c} ${end} ${v.c}`);
+    ok(`pan ${tag}: the bars past ±45% are reachable, and past the map's end a drag rubber-bands over a plain end (nothing lies beyond: no hatch, no "no data"), then springs back`, (NL ? mid.c < edge0 - 0.005 : mid.c > edge0 + 0.005) && new RegExp(`pz-end ${NL ? 'l' : 'r'} none\\|$`).test(end) && near(v.c, edge0, 2e-3), `${mid.c} ${end} ${v.c}`);
     if (await p.$('[data-act="zreset"][data-chart="liq-best"]')) { await pzClick(p, '[data-act="zreset"][data-chart="liq-best"]'); await sleep(150); }
     // + twice: two zoom steps around the view's centre
     await pzClick(p, '[data-act="zoom"][data-chart="liq-best"][data-dir="1"]'); await sleep(120);
@@ -866,7 +908,7 @@ async function testPan(browser) {
 // units; a real 0 past the bars draws nothing and an unread stretch is hatched.
 const eInt = (a, b) => (b <= a ? 0 : a >= 0 ? 2 * (Math.exp(-a / 2) - Math.exp(-b / 2)) : b <= 0 ? 2 * (Math.exp(b / 2) - Math.exp(a / 2)) : eInt(a, 0) + eInt(0, b));
 function liqExpect(pool, view, detail = false) { // what the page should draw for this view: [{ x, y, w, h }] in the chart's 480 × 120 box
-  const sh = pool.shape, E = sh.depthEdges, step = sh.depthStep.fine, [v0, v1] = view, X = (o) => ((o - v0) / (v1 - v0)) * 480;
+  const sh = fxShape(pool), E = sh.depthEdges, step = sh.depthStep.fine, [v0, v1] = view, X = (o) => ((o - v0) / (v1 - v0)) * 480; // v0.9.0: as shown
   const fr = sh.fullRangeUsd > 0 ? sh.fullRangeUsd : 0, [la, lb] = sh.fullRangeSpan || [0, 0], c = fr ? fr / eInt(la, lb) : 0;
   const bars = sh.depth.map(([o, v], i) => ({ a: E[i], b: E[i + 1], v })).filter((b) => b.b > v0 && b.a < v1);
   const dens = (b) => (b.v * step) / (b.b - b.a);
@@ -929,7 +971,7 @@ async function testDepth(browser) {
     const t = await openUnlocked(browser, 'default', { phone, width: 1440 }), p = t.page, tag = phone ? 'phone' : 'laptop';
     const pick = async (pair) => { await p.evaluate((pair) => { window.dispatchEvent(new WheelEvent('wheel')); [...document.querySelectorAll('#best [role="tab"]')].find((e) => e.querySelector('.tn').textContent === pair).click(); }, pair); await sleep(150); };
     const look = (id = 'liq-best') => p.evaluate(LIQ_LOOK, id);
-    const bp = poolOf(await bestId(p)), sp = bp.shape.depthSpan;
+    const bp = poolOf(await bestId(p)), sp = fxShape(bp).depthSpan; // v0.9.0: as shown
     let a = await look();
     ok(`depth ${tag}: the default view is ±45% around the price, with more to see both ways`, /^0\.0000,0\.9000$/.test(a.view) && a.edges === 2, a.view + ' ' + a.edges);
     let m = barsMatch(a.bars, liqExpect(bp, viewOf(a)), a.band);
@@ -941,7 +983,7 @@ async function testDepth(browser) {
     m = barsMatch(a.bars, liqExpect(bp, viewOf(a)), a.band);
     const wr = Math.max(...a.bars.map((b) => b.w)) / Math.min(...a.bars.map((b) => b.w));
     ok(`depth ${tag}: …the far bars are as wide as their edges (widest ${wr.toFixed(0)}× the narrowest), drawn by value per width, the band across the whole field`, m.ok && wr > 8, m.why);
-    ok(`depth ${tag}: …on a log axis marked as moves of the price (${a.ticks.join(' ')})`, a.ticks.includes('PRICE') && a.ticks.some((x) => /^×\d/.test(x)), a.ticks.join(' '));
+    ok(`depth ${tag}: …on a log axis marked as moves of the price (${a.ticks.join(' ')})`, a.ticks.includes('PRICE') && a.ticks.some((x) => /^[×÷]\d/.test(x) || /^−[5-9]\d%$/.test(x)), a.ticks.join(' '));
     // past the right end a drag rubber-bands over a plain end: nothing lies beyond (a real 0), never "no data"
     await pzDrag(p, 'liq-best', -160, { up: false });
     const endR = await pzEndRead(p, 'liq-best', 'r');
@@ -949,10 +991,11 @@ async function testDepth(browser) {
     ok(`depth ${tag}: past the end of the field a drag shows a plain end (no hatch: nothing is there)`, endR === 'pz-end r none|', endR);
     await pzClick(p, '[data-act="zreset"][data-chart="liq-best"]'); await sleep(150);
     // KOVA: 40% of its parked value above sits past ±45%; the "parked" label reads the fine bars only
-    await pick('KOVA/WETH');
+    await pick(NM('KOVA/WETH'));
     const kp = poolOf(await bestId(p));
-    const r30 = kp.w['30d'].range, fineUp = kp.shape.depth.filter(([o, v]) => o > r30 + 1e-9 && o <= 0.45 && v != null).reduce((s2, d) => s2 + d[1], 0);
-    const allUp = kp.shape.depth.filter(([o, v]) => o > r30 + 1e-9 && v != null).reduce((s2, d) => s2 + d[1], 0);
+    const ks = fxShape(kp), sd = fxInv(kp) ? -1 : 1; // v0.9.0: KOVA reads the other way round: its parked side shows below the price
+    const r30 = kp.w['30d'].range, fineUp = ks.depth.filter(([o, v]) => sd * o > r30 + 1e-9 && sd * o <= 0.45 && v != null).reduce((s2, d) => s2 + d[1], 0);
+    const allUp = ks.depth.filter(([o, v]) => sd * o > r30 + 1e-9 && v != null).reduce((s2, d) => s2 + d[1], 0);
     a = await look();
     const parsed = (txt) => { const mm = /\$([\d.]+)([KM]?)/.exec(txt || ''); return mm ? +mm[1] * ({ K: 1e3, M: 1e6 }[mm[2]] || 1) : null; };
     const up = parsed(a.mlab[a.mlab.length - 1]);
@@ -960,20 +1003,21 @@ async function testDepth(browser) {
     ok(`depth ${tag}: no layer drawn where the pool has none (KOVA: fullRangeUsd 0)`, a.fr === 0 && !/Full range/.test(a.legend), a.legend.slice(-60));
     for (let k = 0; k < 6 && (await p.isVisible('[data-pz="liq-best"] > .pz-edge.r')); k++) { await pzClick(p, '[data-pz="liq-best"] > .pz-edge.r'); await sleep(380); }
     a = await look();
-    ok(`depth ${tag}: panned to the right end the view stops at the last bar (+${kp.shape.depthSpan[1]})`, near(+a.view.split(',')[0], kp.shape.depthSpan[1] - 0.45, 2e-3), a.view);
+    ok(`depth ${tag}: panned to the right end the view stops at the last bar (+${ks.depthSpan[1]})`, near(+a.view.split(',')[0], ks.depthSpan[1] - 0.45, 2e-3), a.view);
     // QUARX: unread from its fourth coarse bar up: hatched out to the tick limit, "not read beyond", never a bar of 0, no layer
     const qp = live.pools.find((x) => x.t0.sym === 'QUARX');
     await openPool(p, 'QUARX');
     await zoomAllOut(p, 'liq-detail', '#sheet');
     a = await look('liq-detail');
     const nulls = qp.shape.depth.filter((d) => d[1] === null).length;
-    ok(`depth ${tag}: unread bars are hatched (${a.unread} of ${nulls}) and the unread "beyond" says so, never $0; no layer where it couldn't be measured`, a.unread === nulls && a.by.some((x) => /not read beyond/.test(x.t)) && /Not read/.test(a.legend) && !/\$0 /.test(a.by.map((x) => x.t).join(' ')) && a.fr === 0 && /×10/.test(a.cap), JSON.stringify({ u: a.unread, by: a.by, cap: a.cap }));
+    ok(`depth ${tag}: unread bars are hatched (${a.unread} of ${nulls}) and the unread "beyond" says so, never $0; no layer where it couldn't be measured`, a.unread === nulls && a.by.some((x) => /not read beyond/.test(x.t)) && /Not read/.test(a.legend) && !/\$0 /.test(a.by.map((x) => x.t).join(' ')) && a.fr === 0 && /[×÷]10/.test(a.cap), JSON.stringify({ u: a.unread, by: a.by, cap: a.cap }));
     m = barsMatch(a.bars, liqExpect(qp, viewOf(a), true), a.band);
     ok(`depth ${tag}: …its read bars still sit on their edges at ×${a.cap.split('×').pop()}`, m.ok, m.why);
-    await pzDrag(p, 'liq-detail', -160, { up: false });
-    const endQ = await pzEndRead(p, 'liq-detail', 'r');
+    const qs = fxInv(qp) ? 'l' : 'r'; // v0.9.0: its unread side, as shown
+    await pzDrag(p, 'liq-detail', qs === 'r' ? -160 : 160, { up: false });
+    const endQ = await pzEndRead(p, 'liq-detail', qs);
     await p.mouse.up(); await sleep(400);
-    ok(`depth ${tag}: …past its unread end a drag shows the hatch, marked "not read" (never "no data")`, endQ === 'pz-end r|NOT READ' || endQ === 'pz-end r|', endQ);
+    ok(`depth ${tag}: …past its unread end a drag shows the hatch, marked "not read" (never "no data")`, endQ === `pz-end ${qs}|NOT READ` || endQ === `pz-end ${qs}|`, endQ);
     await closePool(p);
     // ORVO: a stray position near ×200: the whole field reaches it, and its far bar shows (a sliver at least)
     const op = live.pools.find((x) => x.t0.sym === 'ORVO');
@@ -981,7 +1025,7 @@ async function testDepth(browser) {
     await zoomAllOut(p, 'liq-detail', '#sheet');
     a = await look('liq-detail');
     m = barsMatch(a.bars, liqExpect(op, viewOf(a), true), a.band);
-    ok(`depth ${tag}: a stray far position stretches the field (${a.cap}) and its bar is drawn out to the end`, /×2\d\d$/.test(a.cap) && m.ok && a.bars.some((b) => b.x + b.w > 470), a.cap + ' ' + m.why);
+    ok(`depth ${tag}: a stray far position stretches the field (${a.cap}) and its bar is drawn out to the end`, (fxInv(op) ? /^÷2\d\d /.test(a.cap) && a.bars.some((b) => b.x < 10) : /×2\d\d$/.test(a.cap) && a.bars.some((b) => b.x + b.w > 470)) && m.ok, a.cap + ' ' + m.why); // (v0.9.0: ORVO reads the other way round: its stray position shows below the price)
     await closePool(p);
     ok(`depth ${tag}: no page errors, no NaN`, t.errors.length === 0 && noJunk(await bodyText(p)), t.errors[0]);
     await t.ctx.close();
@@ -1063,7 +1107,7 @@ async function testHistory(browser) {
 
 // ---------- 4f4. the stablecoin-pairs switch: off by default, those pairs hidden everywhere but favourites and the benchmark ----------
 // Fixture pairs quoted in USDC (and TOVI/MUNT, whose quote is a stablecoin by its address only) are the stablecoin pairs.
-const isStableFx = (p) => p.t1.sym === 'USDC' || p.t1.addr === STABLE_PROBE_ADDR;
+const isStableFx = (p) => [p.t0, p.t1].some((t) => ['USDC', 'USDT'].includes(t.sym) || t.addr === STABLE_PROBE_ADDR); // (v0.9.0: USDT/USDC both ways round)
 const SEEN_LISTS = () => ({
   tabs: [...document.querySelectorAll('#best [role="tab"] .tn')].map((e) => e.textContent), kick: document.querySelector('#best .lbl.acc').textContent,
   next: [...document.querySelectorAll('#next .nb-row .pn')].map((e) => e.textContent), nextSub: document.querySelector('#next .sub').textContent,
@@ -1081,7 +1125,7 @@ async function testStable(browser) {
     ok(`stable ${tag}: the switch is off by default, a switch for assistive tech, and says how many pairs it hides (${a.n})`, a.sw === 'false' && /Off/.test(a.swText) && a.n === `${N} hidden` && (await p.getAttribute('#f-stab', 'role')) === 'switch', JSON.stringify([a.sw, a.swText, a.n, N]));
     ok(`stable ${tag}: All pools lists no stablecoin pair, and counts them hidden`, a.rows.length === pools.length - N && !a.rows.some(isStPair) && a.count.includes(`${N} HIDDEN · STABLECOIN PAIRS OFF`), `${a.rows.length}/${pools.length - N} ${a.count}`);
     ok(`stable ${tag}: Next best and the best-find tabs list none, with the hidden count`, a.next.length > 0 && !a.next.some(isStPair) && /hidden · stablecoin pairs off/.test(a.nextSub) && a.tabs.length > 0 && !a.tabs.some(isStPair) && /HIDDEN · STABLECOIN PAIRS OFF/.test(a.kick), JSON.stringify({ next: a.next, tabs: a.tabs, kick: a.kick }));
-    ok(`stable ${tag}: the benchmark stays (${a.bench.slice(0, 20)})`, /UNI\/WETH/.test(a.bench));
+    ok(`stable ${tag}: the benchmark stays (${a.bench.slice(0, 20)})`, a.bench.includes(NM('UNI/WETH'))); // (v0.9.0: its name as shown)
     // a stablecoin known only by its address (TOVI/MUNT: MUNT sits at USDC's address on Base)
     await fillQ(p, 'TOVI');
     ok(`stable ${tag}: a pair whose stablecoin is known by its contract address only is hidden too`, (await p.$$('#all tbody tr.row')).length === 0);
@@ -1122,7 +1166,7 @@ async function testStable(browser) {
   const f = await openUnlocked(browser, 'default', { width: 1440, stableDefault: true, storage: { 'lps.hint': '1', 'lps.fav': JSON.stringify([numa[0].id]) } }), p = f.page;
   await p.click('[data-act="more"]').catch(() => {}); await sleep(150);
   let a = await p.evaluate(SEEN_LISTS);
-  ok('stable: a starred stablecoin pair still shows (table, best-find tabs, favourites), its twin pool stays hidden', a.rows.filter((x) => x === 'NUMA/USDC').length === 1 && a.tabs.includes('NUMA/USDC') && a.fav.includes('NUMA/USDC') && a.n === `${N - 1} hidden`, JSON.stringify({ rows: a.rows.filter((x) => x === 'NUMA/USDC').length, tabs: a.tabs, fav: a.fav, n: a.n }));
+  ok('stable: a starred stablecoin pair still shows (table, best-find tabs, favourites), its twin pool stays hidden', a.rows.filter((x) => x === NM('NUMA/USDC')).length === 1 && a.tabs.includes(NM('NUMA/USDC')) && a.fav.includes(NM('NUMA/USDC')) && a.n === `${N - 1} hidden`, JSON.stringify({ rows: a.rows.filter((x) => x === NM('NUMA/USDC')).length, tabs: a.tabs, fav: a.fav, n: a.n }));
   await fillQ(p, numa[0].id.slice(0, 12));
   await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); document.querySelector('#all tbody tr.row td:nth-child(3)').click(); });
   await p.waitForSelector('#sheet:not([hidden])'); await sleep(250);
@@ -1524,7 +1568,7 @@ async function testRefresh(browser) {
   await sleep(1600);
   await p.click('#refresh');
   await p.waitForFunction(() => /Refresh failed/.test(document.querySelector('#refresh-msg').textContent), null, { timeout: 8000 });
-  ok('refresh: a failure keeps the last good data and says so', /^Refresh failed — showing data from \d\d:\d\d$/.test(await p.textContent('#refresh-msg')) && (await p.textContent('#best h2')) === 'VELNA/WETH');
+  ok('refresh: a failure keeps the last good data and says so', /^Refresh failed — showing data from \d\d:\d\d$/.test(await p.textContent('#refresh-msg')) && (await p.textContent('#best h2')) === NM('VELNA/WETH'));
   ok('refresh: no page errors', t.errors.length === 0, t.errors[0]);
   await t.ctx.close();
 }
@@ -1820,7 +1864,7 @@ async function testSearch(browser) {
     await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); document.querySelector('#f-q').scrollIntoView({ block: 'start' }); });
     await p.click('#f-q'); await p.keyboard.type('vel', { delay: 30 }); await sleep(200);
     let a = await list();
-    ok(`search ${tag}: typing opens suggestions, likeliest first (prefix, then volume)`, a.on && a.exp === 'true' && a.items[0] === 'PAIR VELNA/WETH' && a.items[1] === 'TOKEN VELNA', a.items.join(' | '));
+    ok(`search ${tag}: typing opens suggestions, likeliest first (prefix, then volume)`, a.on && a.exp === 'true' && a.items[0] === 'PAIR ' + NM('VELNA/WETH') && a.items[1] === 'TOKEN VELNA', a.items.join(' | '));
     ok(`search ${tag}: no greyed completion: the field holds exactly what was typed`, a.hint === '' && a.v === 'vel', JSON.stringify({ hint: a.hint, v: a.v }));
     if (SHOTS) await snap(p, `p2-search-${tag}`, '#all');
     await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await sleep(80);
@@ -1828,7 +1872,7 @@ async function testSearch(browser) {
     ok(`search ${tag}: arrow keys move through the list (aria-activedescendant)`, a.act === 'qo-1');
     await p.keyboard.press('ArrowUp'); await p.keyboard.press('Enter'); await sleep(250);
     a = await list();
-    ok(`search ${tag}: Enter picks it: the table filters to that pair (native ETH included)`, !a.on && a.v === 'VELNA/WETH' && a.rows.length === 4 && a.rows.every((x) => /^VELNA\/(W?ETH)$/.test(x)), a.rows.join(','));
+    ok(`search ${tag}: Enter picks it: the table filters to that pair (native ETH included)`, !a.on && a.v === NM('VELNA/WETH') && a.rows.length === 4 && a.rows.every((x) => /^W?ETH\/VELNA$/.test(x)), a.rows.join(','));
     // Enter (the Search key) keeps what was typed and only puts the keyboard away
     await p.focus('#f-q'); await p.fill('#f-q', ''); await p.keyboard.type('num', { delay: 30 }); await sleep(150);
     await p.keyboard.press('Enter'); await sleep(250);
@@ -1843,7 +1887,7 @@ async function testSearch(browser) {
     const o = await p.locator('#q-list .qopt').first().boundingBox();
     await p.mouse.click(o.x + o.width / 2, o.y + o.height / 2); await sleep(250);
     a = await list();
-    ok(`search ${tag}: a tap on a suggestion picks it`, a.v === 'KOVA/WETH' && !a.on && a.rows.length >= 1 && a.rows.every((x) => x.startsWith('KOVA')), a.v);
+    ok(`search ${tag}: a tap on a suggestion picks it`, a.v === NM('KOVA/WETH') && !a.on && a.rows.length >= 1 && a.rows.every((x) => x.includes('KOVA')), a.v);
     // a pool id opens that pool
     const pool = live.pools.find((x) => x.t0.sym === 'SELT');
     await p.fill('#f-q', ''); await p.keyboard.type(pool.id.slice(0, 7), { delay: 20 }); await sleep(150);
@@ -2166,7 +2210,7 @@ async function testTouch(browser) {
       v1 = await pzSettled(p, 'liq-best');
       rest = await p.evaluate(() => ({ hatch: document.querySelectorAll('[data-pz="liq-best"] .pz-end').length, out: document.querySelector('[data-act="zoom"][data-chart="liq-best"][data-dir="-1"]').disabled }));
     }
-    const SPt = poolOf(await bestId(p)).shape.depthSpan, capT = await liqSpan(p, 'liq-best');
+    const SPt = fxShape(poolOf(await bestId(p))).depthSpan, capT = await liqSpan(p, 'liq-best');
     ok(`touch ${tag}: pinched closed, the view stops at the whole field (${capT}): every bar, no hatch, − disabled`, near(v1.c, (SPt[0] + SPt[1]) / 2, 2e-3) && near(v1.w, SPt[1] - SPt[0], 2e-3) && rest.hatch === 0 && rest.out && /…/.test(capT), `${JSON.stringify(v1)} ${JSON.stringify(rest)} ${capT}`);
     // a double tap (two finger taps) resets
     const sb = await p.evaluate(STILL_BOX, { sel: '[data-pz="liq-best"]' }), hb = { x: sb.x + sb.w / 2, y: sb.y + 70 }; // in view and at rest first, as the live audit does
@@ -2302,7 +2346,7 @@ async function testTerms(browser) {
     const best = await keys();
     ok(`terms ${tag}: the best find explains its fee tier, chain, version, range, gem, net APR, LVR and chips`, ['fee', 'v3', 'range', 'gem', 'net', 'lvr', 'edge', 'sigma', 'room', 'stop'].every((k) => best.includes(k)) && (best.includes('base') || best.includes('ethereum')), best.join(','));
     // the hook, in plain words
-    await p.evaluate(() => [...document.querySelectorAll('#best [role="tab"]')].find((e) => e.querySelector('.tn').textContent === 'TALI/WETH').click()); await sleep(150);
+    await p.evaluate((nm) => [...document.querySelectorAll('#best [role="tab"]')].find((e) => e.querySelector('.tn').textContent === nm).click(), NM('TALI/WETH')); await sleep(150);
     await press('#best .tags [data-term="hook"]');
     let a = await p.evaluate(POP);
     ok(`terms ${tag}: tapping "hook" opens a small note: "${HOOK.slice(0, 40)}…"`, a.on && a.gl === HOOK && a.inside, JSON.stringify(a).slice(0, 140));
@@ -2572,34 +2616,30 @@ const pairOfFx = (p) => [p.t0.sym, p.t1.sym].map(symNx);
 const samePairFx = (a, b) => a.pairKey === b.pairKey || pairOfFx(a).slice().sort().join('/') === pairOfFx(b).slice().sort().join('/');
 // the detail chart's ghost (v0.4.5): every pool of the pair onto the open pool's edges, summed bar by bar (unknown where any
 // bar wasn't read); the scale takes the ghost's tallest bar in view, but never more than 4× this pool's own tallest
-function ontoFx(base, q, shift = 0) {
-  const E = base.shape.depthEdges, tg = base.shape.depth.map(([, v], i) => ({ a: E[i], b: E[i + 1], v }));
-  const flip = pairOfFx(q)[0] === pairOfFx(base)[1] && pairOfFx(q)[1] === pairOfFx(base)[0];
-  let src = q.shape.depth.map(([, v], i) => ({ a: q.shape.depthEdges[i] + shift, b: q.shape.depthEdges[i + 1] + shift, v }));
-  if (flip) src = src.map((x) => ({ a: -x.b, b: -x.a, v: x.v })).reverse();
+function ontoFx(base, q, shift = 0) { // v0.9.0: both as shown (the pair's one orientation), so no pool's bars are turned
+  const bs = fxShape(base), qs = fxShape(q), E = bs.depthEdges, tg = bs.depth.map(([, v], i) => ({ a: E[i], b: E[i + 1], v }));
+  const src = qs.depth.map(([, v], i) => ({ a: qs.depthEdges[i] + shift, b: qs.depthEdges[i + 1] + shift, v }));
   return tg.map((t) => { let v = 0; for (const x of src) { const ov = Math.min(t.b, x.b) - Math.max(t.a, x.a); if (ov > 1e-12) { if (x.v == null) return null; v += (x.v * ov) / (x.b - x.a); } } return v; });
 }
 function ghostOf(base) {
   const peers = FXD.live.pools.filter((q) => q.id !== base.id && samePairFx(base, q) && q.shape.depth.some((d) => d[1] != null));
   if (!peers.length) return null;
   const L = peers.map((q) => ontoFx(base, q));
-  return base.shape.depth.map(([, v], i) => (v != null && L.every((l) => l[i] != null) ? v + L.reduce((s, l) => s + l[i], 0) : null));
+  return fxShape(base).depth.map(([, v], i) => (v != null && L.every((l) => l[i] != null) ? v + L.reduce((s, l) => s + l[i], 0) : null));
 }
 function ghostCap(base, view) {
   const g = ghostOf(base);
   if (!g) return 0;
-  const sh = base.shape, E = sh.depthEdges, step = sh.depthStep.fine, [v0, v1] = view, inV = (i) => E[i + 1] > v0 && E[i] < v1, dn = (v, i) => (v * step) / (E[i + 1] - E[i]);
+  const sh = fxShape(base), E = sh.depthEdges, step = sh.depthStep.fine, [v0, v1] = view, inV = (i) => E[i + 1] > v0 && E[i] < v1, dn = (v, i) => (v * step) / (E[i + 1] - E[i]);
   const own = Math.max(1, ...sh.depth.map(([, v], i) => (inV(i) && v != null ? dn(v, i) : 0)));
   const gw = Math.max(0, ...g.map((v, i) => (inV(i) && v != null ? dn(v, i) : 0)));
   return Math.min(gw, 4 * own);
 }
 function mgModel(base, layers, view, shift = 0) { // layers: pools in stack order; shift: a planted misalignment (log units)
-  const sh = base.shape, E = sh.depthEdges, step = sh.depthStep.fine, [v0, v1] = view, X = (o) => ((o - v0) / (v1 - v0)) * 480;
+  const sh = fxShape(base), E = sh.depthEdges, step = sh.depthStep.fine, [v0, v1] = view, X = (o) => ((o - v0) / (v1 - v0)) * 480;
   const tg = sh.depth.map(([, v], i) => ({ a: E[i], b: E[i + 1], v }));
-  const onto = (q) => {
-    const flip = pairOfFx(q)[0] === pairOfFx(base)[1] && pairOfFx(q)[1] === pairOfFx(base)[0];
-    let src = q.shape.depth.map(([, v], i) => ({ a: q.shape.depthEdges[i] + shift, b: q.shape.depthEdges[i + 1] + shift, v }));
-    if (flip) src = src.map((x) => ({ a: -x.b, b: -x.a, v: x.v })).reverse();
+  const onto = (q) => { // v0.9.0: as shown, every pool of the pair the same way round
+    const qs = fxShape(q), src = qs.depth.map(([, v], i) => ({ a: qs.depthEdges[i] + shift, b: qs.depthEdges[i + 1] + shift, v }));
     return tg.map((t) => { let v = 0; for (const x of src) { const ov = Math.min(t.b, x.b) - Math.max(t.a, x.a); if (ov > 1e-12) { if (x.v == null) return null; v += (x.v * ov) / (x.b - x.a); } } return v; });
   };
   const L = layers.map(onto), inV = (t) => t.b > v0 && t.a < v1;
@@ -2613,7 +2653,7 @@ function mgModel(base, layers, view, shift = 0) { // layers: pools in stack orde
 }
 const MG_LOOK = (id) => {
   const h = document.querySelector(`[data-pz="${id}"]`), box = h.closest('[data-chartbox]'), seg = (d) => [...String(d).matchAll(/M(-?[\d.]+) (-?[\d.]+)v(-?[\d.]+)h([\d.]+)v/g)].map((m) => ({ x: +m[1], y: +m[2], h: -m[3], w: +m[4] }));
-  return { view: h.dataset.view, chips: [...box.querySelectorAll('[data-act="merge"]')].map((b) => ({ id: b.dataset.id, on: b.getAttribute('aria-pressed') === 'true', txt: b.textContent, chain: !!b.querySelector('.cg') })),
+  return { view: h.dataset.view, chips: [...box.querySelectorAll('[data-act="merge"]:not(.self)')].map((b) => ({ id: b.dataset.id, on: b.getAttribute('aria-pressed') === 'true', txt: b.textContent, chain: !!b.querySelector('.cg') })),
     base: seg([...h.querySelectorAll('.pz-c svg path:not(.mg)')].map((x) => x.getAttribute('d')).join('')),
     layers: [...h.querySelectorAll('.pz-c svg path.mg')].map((x) => ({ id: x.dataset.pid, segs: seg(x.getAttribute('d')) })),
     line: (box.querySelector('.mgline') || {}).textContent || '', unread: h.querySelectorAll('rect.mg-nr').length };
@@ -2682,7 +2722,7 @@ async function testMerge(browser) {
     ok(`merge ${tag}: a second tap takes that pool off (the other stays)`, a.layers.length === 1 && a.layers[0].id === q2.id && !a.chips[0].on && o2.ok, o2.why);
     await tap(q2.id);
     a = await look();
-    const back = barsMatch((await p.evaluate(LIQ_LOOK, ID)).bars, liqExpect(base, viewOf(a), true), (await p.evaluate(LIQ_LOOK, ID)).band);
+    const back = barsMatch((await p.evaluate(LIQ_LOOK, ID)).bars, liqExpect(base, viewOf(a), false), (await p.evaluate(LIQ_LOOK, ID)).band); // v0.9.0: alone, its own scale (no whole-pair ghost)
     ok(`merge ${tag}: with every chip off the chart is this pool alone again, exactly as before`, a.layers.length === 0 && a.chips.every((c) => !c.on) && back.ok, back.why);
     // another pool opens on itself only
     await tap(q1.id); await closePool(p);
@@ -2893,7 +2933,7 @@ const FL_LOOK = (root) => {
   if (!box) return null;
   const c = box.querySelector('.cmp'), ban = c && c.querySelector('.cmp-ban'), b = c && c.querySelector('.cmp-b'), gh = box.querySelector('path.ghost');
   return { ph: c ? c.dataset.ph : null, layers: box.querySelectorAll('path.mg').length, lit: box.querySelectorAll('.mgc.fl-on').length,
-    pressed: [...box.querySelectorAll('[data-act="merge"]')].filter((x) => x.getAttribute('aria-pressed') === 'true').length, chips: box.querySelectorAll('[data-act="merge"]').length,
+    pressed: [...box.querySelectorAll('[data-act="merge"]:not(.self)')].filter((x) => x.getAttribute('aria-pressed') === 'true').length, chips: box.querySelectorAll('[data-act="merge"]:not(.self)').length,
     ban: !!ban && getComputedStyle(ban).visibility === 'visible', banTxt: ban ? ban.textContent : '', badge: !!b && getComputedStyle(b).visibility === 'visible', badgeTxt: b ? b.textContent : '', replay: !!(b && b.matches('button[data-act="flash"]')),
     ghost: gh ? +gh.getAttribute('opacity') : 0, legend: /Whole pair · \d+ pools/.test(box.querySelector('.legend').textContent) };
 };
@@ -4621,7 +4661,7 @@ async function testWsHistory(browser) {
       let csv = '';
       if (dl) { const f = await dl.path().catch(() => null); if (f) csv = fs.readFileSync(f, 'utf8'); }
       const lines = csv.trim().split('\n'), row = lines.find((l) => l.startsWith(new Date(h.y[iv][0]).toISOString().slice(0, 10)));
-      ok(`history ws ${tag}: CSV saves the ${n90} days in view, a volume not read is an empty cell`, /^day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed(,x_median,mark(,valued_at_market)?)?$/.test(lines[0]) && lines.length === n90 + 1 && !!row && row.split(',')[3] === '', `${lines.length} lines · ${row ? row.split(',').slice(3, 5).join('|') : 'no row'}`);
+      ok(`history ws ${tag}: CSV saves the ${n90} days in view, a volume not read is an empty cell`, /^day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed(,x_median,mark(,valued_at_market(,price_\w+_per_\w+)?)?)?$/.test(lines[0]) && lines.length === n90 + 1 && !!row && row.split(',')[3] === '', `${lines.length} lines · ${row ? row.split(',').slice(3, 5).join('|') : 'no row'}`);
     } else {
       // a finger: hold, then slide: the crosshair follows, the page doesn't scroll
       const before = await p.evaluate(() => ({ cur: window.__lpsHooks.ws().cur, sb: document.querySelector('#ws-body').scrollTop }));
@@ -4846,7 +4886,7 @@ async function testWayWs(browser) {
 const TIER_LOOK = (root) => {
   const box = document.querySelector(`${root} [data-chartbox^="liq-"]`);
   if (!box) return null;
-  const c = box.querySelector('.mgchips'), chips = [...box.querySelectorAll('[data-act="merge"]')];
+  const c = box.querySelector('.mgchips'), chips = [...box.querySelectorAll('[data-act="merge"]:not(.self)')];
   const h = (pid) => { const pa = box.querySelector(`path.mg[data-pid="${pid}"]`); return pa ? [...pa.getAttribute('d').matchAll(/v(-?[\d.]+)h/g)].reduce((a, m) => a + Math.abs(+m[1]), 0) / 2 : 0; };
   return { ph: c ? c.dataset.ph || 'end' : null, chips: chips.length, pressed: chips.filter((b) => b.getAttribute('aria-pressed') === 'true').length, wait: box.querySelectorAll('.mgc.fl-wait').length, lit: box.querySelectorAll('.mgc.fl-on').length,
     selfWait: !!box.querySelector('.mgc.self.fl-wait'), layers: box.querySelectorAll('path.mg').length, ids: chips.map((b) => b.dataset.id), hs: Object.fromEntries(chips.map((b) => [b.dataset.id, h(b.dataset.id)])),
@@ -6694,7 +6734,7 @@ async function testTokenLinks(browser) {
     const t = await openUnlocked(browser, 'default', o), p = t.page;
     // the best find: its title opens the pair view, so the coin pages sit in its meta line; the title stays the pair
     let b = await p.evaluate(TL_LOOK, '#best .best-meta'), h = await p.evaluate(TL_LOOK, '#best h2');
-    ok(`tokenlinks ${tag}: the best find's title is still the pair (one button, no link inside)`, h && h.text === 'VELNA/WETH' && h.a.length === 0, JSON.stringify(h));
+    ok(`tokenlinks ${tag}: the best find's title is still the pair (one button, no link inside)`, h && h.text === NM('VELNA/WETH') && h.a.length === 0, JSON.stringify(h));
     ok(`tokenlinks ${tag}: the best find links each coin: VELNA to CoinGecko (no CoinMarketCap slug), WETH to Ethereum on CoinMarketCap`, b && b.a.length === 2 && b.a.every(good)
       && b.a[0].t === 'VELNA' && b.a[0].href === CG('velna-made-up') && b.a[1].t === 'WETH' && b.a[1].href === CMC('ethereum'), JSON.stringify(b && b.a));
     if (SHOTS) { // a fixed ribbon on every screenshot (made-up data)
@@ -6730,10 +6770,10 @@ async function testTokenLinks(browser) {
     await p.click('#sheet-close'); await sleep(200);
     // wrapped and native ETH go to Ethereum; a token with no ids, and one with no links field, stay plain text
     await openPool(p, 'VELNA/ETH'); s = await p.evaluate(TL_LOOK, '#sheet-title');
-    ok(`tokenlinks ${tag}: native ETH links to Ethereum; VELNA (CoinGecko id only) to CoinGecko`, s.text === 'VELNA/ETH' && s.a.length === 2 && s.a[0].href === CG('velna-made-up') && s.a[0].al === 'VELNA on CoinGecko (opens a new tab)' && s.a[1].href === CMC('ethereum'), JSON.stringify(s.a));
+    ok(`tokenlinks ${tag}: native ETH links to Ethereum; VELNA (CoinGecko id only) to CoinGecko`, s.text === NM('VELNA/ETH') && s.a.length === 2 && s.a.find((x) => x.t === 'VELNA').href === CG('velna-made-up') && s.a.find((x) => x.t === 'VELNA').al === 'VELNA on CoinGecko (opens a new tab)' && s.a.find((x) => x.t === 'ETH').href === CMC('ethereum') && s.a.map((x) => x.t).join('/') === NM('VELNA/ETH'), JSON.stringify(s.a));
     await p.click('#sheet-close'); await sleep(200);
     await openPool(p, 'TALI/WETH'); s = await p.evaluate(TL_LOOK, '#sheet-title');
-    ok(`tokenlinks ${tag}: a token with neither id (TALI) is plain text; WETH beside it goes to Ethereum`, s.text === 'TALI/WETH' && s.a.length === 1 && s.a[0].t === 'WETH' && s.a[0].href === CMC('ethereum'), JSON.stringify(s.a));
+    ok(`tokenlinks ${tag}: a token with neither id (TALI) is plain text; WETH beside it goes to Ethereum`, s.text === NM('TALI/WETH') && s.a.length === 1 && s.a[0].t === 'WETH' && s.a[0].href === CMC('ethereum'), JSON.stringify(s.a));
     await p.click('#sheet-close'); await sleep(200);
     await openPool(p, 'MUNT'); s = await p.evaluate(TL_LOOK, '#sheet-title');
     ok(`tokenlinks ${tag}: a token with no links field (MUNT) is plain text, no error`, /\/MUNT$/.test(s.text) && s.a.every((x) => x.t !== 'MUNT') && s.a.length === 1, JSON.stringify(s));
@@ -6742,7 +6782,7 @@ async function testTokenLinks(browser) {
     await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); scrollTo(0, 0); }); await sleep(150);
     await p.evaluate(() => document.querySelector('#best h2 button[data-act="pair"]').click()); await p.waitForSelector('#sheet:not([hidden])'); await sleep(300);
     s = await p.evaluate(TL_LOOK, '#sheet-title');
-    ok(`tokenlinks ${tag}: the pair view's title links VELNA and WETH`, /PAIR VIEW/.test(await p.textContent('#sheet-kicker')) && s.text === 'VELNA/WETH' && s.a.length === 2 && s.a[0].href === CG('velna-made-up') && s.a[1].href === CMC('ethereum'), JSON.stringify(s));
+    ok(`tokenlinks ${tag}: the pair view's title links VELNA and WETH`, /PAIR VIEW/.test(await p.textContent('#sheet-kicker')) && s.text === NM('VELNA/WETH') && s.a.length === 2 && s.a.find((x) => x.t === 'VELNA').href === CG('velna-made-up') && s.a.find((x) => x.t === 'WETH').href === CMC('ethereum'), JSON.stringify(s));
     f = await p.evaluate(TL_FIT); ok(`tokenlinks ${tag}: the pair view's title fits (${f.hs} px sideways)`, f.out.length === 0 && f.hs <= 0, JSON.stringify(f));
     if (SHOTS) await snap(p, `tokenlinks-${tag}-pair`);
     await p.click('#sheet-close'); await sleep(200);
@@ -6760,7 +6800,7 @@ async function testTokenLinks(browser) {
     const u = await openUnlocked(browser, 'nolinks', o), q = u.page;
     await openPool(q, 'NUMA/USDC');
     const n = await q.evaluate(() => ({ n: document.querySelectorAll('a.tkl').length, t: document.querySelector('#sheet-title').textContent, label: document.querySelector('#sheet-title').getAttribute('aria-label'), best: document.querySelector('#best h2').textContent, meta: document.querySelector('#best .best-meta').textContent }));
-    ok(`tokenlinks ${tag}: older data without links shows plain symbols, no coin links, no errors`, n.n === 0 && n.t === 'NUMA/USDC' && n.label === null && n.best === 'VELNA/WETH' && !/coin info/.test(n.meta) && u.errors.length === 0, JSON.stringify({ ...n, e: u.errors[0] }));
+    ok(`tokenlinks ${tag}: older data without links shows plain symbols, no coin links, no errors`, n.n === 0 && n.t === 'NUMA/USDC' && n.label === null && n.best === NM('VELNA/WETH') && !/coin info/.test(n.meta) && u.errors.length === 0, JSON.stringify({ ...n, e: u.errors[0] }));
     await u.ctx.close();
   }
 }
@@ -8663,12 +8703,276 @@ async function testSim(browser) {
     await t.ctx.close();
   }
 }
+// ---------- v0.9.0 · one price orientation per pair (the owner's "yes", 13 Dec 2026) ----------
+// Made-up fixtures: LUXA is the LCX case (a v3 pool LUXA/WETH, token0 LUXA, and a deeper v4 pool ETH/LUXA, native ETH as
+// token0), USDT/USDC sits near parity with one pool each way round, RIVO/USDC straddles the parity band (its deep pool at 2.10,
+// its shallow one at 1.90). Every value expected here is worked out in the test from the raw data (1/x, [1/b, 1/a], e^(−o) − 1),
+// never read back from the page's own code.
+const OR_POOLS = () => {
+  const P = FXD.live.pools, f = (pair, fee) => P.find((q) => q.pair === pair && (fee == null || q.feeTier === fee));
+  return { lv3: f('LUXA/WETH'), lv4: f('ETH/LUXA'), s1: f('USDT/USDC'), s2: f('USDC/USDT'), rd: f('USDC/RIVO', 0.003), rs: f('USDC/RIVO', 0.01), vel: P.find((q) => q.pair === 'VELNA/WETH' && q.chain === 'ethereum'), kova: f('KOVA/WETH') };
+};
+const sig3 = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b !== 0 && Math.abs(a / b - 1) < 5e-3; // the same to 3 significant figures
+const numOf = (t) => { const m = String(t || '').replace(/,/g, '').match(/\d+(?:\.\d+)?/); return m ? +m[0] : NaN; };
+const pctOf = (t) => { const m = String(t || '').match(/([+−-])([\d.]+)%/); return m ? (m[1] === '+' ? 1 : -1) * +m[2] : NaN; };
+const pctNear = (got, want) => Math.abs(got - want) <= (Math.abs(want) < 9.95 ? 0.051 : 0.51); // as shown: 0.1% under 10%, whole percents above
+async function orPanel(p, id) { // a pool's panel by its id (as a row's tap opens it)
+  await p.evaluate((id) => { window.dispatchEvent(new WheelEvent('wheel')); const b = document.createElement('button'); b.dataset.act = 'detail'; b.dataset.id = id; b.hidden = true; document.body.append(b); b.click(); b.remove(); }, id);
+  await p.waitForSelector('#sheet:not([hidden]) [data-chartbox="liq-detail"]', { timeout: 8000 }).catch(() => {});
+  await sleep(300);
+}
+const OR_FACT = (k) => { const dt = [...document.querySelectorAll('#sheet dl.facts dt')].find((d) => d.textContent.trim() === k); return dt ? dt.nextElementSibling.textContent.replace(/\s+/g, ' ').trim() : null; };
+// the hover card over the map at fx of its width: its prices and moves, against a bar of the raw data
+const OR_TIP = /([\d,.]+) – ([\d,.]+) (\S+ per \S+)\s*([+−][\d.]+%) to ([+−][\d.]+%) from the price/;
+function orTipOk(q, txt) { // a raw bar [ra, rb] whose prices and moves, turned to the shown order, are what the card says
+  const m = OR_TIP.exec(txt || '');
+  if (!m) return { ok: false, why: 'no card: ' + String(txt).slice(0, 80) };
+  const A = numOf(m[1]), B = numOf(m[2]), x = pctOf(m[4]), y = pctOf(m[5]), P = q.price, E = q.shape.depthEdges, inv = fxInv(q);
+  for (let i = 0; i + 1 < E.length; i++) {
+    const ra = E[i], rb = E[i + 1];
+    // shown the other way round: prices 1/(P·e^rb) … 1/(P·e^ra), moves e^(−rb) − 1 … e^(−ra) − 1 (worked out again, never just negated)
+    const a = inv ? 1 / (P * Math.exp(rb)) : P * Math.exp(ra), b = inv ? 1 / (P * Math.exp(ra)) : P * Math.exp(rb);
+    const xa = inv ? (Math.exp(-rb) - 1) * 100 : (Math.exp(ra) - 1) * 100, xb = inv ? (Math.exp(-ra) - 1) * 100 : (Math.exp(rb) - 1) * 100;
+    if (sig3(A, a) && sig3(B, b)) return { ok: pctNear(x, xa) && pctNear(y, xb) && m[3] === fxUnit(q), A, B, x, y, unit: m[3], naive: inv ? -(Math.exp(rb) - 1) * 100 : null, why: `${m[1]}–${m[2]} ${m[3]} ${m[4]}..${m[5]} want ${xa.toFixed(1)}..${xb.toFixed(1)}%` };
+  }
+  return { ok: false, why: `no bar at ${m[1]}–${m[2]} ${m[3]}` };
+}
+async function testOrient(browser) {
+  const X = OR_POOLS();
+  ok('orient: the fixtures hold the LCX case (token0 LUXA, token0 native ETH), a stablecoin pair each way round and a pair across the parity band',
+    !!(X.lv3 && X.lv4 && X.s1 && X.s2 && X.rd && X.rs) && X.lv3.t0.sym === 'LUXA' && X.lv4.t0.sym === 'ETH' && X.s1.t1.sym === 'USDC' && X.s2.t0.sym === 'USDC' && X.rd.price > 2 && X.rs.price < 2 && X.rs.price > 0.5 && X.rd.tvlUsd > X.rs.tvlUsd);
+  const views = DEVICE ? [{ phone: true }, { width: 1440 }] : [{ width: 393 }, { width: 1440 }];
+  for (const o of views) {
+    const t = await openUnlocked(browser, 'default', o), p = t.page, phone = !!o.phone || o.width < 700, tag = phone ? 'phone' : 'laptop';
+    // 1 · the whole pass: every pool as the rule gives it (orientation, name BASE/QUOTE with its own symbols, unit)
+    const H = await p.evaluate(() => (window.__lpsHooks.ori ? window.__lpsHooks.ori() : {}));
+    const off = FXD.live.pools.filter((q) => !H[q.id] || H[q.id].inv !== fxInv(q) || H[q.id].name !== fxName(q) || H[q.id].unit !== fxUnit(q));
+    ok(`orient ${tag}: every pool reads as the rule says: one way round per pair, named BASE/QUOTE (${FXD.live.pools.length} pools, ${[...ORI_FX.values()].filter(Boolean).length} turned round)`, Object.keys(H).length === FXD.live.pools.length && !off.length, off.slice(0, 3).map((q) => `${q.pair}: ${JSON.stringify(H[q.id] || null)}`).join(' | '));
+    const h3 = H[X.lv3.id] || {}, h4 = H[X.lv4.id] || {};
+    ok(`orient ${tag}: the LCX case: both pools in LUXA per (W)ETH, numbers ≥ 1 (${h3.px && Math.round(h3.px)} · ${h4.px && Math.round(h4.px)}), names WETH/LUXA and ETH/LUXA`,
+      h3.unit === 'LUXA per WETH' && h4.unit === 'LUXA per ETH' && h3.name === 'WETH/LUXA' && h4.name === 'ETH/LUXA' && h3.px >= 1 && h4.px >= 1 && sig3(h3.px, 1 / X.lv3.price) && sig3(h4.px, X.lv4.price), JSON.stringify([h3, h4]));
+    const a1 = H[X.s1.id] || {}, a2 = H[X.s2.id] || {}, r1 = H[X.rd.id] || {}, r2 = H[X.rs.id] || {};
+    ok(`orient ${tag}: near parity the fixed ranking: both stablecoin pools in USDC per USDT (${a1.px} · ${a2.px && a2.px.toFixed(4)}), named USDT/USDC`,
+      a1.unit === 'USDC per USDT' && a2.unit === 'USDC per USDT' && a1.name === 'USDT/USDC' && a2.name === 'USDT/USDC' && sig3(a1.px, X.s1.price) && sig3(a2.px, 1 / X.s2.price), JSON.stringify([a1, a2]));
+    ok(`orient ${tag}: decided per pair, not per pool: RIVO's shallow pool (1.90, inside the parity band) follows its deep one (2.10): both RIVO per USDC`,
+      r1.unit === 'RIVO per USDC' && r2.unit === 'RIVO per USDC' && r1.name === 'USDC/RIVO' && r2.name === 'USDC/RIVO' && sig3(r2.px, X.rs.price), JSON.stringify([r1, r2]));
+    // 2 · the parity ranking never flips between passes: the stablecoin pair with its prices either side of 1, the deeper pool
+    // either one; TOVI/MUNT (MUNT a stablecoin by its address only) at 0.64 keeps MUNT the unit; the LCX pair whichever is deeper
+    const mk = (q, price, tvl) => ({ id: q.id, chain: q.chain, t0: q.t0, t1: q.t1, price, tvlUsd: tvl, offMarket: false });
+    const tovi = FXD.live.pools.find((q) => q.pair === 'TOVI/MUNT');
+    const runs = await p.evaluate((sets) => sets.map((s) => (window.__lpsHooks.ori ? window.__lpsHooks.ori(s) : {})), [
+      [mk(X.s1, 1.0004, 3e6), mk(X.s2, 0.9997, 1e6)], [mk(X.s1, 0.9991, 3e6), mk(X.s2, 1.0012, 1e6)], [mk(X.s1, 1.0009, 1e6), mk(X.s2, 0.9993, 3e6)], [mk(X.s1, 0.9989, 1e6), mk(X.s2, 1.0006, 3e6)],
+      [mk(tovi, 0.64, 1e6)], [mk(tovi, 1.45, 1e6)], [mk(X.lv3, 0.000018, 5e6), mk(X.lv4, 55555, 1e6)],
+    ]);
+    const stab = runs.slice(0, 4).every((r) => r[X.s1.id] === false && r[X.s2.id] === true);
+    ok(`orient ${tag}: …and it never flips: the stablecoin pair across 1 and either pool the deeper (4 passes), TOVI/MUNT at 0.64 or 1.45 keeps MUNT the unit, LUXA whichever is deeper`,
+      stab && runs[4][tovi.id] === false && runs[5][tovi.id] === false && runs[6][X.lv3.id] === true && runs[6][X.lv4.id] === false, JSON.stringify(runs));
+    // 3 · missing is never zero: an unread price (or 0) reads "—", never 1/0
+    const miss = await p.evaluate(([a, b]) => (window.__lpsHooks.oriShow ? [window.__lpsHooks.oriShow(a), window.__lpsHooks.oriShow(b)] : [{}]), [{ ...X.lv3, price: null }, { ...X.lv3, price: 0 }]);
+    ok(`orient ${tag}: an unread price stays "—" (never 1/0, never 0), even turned round`, miss.every((m) => m.px === '—' && m.inv === true), JSON.stringify(miss));
+    // 4 · the table: names as shown; the search finds a pool by either order
+    const found = [];
+    for (const [q, typed] of [[X.lv3, 'LUXA/WETH'], [X.lv3, 'WETH/LUXA'], [X.lv4, 'LUXA/ETH'], [X.lv4, 'ETH/LUXA']]) {
+      await fillQ(p, typed); await sleep(150);
+      const rows = await p.evaluate(() => [...document.querySelectorAll('#all tbody tr.row')].map((r) => ({ id: r.dataset.id, n: (r.querySelector('.pn2') || {}).textContent })));
+      const r = rows.find((x) => x.id === q.id);
+      found.push(r && r.n === fxName(q) ? 1 : `${typed}: ${r ? r.n : 'not found'}`);
+    }
+    await fillQ(p, '');
+    ok(`orient ${tag}: the table names each LUXA pool as shown (WETH/LUXA, ETH/LUXA) and the search finds it by either order`, found.every((x) => x === 1), found.filter((x) => x !== 1).join(' | '));
+    await p.fill('#f-q', 'luxa/weth'); await sleep(450);
+    const sug = await p.evaluate(() => [...document.querySelectorAll('#q-list li')].map((l) => l.innerText.replace(/\s+/g, ' ').trim()));
+    await fillQ(p, '');
+    ok(`orient ${tag}: the suggestions name the pair as shown, found by its on-chain order ("${(sug[0] || '').slice(0, 30)}")`, sug.some((s) => /WETH\/LUXA/.test(s)) && !sug.some((s) => /LUXA\/WETH/.test(s)), sug.slice(0, 3).join(' | '));
+    // 5 · each LUXA pool's panel: title, the Price fact, the map (mirrored: left is the lower shown price), its hover card,
+    // the mini price chart, the what-if card's range
+    for (const q of [X.lv3, X.lv4]) {
+      const nm = fxName(q), p0 = fxPx(q, q.price);
+      await orPanel(p, q.id);
+      const st = await p.evaluate((f) => ({ title: document.querySelector('#sheet-title').textContent, price: (new Function('return ' + f))()('Price') }), OR_FACT.toString());
+      ok(`orient ${tag} ${nm}: the panel's title and its Price fact ("${st.price}") as shown: ≥ 1, ${fxUnit(q)}`, st.title === nm && sig3(numOf(st.price), p0) && numOf(st.price) >= 1 && st.price.endsWith(fxUnit(q)), JSON.stringify(st));
+      const la = await p.evaluate(LIQ_LOOK, 'liq-detail'), vw = viewOf(la);
+      const mine = barsMatch(la.bars, liqExpect(q, vw), la.band), raw = barsMatch(la.bars, liqExpect({ ...q, id: q.id + ':raw' }, vw), la.band);
+      ok(`orient ${tag} ${nm}: the map is drawn as shown${fxInv(q) ? ', mirrored (its on-chain order would not match)' : ''}: every bar on its edges`, mine.ok && (!fxInv(q) || !raw.ok), mine.why);
+      const lo = await pointAt(p, 'liq-detail', phone, { fx: 0.14, fy: 0.6, root: '#sheet' });
+      const kl = orTipOk(q, lo && lo.txt);
+      if (phone) await p.evaluate(() => { const c = document.querySelector('#ctip'); if (c) c.hidden = true; });
+      const hi = await pointAt(p, 'liq-detail', phone, { fx: 0.86, fy: 0.6, root: '#sheet' });
+      const kh = orTipOk(q, hi && hi.txt);
+      ok(`orient ${tag} ${nm}: the hover card's prices to 3 figures and its % from the price worked out again (${kl.why})${kl.naive != null ? `, not just negated (${kl.naive.toFixed(1)}%)` : ''}`, kl.ok && (kl.naive == null || !pctNear(kl.x, kl.naive)), kl.why);
+      ok(`orient ${tag} ${nm}: left is the lower shown price, right the higher (${kl.A} < ${Math.round(p0)} < ${kh.B})`, kl.ok && kh.ok && kl.B <= p0 * 1.0001 && kh.A >= p0 * 0.9999, `${kl.why} | ${kh.why}`);
+      if (phone) await p.evaluate(() => { const c = document.querySelector('#ctip'); if (c) c.hidden = true; });
+      const mini = await p.evaluate(() => { const b = document.querySelector('[data-chartbox="d-px"]'); return b ? { lbl: b.querySelector('.pane-title .lbl').textContent, cap: (b.querySelector('.pz-cap2') || {}).textContent || '' } : null; });
+      const sp = q.w['30d'].spark.px, cw = String(mini && mini.cap).split('→').map(numOf);
+      ok(`orient ${tag} ${nm}: the mini price chart in ${fxUnit(q)}, its last price ${cw[1]} = ${fxInv(q) ? '1 ÷ ' : ''}the raw last (to 3 figures)`, !!mini && mini.lbl.includes(fxUnit(q)) && sig3(cw[1], fxPx(q, sp[sp.length - 1])) && cw.every((v) => v >= 1), JSON.stringify(mini));
+      await simShow(p);
+      const wo = await p.evaluate(() => (document.querySelector('#slp-wo') || {}).innerText || '');
+      const m = /([\d,.]+)–([\d,.]+) (\S+ per \S+)/.exec(wo.replace(/\s+/g, ' ')), w = 0.1, rlo = q.price / (1 + w), rhi = q.price * (1 + w);
+      const want = fxInv(q) ? [1 / rhi, 1 / rlo] : [rlo, rhi]; // a range [a, b] turned round reads [1/b, 1/a]
+      ok(`orient ${tag} ${nm}: "Should I LP here?" gives ±10% as ${m ? m[1] + '–' + m[2] : '?'} ${fxUnit(q)} (= ${want.map((v) => v.toPrecision(3)).join('–')})`, !!m && sig3(numOf(m[1]), want[0]) && sig3(numOf(m[2]), want[1]) && m[3] === fxUnit(q), wo);
+      await p.click('#sheet-close'); await sleep(200);
+    }
+    // 6 · the stablecoin pair: both panels in USDC per USDT
+    const sv = [];
+    for (const q of [X.s1, X.s2]) { await orPanel(p, q.id); sv.push(await p.evaluate((f) => ({ title: document.querySelector('#sheet-title').textContent, price: (new Function('return ' + f))()('Price') }), OR_FACT.toString())); await p.click('#sheet-close'); await sleep(150); }
+    ok(`orient ${tag}: both stablecoin pools' panels read USDT/USDC in USDC per USDT (${sv.map((x) => x.price).join(' · ')})`, sv.every((x) => x.title === 'USDT/USDC' && /USDC per USDT$/.test(x.price)) && sig3(numOf(sv[1].price), 1 / X.s2.price), JSON.stringify(sv));
+    // 7 · the pair view and the workspace's title follow the pair; History's CSV names its price unit
+    await orPanel(p, X.lv3.id);
+    await p.click('#sheet-pair'); await sleep(400);
+    const pv = await p.evaluate(() => ({ t: document.querySelector('#sheet-title').textContent, k: document.querySelector('#sheet-kicker').textContent }));
+    ok(`orient ${tag}: the pair view's title is the pair as shown ("${pv.t}")`, /PAIR/.test(pv.k) && pv.t === 'WETH/LUXA', JSON.stringify(pv));
+    await p.click('#sheet-close'); await sleep(200);
+    await orPanel(p, X.lv3.id);
+    await p.click('#sheet-hist'); await wsWait(p);
+    const wt = await p.evaluate(() => document.querySelector('#ws-title').textContent);
+    await p.click('#ws [data-act="ws-range"][data-v="90"]').catch(() => {}); await sleep(250);
+    await wsOnly(p, X.lv3.id);
+    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 8000 }).catch(() => null), p.click('#ws [data-act="ws-csv"]')]);
+    let csv = ''; if (dl) { const f = await dl.path().catch(() => null); if (f) csv = fs.readFileSync(f, 'utf8'); }
+    const ln = csv.trim().split('\n'), hdr = (ln[0] || '').split(','), ci = hdr.indexOf('price_LUXA_per_WETH');
+    const hd = FXD.history.pools[X.lv3.id].d, vals = ln.slice(1).map((l) => l.split(',')[ci]).filter((v) => v !== '' && v != null).map(Number);
+    const dayEnd = (d) => { const e = Date.parse(d + 'T00:00:00Z') + 864e5; let b = null; for (const r of hd) if (typeof r[1] === 'number' && Math.abs(r[0] - e) <= 6 * 36e5 && (!b || Math.abs(r[0] - e) < Math.abs(b[0] - e))) b = r; return b; };
+    const chk = ln.slice(1).map((l) => l.split(',')).filter((c) => c[ci] !== '').slice(-5).every((c) => { const r = dayEnd(c[0]); return r && sig3(+c[ci], 1 / r[1]); });
+    ok(`orient ${tag}: the workspace's title "${wt}" and History's CSV: a price column named in its unit (price_LUXA_per_WETH), each day 1 ÷ the raw price, ≥ 1, an unread day empty`, wt === 'WETH/LUXA' && ci === hdr.length - 1 && vals.length > 5 && vals.every((v) => v >= 1) && chk, `${hdr.slice(-2).join(',')} · ${vals.length} values · ${chk}`);
+    await p.click('#ws-close').catch(() => {}); await wsWait(p, false).catch(() => {});
+    if (!(await p.isHidden('#sheet'))) { await p.click('#sheet-close').catch(() => {}); await sleep(200); }
+    // 8 · the backtest's replay: its price chart in the pool's shown unit, its axis ≥ 1 (VELNA: about 4,000 VELNA per WETH)
+    const vid = X.vel && FXD.backtest.pools[X.vel.id] ? X.vel.id : FXD.live.pools.find((q) => q.pair === 'VELNA/WETH' && FXD.backtest.pools[q.id]).id, vq = poolOf(vid);
+    await p.evaluate((id) => { const r = document.querySelector(`[data-act="bt-row"][data-id="${id}"]`); if (r) { r.scrollIntoView({ block: 'center' }); r.click(); } }, vid); await sleep(900);
+    const rp = await p.evaluate(() => ({ pl: (document.querySelector('#rp-pl') || {}).textContent, ax: [...document.querySelectorAll('#rp-price svg text[text-anchor="end"]')].map((e) => e.textContent) }));
+    ok(`orient ${tag}: the replay's price chart reads "${rp.pl}", its price axis ≥ 1 (${rp.ax.slice(0, 3).join(' ')})`, rp.pl === `Price · ${fxUnit(vq)} · log scale` && rp.ax.length >= 2 && rp.ax.every((x) => numOf(x) >= 1), JSON.stringify(rp));
+    ok(`orient ${tag}: no page errors, no NaN`, t.errors.length === 0 && noJunk(await bodyText(p)), t.errors[0]);
+    await t.ctx.close();
+  }
+}
+
+// ---------- v0.9.0 · smarter pool chips (the owner's "yes", 13 Dec 2026) ----------
+// Every chip a toggle, "this" too; at least one stays on; one pool left: the map is that pool's alone (its own price, map,
+// range, labels and hover card, the view fitted afresh, no competition claimed); a double-tap keeps one alone, a second brings
+// every pool back; History's tier chips the same, one tier left reading as that pool. Made-up fixtures (VELNA/WETH: 4 pools).
+const CH_LOOK = (id) => {
+  const box = document.querySelector(`[data-chartbox="${id}"]`), h = box && box.querySelector(`[data-pz="${id}"]`);
+  if (!box) return null;
+  const chips = [...box.querySelectorAll('.mgchips [data-act="merge"]')].map((b) => ({ id: b.dataset.id, self: b.classList.contains('self'), on: b.getAttribute('aria-pressed') === 'true', btn: b.tagName === 'BUTTON', h: b.getBoundingClientRect().height, title: b.title }));
+  const tx = (s) => { const e = box.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : ''; };
+  return { chips, view: h ? h.dataset.view : null, foc: tx('.mgfoc'), focId: (box.querySelector('.mgfoc') || { dataset: {} }).dataset.mgfoc || null, cmp: !!box.querySelector('.cmp'), ghost: !!(h && h.querySelector('path.ghost')),
+    layers: h ? h.querySelectorAll('path.mg').length : 0, legend: tx('.legend'), line: tx('.mgline'), pill: tx('.cpill'), frlab: tx('.frlab'), say: tx('.mgsay'), ph: (box.querySelector('.mgchips') || { dataset: {} }).dataset.ph || 'end' };
+};
+async function chTap(p, id, chip, { touch = false, dbl = false } = {}) {
+  const sel = `[data-chartbox="${id}"] .mgchips [data-act="merge"][data-id="${chip}"]`;
+  const l = p.locator(sel).first();
+  await l.scrollIntoViewIfNeeded().catch(() => {});
+  if (dbl && touch) { await l.tap(); await p.locator(sel).first().tap(); }
+  else if (dbl) await l.dblclick();
+  else if (touch) await l.tap(); else await l.click();
+  await sleep(dbl ? 450 : 520); // past the double-tap window, the layer's 280 ms
+}
+const chOn = (a) => a.chips.filter((c) => c.on).map((c) => c.id).sort().join(',');
+async function testChips(browser) {
+  const pools = FXD.live.pools, base = pools.find((q) => q.pair === 'VELNA/WETH' && q.chain === 'ethereum'), peers = pools.filter((q) => q.id !== base.id && samePairFx(base, q));
+  const all = [base.id, ...peers.map((q) => q.id)].sort().join(',');
+  const views = DEVICE ? [{ phone: true, touch: true }, { width: 1440 }] : [{ width: 393, touch: false }, { width: 1440 }];
+  for (const o of views) {
+    const t = await openUnlocked(browser, 'default', { ...o, mg: true }), p = t.page, phone = !!o.phone || o.width < 700, tag = phone ? 'phone' : 'laptop', touch = !!o.touch, ID = 'liq-detail';
+    await orPanel(p, base.id);
+    const look = () => p.evaluate(CH_LOOK, ID);
+    let a = await look();
+    ok(`chips ${tag}: every pool of the pair is a toggle button, "this" too (${a.chips.length}), 44 px tall, all on at first`, a.chips.length === peers.length + 1 && a.chips.every((c) => c.btn && c.h >= 43.5) && a.chips.some((c) => c.self && c.id === base.id) && chOn(a) === all && a.cmp, JSON.stringify(a.chips.map((c) => [c.self, c.on, c.btn, Math.round(c.h)])));
+    // a single tap toggles at once (no wait for a second tap)
+    const now = await p.evaluate((id) => { const b = document.querySelector(`[data-chartbox="liq-detail"] [data-act="merge"][data-id="${id}"]`); b.click(); const n = document.querySelector(`[data-chartbox="liq-detail"] [data-act="merge"][data-id="${id}"]`); return n.getAttribute('aria-pressed'); }, base.id);
+    await sleep(520);
+    a = await look();
+    const want = mgModel(base, [], viewOf(a)); // "this" off: the three others stacked, "this" pool's own bars gone
+    ok(`chips ${tag}: a tap on "this" switches it off at once (aria-pressed ${now}): its bars, price pill and parked labels go, the other ${peers.length} stay stacked`, now === 'false' && !a.chips.find((c) => c.self).on && a.layers === peers.length && !a.pill && !/ this /.test(a.line + ' '), JSON.stringify({ now, layers: a.layers, pill: a.pill, line: a.line.slice(0, 80) }));
+    await chTap(p, ID, base.id, { touch });
+    // down to one: the others off one by one; the last one on stays on when tapped
+    for (const q of peers.slice(1)) await chTap(p, ID, q.id, { touch });
+    await chTap(p, ID, base.id, { touch }); // "this" off: only the first other pool is left
+    a = await look();
+    const q1 = peers[0], s1 = fxShape(q1);
+    ok(`chips ${tag}: one other pool left: the chart jumps to it, named (${a.foc.slice(0, 50)}), no competition claimed, no whole-pair ghost`, chOn(a) === q1.id && a.focId === q1.id && /alone/.test(a.foc) && a.foc.includes(`${(q1.feeTier * 100).toFixed(2)}% · v${q1.v}`) && !a.cmp && !a.ghost, JSON.stringify({ on: chOn(a), foc: a.foc, cmp: a.cmp, ghost: a.ghost }));
+    ok(`chips ${tag}: …its own suggested range and fee APR in the legend, its own LPs and room on the price pill`, a.legend.includes(`In the suggested range ±${Math.round(q1.w['30d'].range * 100)}%`) && (q1.shape.lpsAtPrice == null || a.pill.startsWith(`${q1.shape.lpsAtPrice} LP`)), `${a.legend.slice(0, 90)} | ${a.pill}`);
+    const la = await p.evaluate(LIQ_LOOK, ID), m1 = barsMatch(la.bars, liqExpect(q1, viewOf(la)), la.band);
+    ok(`chips ${tag}: …its own bars, on its own scale, in the default view (${la.view})`, m1.ok && /^0\.0000,0\.9000$/.test(la.view), m1.why);
+    const tq = await pointAt(p, ID, phone, { fx: 0.3, fy: 0.6, root: '#sheet' }), tk = orTipOk(q1, tq && tq.txt);
+    ok(`chips ${tag}: …its hover card names it and reads its own price (${(tq && tq.txt || '').slice(0, 60)})`, tk.ok && (tq.txt || '').startsWith(`${(q1.feeTier * 100).toFixed(2)}% · v${q1.v}`), tk.why);
+    if (phone) await p.evaluate(() => { const c = document.querySelector('#ctip'); if (c) c.hidden = true; });
+    await zoomAllOut(p, ID, '#sheet-body');
+    const za = await p.evaluate(LIQ_LOOK, ID);
+    ok(`chips ${tag}: …zoomed all the way out it spans its own map (${za.view} vs ${(s1.depthSpan[1] - s1.depthSpan[0]).toFixed(4)})`, near(+za.view.split(',')[1], s1.depthSpan[1] - s1.depthSpan[0], 2e-3), za.view);
+    await chTap(p, ID, q1.id, { touch });
+    a = await look();
+    ok(`chips ${tag}: the last pool on stays on when tapped, and says why ("${a.say || a.chips.find((c) => c.id === q1.id).title}")`, chOn(a) === q1.id && /at least one pool stays on/i.test(a.say + ' ' + a.chips.find((c) => c.id === q1.id).title), JSON.stringify({ on: chOn(a), say: a.say }));
+    // a double-tap keeps a pool alone; a second one brings every pool back
+    await sleep(450);
+    await chTap(p, ID, q1.id, { touch, dbl: true });
+    a = await look();
+    ok(`chips ${tag}: a double-${touch ? 'tap' : 'click'} on the pool already alone brings every pool back (the stack, its badge, its ghost)`, chOn(a) === all && a.cmp && a.ghost && !a.focId, JSON.stringify({ on: chOn(a), cmp: a.cmp, ghost: a.ghost }));
+    await p.click(`#sheet-body [data-act="zoom"][data-chart="${ID}"][data-dir="1"]`).catch(() => {}); await sleep(200);
+    await p.click(`#sheet-body [data-act="zoom"][data-chart="${ID}"][data-dir="1"]`).catch(() => {}); await sleep(200);
+    const zin = (await look()).view;
+    await chTap(p, ID, base.id, { touch, dbl: true });
+    a = await look();
+    const la2 = await p.evaluate(LIQ_LOOK, ID), m2 = barsMatch(la2.bars, liqExpect(base, viewOf(la2)), la2.band);
+    ok(`chips ${tag}: a double-${touch ? 'tap' : 'click'} on "this" keeps it alone: re-fitted (zoomed in at ${zin}, now ${a.view}), its own scale, no competition badge`, chOn(a) === base.id && a.view !== zin && /^0\.0000,0\.9000$/.test(a.view) && m2.ok && !a.cmp && !a.ghost, `${chOn(a) === base.id} ${a.view} ${m2.why} cmp ${a.cmp}`);
+    // the replay still plays from one pool alone: it builds the pair up and ends with every pool on
+    if (!(await p.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches))) {
+      await p.evaluate(() => document.querySelector('#sheet .mgchips [data-act="flash"]').click());
+      const ran = await p.waitForFunction(() => { const c = document.querySelector('#sheet .mgchips'); return !!c && c.dataset.ph && c.dataset.ph !== 'end'; }, null, { polling: 'raf', timeout: 3000 }).then(() => true).catch(() => false);
+      await p.waitForFunction(() => { const c = document.querySelector('#sheet .mgchips'); return !!c && (c.dataset.ph || 'end') === 'end'; }, null, { timeout: 8000 }).catch(() => {});
+      await sleep(300); a = await look();
+      ok(`chips ${tag}: ▶ replay from one pool alone still plays the build-up and ends with every pool on`, ran && a.layers === peers.length, JSON.stringify({ ran, layers: a.layers, ph: a.ph }));
+    }
+    // History's tier chips: one tier left reads as that pool; the last one stays; a double-tap alone, again every tier
+    await p.click('#sheet-hist'); await wsWait(p);
+    const HS = () => { const h = document.querySelector('#ws .hs'); if (!h) return null; return { mode: h.dataset.mode, on: [...document.querySelectorAll('#ws .hs-chip[data-act="ws-tier"]')].filter((b) => b.dataset.v !== 'all' && b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.v).sort().join(','),
+      head: (document.querySelector('#ws .hs-stack') || { getAttribute: () => '' }).getAttribute('aria-label') || '', heads: [...document.querySelectorAll('#ws .hs-stack .lbl, #ws .hs-main > .hs-stack [class*="hd"]')].map((e) => e.textContent).join(' | '), aprt: (document.querySelector('#ws [data-aprh]') || {}).title || '', card: (document.querySelector('#ws .hs-dd small') || {}).textContent || '', say: (document.querySelector('#ws .hssay') || {}).textContent || '', leg: (document.querySelector('#ws .hs-leg') || {}).innerText || '' }; };
+    const hsTap = async (v, dbl = false) => { const l = p.locator(`#ws .hs-chip[data-act="ws-tier"][data-v="${v}"]`).first(); await l.scrollIntoViewIfNeeded().catch(() => {}); if (dbl && touch) { await l.tap(); await p.locator(`#ws .hs-chip[data-act="ws-tier"][data-v="${v}"]`).first().tap(); } else if (dbl) await l.dblclick(); else if (touch) await l.tap(); else await l.click(); await sleep(dbl ? 450 : 500); };
+    let hs = await p.evaluate(HS);
+    const tiers = hs ? hs.on.split(',').filter(Boolean) : [];
+    const other = tiers.find((x) => x !== base.id), oq = poolOf(other);
+    await hsTap(base.id); // "this" off in History too
+    for (const x of tiers.filter((v) => v !== base.id && v !== other)) await hsTap(x);
+    hs = await p.evaluate(HS);
+    const hsHead = hs.head.split(':')[0], ft = `${(oq.feeTier * 100).toFixed(2)}%`;
+    ok(`chips ${tag}: History with one tier left (this one off) reads as that pool alone: "${hsHead.slice(0, 70)}", its legend "${hs.leg.split('\n')[0]}"`, !!oq && hs.mode === 'one' && hs.on === other && hsHead.includes(`${fxName(oq)} ${ft}`) && hsHead.includes(`v${oq.v}`) && hs.leg.split('\n')[0].includes(`${ft} v${oq.v}`) && !/combined|each tier|this pool/i.test(hsHead + hs.aprt + hs.card + hs.leg) && hs.card.includes(ft), JSON.stringify({ hs, hsHead }));
+    await hsTap(other);
+    hs = await p.evaluate(HS);
+    ok(`chips ${tag}: History's last tier on stays on when tapped, and says why`, hs.on === other && /at least one pool stays on/i.test(hs.say + ' ' + (await p.getAttribute(`#ws .hs-chip[data-v="${other}"]`, 'title'))), JSON.stringify(hs));
+    await sleep(450);
+    await hsTap(other, true);
+    hs = await p.evaluate(HS);
+    const back = hs.mode === 'all' && hs.on === tiers.slice().sort().join(',');
+    await hsTap(base.id, true);
+    const solo = await p.evaluate(HS);
+    ok(`chips ${tag}: History: a double-${touch ? 'tap' : 'click'} on the tier already alone brings every tier back; on another keeps it alone`, back && solo.mode === 'one' && solo.on === base.id, JSON.stringify({ back: hs.mode + ' ' + hs.on.length, solo: solo.mode + ' ' + solo.on.slice(0, 8) }));
+    // the workspace's Liquidity map: the same chips
+    await p.click('#ws [data-act="ws-tab"][data-v="liquidity"]'); await sleep(500);
+    const wl = () => p.evaluate(CH_LOOK, 'liq-ws');
+    let w = await wl();
+    const wsSel = (c) => `[data-chartbox="liq-ws"] .mgchips [data-act="merge"][data-id="${c}"]`;
+    const wtap = async (c, dbl = false) => { const l = p.locator(wsSel(c)).first(); await l.scrollIntoViewIfNeeded().catch(() => {}); if (dbl && touch) { await l.tap(); await p.locator(wsSel(c)).first().tap(); } else if (dbl) await l.dblclick(); else if (touch) await l.tap(); else await l.click(); await sleep(dbl ? 450 : 520); };
+    const w0 = w && w.chips.length;
+    await wtap(peers[1].id, true);
+    w = await wl();
+    ok(`chips ${tag}: the workspace's map: "this" a chip too (${w0}), a double-${touch ? 'tap' : 'click'} keeps another pool alone and the map jumps to it, no competition claimed`, w0 === peers.length + 1 && chOn(w) === peers[1].id && w.focId === peers[1].id && !w.cmp && /^0\.0000,0\.9000$/.test(w.view), JSON.stringify({ w0, on: chOn(w), foc: w.focId, cmp: w.cmp, view: w.view }));
+    await wtap(peers[1].id, true);
+    w = await wl();
+    ok(`chips ${tag}: …and a second one brings every pool back`, chOn(w) === all && !w.focId, chOn(w));
+    await p.click('#ws-close').catch(() => {}); await sleep(300);
+    // the best find's map: no chips there (one pool, its competition badge opens the panel)
+    const bm = await p.evaluate(CH_LOOK, 'liq-best');
+    ok(`chips ${tag}: the best find's map keeps its own pool alone (no chips) and its badge`, !!bm && bm.chips.length === 0, JSON.stringify(bm && bm.chips.length));
+    ok(`chips ${tag}: no page errors, no NaN`, t.errors.length === 0 && noJunk(await bodyText(p)), t.errors[0]);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim, orient: testOrient, chips: testChips }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
 const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 // v0.8.9: the WebKit 2D job ends within seconds of its 60 minutes; the 3D job has about a quarter of an hour to spare: these run there
-const WK_3D_ONLY = new Set(['sim']);
+const WK_3D_ONLY = new Set(['sim', 'orient', 'chips']); // v0.9.0: the WebKit 3D job has the time to spare
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {
