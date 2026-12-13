@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016,SC2317  # single quotes on purpose (the live pass, the helper); trap and bg call functions indirectly
+# shellcheck disable=SC2016,SC2317,SC2329  # single quotes on purpose (the live pass, the helper); trap and bg call functions indirectly
 # run-loop.sh: one run of the assim-LS scanner loop on this server (tools/server/README.md).
 # assim-loop.service runs it as the user `assim` and starts it again 60 s after it ends, so each run decides once and leaves:
 #   1. fetch the code branch; loop/PIN names the commit to run (GitHub unreachable: go on with the commit checked out)

@@ -30,7 +30,8 @@ const scripts = ['install.sh', 'run-loop.sh', 'status.sh', 'dispatch-backup.sh']
 
 // ---- static checks ------------------------------------------------------------------------------------------------
 test('the shell scripts pass shellcheck (or bash -n where shellcheck is missing); a syntax error is caught', () => {
-  const lint = (file) => (has('shellcheck') ? spawnSync('shellcheck', [file], { encoding: 'utf8' }) : spawnSync('bash', ['-n', file], { encoding: 'utf8' }));
+  // warnings and errors (info-level notes differ between shellcheck versions: 0.9 here, newer on the runners)
+  const lint = (file) => (has('shellcheck') ? spawnSync('shellcheck', ['--severity=warning', file], { encoding: 'utf8' }) : spawnSync('bash', ['-n', file], { encoding: 'utf8' }));
   for (const f of scripts) {
     const r = lint(path.join(KIT, f));
     assert.equal(r.status, 0, `${f}: ${r.stdout}${r.stderr}`);
@@ -60,10 +61,12 @@ test('the systemd units: the loop as user assim, restarted always after 60 s, th
   const verify = (...f) => spawnSync('systemd-analyze', ['verify', '--man=no', ...f], { encoding: 'utf8' });
   const v = verify(...files);
   if (/Failed to (initialize|connect)|Access denied|not been booted/i.test(v.stderr)) return; // no systemd to ask here
-  assert.equal((v.stdout + v.stderr).trim(), '', 'systemd-analyze verify: no warning');
+  // only lines about these units count (a runner's own units, pulled in by multi-user.target, may warn about themselves)
+  const ours = (r) => (r.stdout + r.stderr).split('\n').filter((l) => l.includes(dir) || /assim-/.test(l));
+  assert.deepEqual(ours(v), [], 'systemd-analyze verify: no warning about these units');
   // planted fault: a misspelt key is reported
   const bad = copy('bad.service', unit.replace('\nRestart=always\n', '\nRestrat=always\n'));
-  assert.match(verify(bad).stderr, /Unknown key name 'Restrat'/);
+  assert.ok(ours(verify(bad)).some((l) => /Unknown key name 'Restrat'/.test(l)));
 });
 
 test('run-loop.sh runs the live pass and flags of loop.yml; a changed flag in either is caught', () => {
