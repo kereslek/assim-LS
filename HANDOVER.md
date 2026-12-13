@@ -55,8 +55,8 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `loop.yml` | dispatch (`mode` rehearsal/live, `by`); cron `23 */6 * * *` (fallback start) | The always-on scanner: passes every 6 min for ~5 h 20 min, then dispatches its successor |
-| `watchdog.yml` | cron `7-59/20 * * * *`; dispatch (dry run by default) | Starts `loop` when no loop run is queued/running and `live.json` on `data` is > 20 min old |
+| `loop.yml` | dispatch (`mode` rehearsal/live, `by` manual/self/watchdog/cf-watchdog); cron `23 */6 * * *` (fallback start) | The always-on scanner: passes every 6 min for ~5 h 20 min, then dispatches its successor. With the lease code pinned: stands down (green, no publish, no successor) while the server holds the Worker's lease (section 2.3) |
+| `watchdog.yml` | cron `7-59/20 * * * *`; dispatch (dry run by default) | Starts `loop` when no loop run is queued/running and `live.json` on `data` is > 20 min old; with the lease code pinned it peeks the Worker's lease first and does nothing while the server holds it |
 | `backup.yml` | dispatched by the loop at start and every 2 h; cron `17 */2 * * *`; dispatch | Sealed copy → artifact; day's first → `backup` branch; weekly sealed D1 copy |
 | `backup-trim.yml` | cron `47 3 1 * *`; dispatch (dry run) | Monthly fold of the `backup` branch history (tag first) |
 | `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Then restores from R2 alone (every object against MANIFEST.json, the bundle cloned and verified, the data and D1 copies opened) and prints `r2 restore: PASS/FAIL` |
@@ -71,7 +71,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits) |
 | `backtest.yml` | cron `41 4 * * *`; dispatch | Seals `backtest.json` (simulated LP positions on the top pools) |
 | `d1.yml` | dispatch (`mode`: check, setup, import, verify, audit, fix, restore-check, restore) | D1 archive jobs |
-| `worker.yml` | dispatch (`mode`: deploy, test, sync, cleanup) | Deploys/tests the Worker `assim-ls-api` |
+| `worker.yml` | dispatch (`mode`: deploy, test, sync, cleanup) | Deploys/tests the Worker `assim-ls-api`; `deploy` also makes the D1 `lease` row and the R2 bucket `assim-ls-live`, uploads the Worker secrets `LIVE_WRITE_KEY` (derived in the job from `LOCK_PASSPHRASE`) and `GH_DISPATCH_TOKEN` (from `ASSIM_GH_TOKEN`), and sets the watchdog cron after counting the account's cron triggers against the free plan |
 | `test.yml` | push to `lib/`, `test/`, `scripts/`, `worker/`, `db/`; dispatch | Unit tests |
 | `lock.yml` | push to lock code; dispatch | Lock rehearsal with a dummy passphrase; yes/no that the real lock opens |
 | `lock-init.yml` | dispatch | Created the lock once; refuses to overwrite |
@@ -91,6 +91,16 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 - **Successor:** after ≥ 30 min of running, the loop writes `out/loop/successor` = yes and the last step runs
   `gh workflow run loop.yml -f mode=live -f by=self`.
 - **Watchdog:** every 20 min; starts the loop with `by=watchdog` when nothing is running and `live.json` is stale.
+- **Cloudflare watchdog:** the Worker's own cron (`*/10 * * * *`) dispatches `loop.yml` (`by=cf-watchdog`) when the lease has been
+  free or expired for over 60 min and no loop run is queued or running; at most once per 30 min; needs the Worker secret
+  `GH_DISPATCH_TOKEN` (else it records `no token`). Its last run is in the lease row (`peek` shows it).
+- **Primary lease, GitHub side** (`lib/lease.mjs`; docs/DATA.md "Primary lease and live data mirror"; live once a `loop/PIN`
+  names this code): before the restore and before each pass the run takes/renews the Worker's lease as `github` (40 min, a
+  background renew every 10 min). The server holding it ends the run green ("server is primary: yes"; `out/loop/standby` =
+  yes, so no last publish and no successor); a ready server gets it back after the current pass ("handed back"); the Worker
+  unreachable or `LIVE_API` unset → "lease: unread" and the loop runs as before (fail open). After each publish the data
+  commit's files are PUT to the Worker's `/live` mirror (best-effort); the workflow's last publish step runs
+  `node scripts/loop.mjs live-push`.
 - **Keys step:** each pass reads `inbox/` at the code branch tip, applies sealed requests once (guests, watch list, passphrase
   changes; `lib/guests.mjs`), then removes the applied files. It also syncs API token hashes to KV (`lib/apiauth.mjs`).
 - **Alarm:** if `LOCK_PASSPHRASE` opens no owner slot, `scripts/alarm.mjs` publishes a readable `status.json` flag and opens one
@@ -122,14 +132,18 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 
 | Resource | Kind | Role |
 |---|---|---|
-| `assim-ls-archive` | D1 database (free plan) | Permanent history: `pools`, `pool_day`, `pool_hour`, `meta`, `schema_migrations` (`db/schema.sql`). Market data only |
-| `assim-ls-api` | Worker on the account's `workers.dev` subdomain | Read-only API over D1: `/v1/meta`, `/v1/days`, `/v1/hours`, `/v1/find`; bearer tokens; CORS only for the dashboard origin |
+| `assim-ls-archive` | D1 database (free plan) | Permanent history: `pools`, `pool_day`, `pool_hour`, `meta`, `schema_migrations` (`db/schema.sql`). Market data only. Also the one-row `lease` table (who runs the scanner; the watchdog's last run): coordination state made by `worker.yml` deploy or the Worker, not a migration, left out of the D1 copy |
+| `assim-ls-api` | Worker on the account's `workers.dev` subdomain | Read-only API over D1: `/v1/meta`, `/v1/days`, `/v1/hours`, `/v1/find`; bearer tokens. Also the primary lease (`POST /lease`) and the live mirror (`PUT/DELETE /live/<name>` signed with `LIVE_WRITE_KEY`, `GET /live/<name>` and `/live/index.json` open), and the watchdog cron `*/10 * * * *`. CORS only for `https://kereslek.github.io` and `https://assim-ls.pages.dev` |
+| `assim-ls-live` | R2 bucket (made by `worker.yml` deploy) | The live mirror: the `data` branch's sealed files (and `keys.json`, `lock.json`, `status.json`), newest copy wins, at most 25 MB a file |
 | `assim-ls-auth` | KV namespace | SHA-256 hashes of API tokens with role and end; its id recorded in D1 `meta` |
 | `assim-ls-backups` | R2 bucket (new, 12 Dec 2026) | Off-site copies (section 5) |
 | `assim-ls` | Pages project (made by `mirror.yml` on its first run; not yet run on 13 Dec 2026) | The dashboard's mirror at `assim-ls.pages.dev`: direct upload, production branch `main`, no Git connection, no custom domain |
 
-Worker bindings: `DB` (D1), `AUTH` (KV), `BUILD` (plain text, the commit). The Worker has no secrets. Its host is
-`assim-ls-api.<account subdomain>.workers.dev`.
+Worker bindings: `DB` (D1), `AUTH` (KV), `BUILD` (plain text, the commit), `LIVE` (R2 `assim-ls-live`). Worker secrets:
+`LIVE_WRITE_KEY` (the live write key, 64 hex: HKDF-SHA256 of the vault's inbox token with info `assim-ls-live-write`; anyone
+with `LOCK_PASSPHRASE` re-derives it, and each deploy uploads it again) and `GH_DISPATCH_TOKEN` (copied from the GitHub secret
+`ASSIM_GH_TOKEN` by each deploy that has it; uploads keep existing secrets). Cron trigger: `*/10 * * * *` (the free plan allows
+5 an account; the deploy counts the others first). Its host is `assim-ls-api.<account subdomain>.workers.dev`.
 
 ### 2.6 External hosts the code calls
 
@@ -141,7 +155,7 @@ Worker bindings: `DB` (D1), `AUTH` (KV), `BUILD` (plain text, the commit). The W
 | Explorers | `eth.blockscout.com`, `base.blockscout.com`, `api.etherscan.io` (key) |
 | Prices / market | `api.coingecko.com` (key), `coins.llama.fi`, `api.geckoterminal.com`, `api.dexscreener.com`, `api.exchange.coinbase.com`, `api.coinbase.com`, `api.kraken.com`, `www.okx.com`, `api.kucoin.com`, `api.gateio.ws`, `pro-api.coinmarketcap.com` (optional key) |
 | Probes / backtest | `api.gopluslabs.io`, `yields.llama.fi`, `api.revert.finance` |
-| Infrastructure | `api.cloudflare.com` (D1, KV, Worker), `api.github.com` (dispatch, prune, watchdog), `raw.githubusercontent.com` (page data), R2 S3 endpoint (off-site) |
+| Infrastructure | `api.cloudflare.com` (D1, KV, Worker, R2 bucket, cron), `api.github.com` (dispatch, prune, watchdog; also the Worker's cron, which lists `loop.yml` runs and dispatches it), `raw.githubusercontent.com` (page data), the Worker host (lease and live mirror, from the loop and the server; `developers.cloudflare.com` is read once by each Worker deploy for the cron limit), R2 S3 endpoint (off-site) |
 
 Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`, `etherscan.io`, `basescan.org`, `app.uniswap.org`, `revert.finance`.
 
@@ -155,7 +169,9 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `ETHERSCAN_KEY` | GitHub Actions secret | Etherscan API (`lib/etherscan.mjs`) | etherscan.io → API keys |
 | `CMC_API_KEY` | GitHub Actions secret (optional) | CoinMarketCap slugs for token links | pro.coinmarketcap.com dashboard |
 | `CF_ACCOUNT_ID` | GitHub Actions secret | Cloudflare account for D1/KV/Worker | Cloudflare dashboard (account home) |
-| `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain; **Cloudflare Pages: Edit** for `mirror.yml` (not yet added on 13 Dec 2026) | Cloudflare → My Profile → API Tokens (edit the token, add Account → Cloudflare Pages → Edit) |
+| `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain; **Cloudflare Pages: Edit** for `mirror.yml`; **Workers R2 Storage: Edit** for `worker.yml` deploy (makes the bucket `assim-ls-live`) (both not yet added on 13 Dec 2026) | Cloudflare → My Profile → API Tokens (edit the token, add Account → Cloudflare Pages → Edit and Account → Workers R2 Storage → Edit) |
+| `ASSIM_GH_TOKEN` | GitHub Actions secret (not yet created on 13 Dec 2026) | The Cloudflare watchdog's GitHub token: `worker.yml` deploy copies it into the Worker secret `GH_DISPATCH_TOKEN`. A fine-grained token on this repository only, **Actions: Read and write** (list `loop.yml` runs, dispatch it). Without it the cron records `no token` | GitHub → Settings → Developer settings → Fine-grained tokens; then repo Settings → Secrets → Actions; then run `worker.yml` deploy |
+| `LIVE_WRITE_KEY`, `GH_DISPATCH_TOKEN` | Worker secrets on `assim-ls-api` (set by `worker.yml` deploy) | The live write key (signs `/lease` and `PUT /live`; derived from `LOCK_PASSPHRASE`, never stored elsewhere) and the watchdog's GitHub token (a copy of `ASSIM_GH_TOKEN`) | Run `worker.yml` deploy again (after a new `ASSIM_GH_TOKEN`; the write key changes only with a new vault) |
 | `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (used by `offsite.yml` since 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
 | `ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` | Owner's vault, `/etc/vault/secrets.env` | **Read-only** access for the vault's nightly pull and for restores | Cloudflare → R2 → Manage R2 API tokens (Object Read only, this bucket) |
 | `GITHUB_TOKEN` | Automatic per job | Dispatch, push to `data`/`backup`/`inbox`, issues | Automatic |
@@ -186,7 +202,7 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 | Pause the loop | `gh api -X PUT repos/$R/actions/workflows/watchdog.yml/disable`, same for `loop.yml`, then cancel the running run: `gh api -X POST repos/$R/actions/runs/<id>/cancel` |
 | Promote loop code | edit `loop/PIN` to the full SHA of a tested commit, commit, push; the next loop run uses it |
 | Page deploy | copy `tools/candidate/index.html` → `site/app/index.html`, commit, push (triggers `pages.yml`), or `gh api -X POST repos/$R/actions/workflows/pages.yml/dispatches -f ref=$B`; then dispatch `live-audit.yml` |
-| Worker deploy / test | `worker.yml` with `inputs[mode]=deploy`, then `test`, then `sync`. Locally: `CF_ACCOUNT_ID=… CF_API_TOKEN=… node scripts/worker.mjs deploy` |
+| Worker deploy / test | `worker.yml` with `inputs[mode]=deploy`, then `test`, then `sync`. Locally: `CF_ACCOUNT_ID=… CF_API_TOKEN=… LOCK_PASSPHRASE=… [GH_DISPATCH_TOKEN=…] node scripts/worker.mjs deploy` (deploy fails, saying what is missing, until the lease, the mirror and the cron are all ready) |
 | Pages mirror | runs by itself after each `pages` deploy; by hand `gh api -X POST repos/$R/actions/workflows/mirror.yml/dispatches -f ref=$B`; audit it with `live-audit.yml` `-f 'inputs[host]=cloudflare'`. Locally: `node scripts/mirror.mjs build <dir>`, then `npx wrangler@4.40.0 pages deploy <dir> --project-name assim-ls --branch main` |
 | D1 jobs | `d1.yml` with `inputs[mode]=check|setup|import|verify|audit|fix|restore-check|restore`. Locally: `node scripts/d1.mjs <mode>` (needs `CF_*`; `LOCK_PASSPHRASE` for import/verify/audit/fix/backup/restore) |
 | Backup now | `gh api -X POST repos/$R/actions/workflows/backup.yml/dispatches -f ref=$B` (also makes a D1 copy) |
@@ -288,7 +304,9 @@ adds about the size of the code bundle (~330 MB). Pruning old nights is the owne
 6. **Secrets.** Re-create every row of section 3 on the new host (new API keys from each provider; `LOCK_PASSPHRASE` from the
    owner). **Check:** `secrets.yml` prints yes for each; `lock.yml` says the real lock and the sealed config open.
 7. **Worker.** `worker.yml` mode `deploy` (or `node scripts/worker.mjs deploy`); the account needs a workers.dev subdomain
-   (Cloudflare → Workers & Pages). Then `test` and `sync`. If the subdomain differs, update the Worker host in the page CSP,
+   (Cloudflare → Workers & Pages). It also makes the `lease` row (never in a D1 copy) and the bucket `assim-ls-live`, uploads
+   `LIVE_WRITE_KEY` and `GH_DISPATCH_TOKEN` and sets the watchdog cron. Then `test` and `sync`. If the host changes, update
+   `LIVE_API` in `loop.yml` and `watchdog.yml` and the server's `secrets.env`. If the subdomain differs, update the Worker host in the page CSP,
    `lib/apitoken.mjs`, `tools/site-test.mjs` and the tests. **Check:** `test` passes; unauthenticated `/v1/meta` returns 401.
 8. **Page.** Enable Pages with source "GitHub Actions" (or a static host, 4.1 step 8); dispatch `pages.yml` (its success starts
    `mirror.yml`, the Cloudflare Pages copy; needs "Cloudflare Pages: Edit" on `CF_API_TOKEN`).

@@ -6,15 +6,22 @@
 //   GET /v1/days?pool=<id>[&from=YYYY-MM-DD][&to=YYYY-MM-DD]   a pool's daily rows, any range up to ALL
 //   GET /v1/hours?pool=<id>&from=<iso|ms>[&to=<iso|ms>]        a pool's hourly rows, at most 8 days a call (default 7)
 //   GET /v1/find?q=spikes10x|doubled|quietest|outliers[&days=30][&chain=any]   a ranked list, at most 200
+// The primary lease and the live mirror (docs/DATA.md "Primary lease and live data mirror"; signed with the write key):
+//   POST /lease                                   take | renew | release | ready | peek, one D1 row (lease)
+//   PUT|DELETE /live/<name>   GET /live/<name>    a sealed data file in R2 (LIVE); GET needs no auth
+//   GET /live/index.json                          name, size, readable t of each
+//   scheduled (cron */10)                         the watchdog: the lease idle over 60 min and no loop run → dispatch loop.yml
 // - Auth: Authorization: Bearer lps1.<43> (lib/apitoken.mjs). KV AUTH holds 't:' + SHA-256(token) → { r: role, e: end ms|null };
 //   nothing else about a token is ever kept or logged. An end in the past, a missing hash or a bad shape: 401.
-// - CORS: only the dashboard's origin. A request with another Origin is refused (403); one without (a job, curl) needs a token.
+// - CORS: only the dashboard's origins (GitHub Pages, its Cloudflare Pages mirror). A request with another Origin is refused
+//   (403); one without (a job, curl) needs a token.
 // - Rate limits: counters in the isolate, per token hash (and per address for failed tokens, before any KV read).
 // - Errors: the body is one category word (auth, rate, input, notfound, method, origin, server, unavailable).
 // - Missing is never zero: a null in D1 is null in the answer. Every query is parameterised; every input validated first.
 // - Rows read (D1's free plan: 5 million a day): every query seeks by a primary key (the find presets go pool by pool with
 //   CROSS JOIN from the small pools table), and meta and find answers are kept in the isolate for a few minutes.
-export const ORIGIN = 'https://kereslek.github.io';
+export const ORIGINS = Object.freeze(['https://kereslek.github.io', 'https://assim-ls.pages.dev']);
+export const ORIGIN = ORIGINS[0];
 export const ROLES = Object.freeze(['owner', 'member', 'guest', 'test']);
 export const PRESETS = Object.freeze(['spikes10x', 'doubled', 'quietest', 'outliers']);
 const H = 3600e3, D = 86400e3;
@@ -250,21 +257,148 @@ export function makeLimiter(limit, windowMs, max = 5000) {
 const hex = (buf) => { let h = ''; for (const b of new Uint8Array(buf)) h += b.toString(16).padStart(2, '0'); return h; };
 export const sha256hex = async (s) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
 const BASE_HEADERS = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', vary: 'Origin' };
+const allowed = (origin) => typeof origin === 'string' && ORIGINS.includes(origin);
 function headersFor(origin, extra = {}) {
   const h = new Headers({ ...BASE_HEADERS, ...extra });
-  if (origin === ORIGIN) h.set('access-control-allow-origin', ORIGIN);
+  if (allowed(origin)) h.set('access-control-allow-origin', origin);
   return h;
 }
 export const failure = (status, word, origin) => new Response(word, { status, headers: headersFor(origin, { 'content-type': 'text/plain; charset=utf-8' }) });
 const answer = (obj, origin) => new Response(JSON.stringify(obj), { status: 200, headers: headersFor(origin, { 'content-type': 'application/json; charset=utf-8' }) });
 
+// ---- the primary lease and the live mirror (docs/DATA.md "Primary lease and live data mirror") ------------------------
+export const LIVE = Object.freeze({
+  maxBytes: 25 * 1024 * 1024, smallMax: 65536, leaseBodyMax: 1024, skewS: 300, ttlMin: [1, 60],
+  idleMs: 60 * 60e3, rateMs: 30 * 60e3, indexCacheMs: 20e3,
+  rate: { get: 600, lease: 120, windowMs: 60e3 },
+});
+// the loop the watchdog starts (loop.yml's inputs: mode, by)
+export const GH = Object.freeze({ api: 'https://api.github.com', repo: 'kereslek/assim-LS', branch: 'claude/ecstatic-dirac-wkrqja', workflow: 'loop.yml', by: 'cf-watchdog' });
+export const HOLDERS = Object.freeze(['server', 'github']);
+export const OPS = Object.freeze(['take', 'renew', 'release', 'ready', 'peek']);
+export const LIVE_NAME_RE = /^(?:live|history|backtest|log|snapshots|owner|guests|keys|lock|status)\.json$/;
+export const ENVELOPE_NAMES = Object.freeze(['live.json', 'history.json', 'backtest.json', 'log.json', 'snapshots.json', 'owner.json', 'guests.json']);
+const RUN_ACTIVE = Object.freeze(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
+// one row, name 'loop'; ephemeral coordination state (not in db/schema.sql's migrations; lib/d1backup.mjs leaves it out)
+export const LEASE_SQL = Object.freeze({
+  table: "CREATE TABLE IF NOT EXISTS lease (name TEXT PRIMARY KEY, holder TEXT NOT NULL DEFAULT '', expires_ms INTEGER NOT NULL DEFAULT 0, "
+    + "renewed_ms INTEGER NOT NULL DEFAULT 0, ready_server_ms INTEGER NOT NULL DEFAULT 0, dispatched_ms INTEGER NOT NULL DEFAULT 0, "
+    + "cron_ms INTEGER NOT NULL DEFAULT 0, cron_word TEXT NOT NULL DEFAULT '') WITHOUT ROWID",
+  row: "INSERT OR IGNORE INTO lease (name) VALUES ('loop')",
+  // take and renew: granted only when free (no holder, or expired) or already the caller's
+  take: "UPDATE lease SET holder = ?1, expires_ms = ?2, renewed_ms = ?3 WHERE name = 'loop' AND (holder = '' OR expires_ms < ?3 OR holder = ?1) RETURNING name",
+  release: "UPDATE lease SET holder = '', expires_ms = MIN(expires_ms, ?2) WHERE name = 'loop' AND holder = ?1 RETURNING name",
+  ready: "UPDATE lease SET ready_server_ms = ?1 WHERE name = 'loop' RETURNING name",
+  peek: "SELECT holder, expires_ms, renewed_ms, ready_server_ms, dispatched_ms, cron_ms, cron_word FROM lease WHERE name = 'loop'",
+  claim: "UPDATE lease SET dispatched_ms = ?1 WHERE name = 'loop' AND dispatched_ms <= ?2 RETURNING name",
+  cron: "UPDATE lease SET cron_ms = ?1, cron_word = ?2 WHERE name = 'loop'",
+});
+
+// The lease's request body: { holder, op, ttl_min? } and nothing else; throws InputError.
+export function leaseInput(text) {
+  let b;
+  try { b = JSON.parse(text); } catch { throw bad(); }
+  if (!b || typeof b !== 'object' || Array.isArray(b) || !Object.keys(b).every((k) => ['holder', 'op', 'ttl_min'].includes(k))) throw bad();
+  if (!HOLDERS.includes(b.holder) || !OPS.includes(b.op)) throw bad();
+  const ttl = b.ttl_min;
+  const ttlOk = Number.isInteger(ttl) && ttl >= LIVE.ttlMin[0] && ttl <= LIVE.ttlMin[1];
+  if ((b.op === 'take' || b.op === 'renew') && !ttlOk) throw bad();
+  if (ttl !== undefined && !ttlOk) throw bad();
+  if (b.op === 'ready' && b.holder !== 'server') throw bad();
+  return { holder: b.holder, op: b.op, ttl: ttlOk ? ttl : null };
+}
+export const leaseOut = (row, t) => ({
+  holder: str(row?.holder) ?? '', live: !!row && row.holder !== '' && isNum(row.expires_ms) && row.expires_ms > t,
+  expires_ms: num(row?.expires_ms) ?? 0, renewed_ms: num(row?.renewed_ms) ?? 0, ready_server_ms: num(row?.ready_server_ms) ?? 0, now: t,
+});
+// What the watchdog does with the lease row: 'held', 'waiting' (idle up to 60 min) or 'idle' (over 60 min: a dispatch is due)
+export function watchState(row, t) {
+  if (!row) return 'idle';
+  if (row.holder !== '' && isNum(row.expires_ms) && row.expires_ms > t) return 'held';
+  return t - (isNum(row.expires_ms) ? row.expires_ms : 0) > LIVE.idleMs ? 'idle' : 'waiting';
+}
+
+// ---- the shapes the live mirror accepts (shape only: never the content) ------------------------------------------------
+const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const b64bytes = (s) => (typeof s === 'string' && B64.test(s) && s.length % 4 === 0 ? (s.length / 4) * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0) : -1);
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const exactKeys = (x, keys, optional = []) => isObj(x) && Object.keys(x).every((k) => keys.includes(k) || optional.includes(k)) && keys.every((k) => Object.hasOwn(x, k));
+export const isEnvelopeObj = (x) => exactKeys(x, ['lock', 't', 'iv', 'ct'], ['z']) && x.lock === 1 && isNum(x.t) && x.t >= 0 && (x.z === undefined || x.z === 1)
+  && b64bytes(x.iv) === 12 && b64bytes(x.ct) > 16;
+const isSlotObj = (x) => exactKeys(x, ['iv', 'ct']) && b64bytes(x.iv) === 12 && b64bytes(x.ct) > 16;
+// lib/keyring.mjs isKeysFile, lib/lock.mjs isLockFile, lib/keyring.mjs isStatusFile: the same rules without Buffer
+export const isKeysObj = (x) => exactKeys(x, ['keys', 't', 'iter', 'gsalt', 'rsalt', 'owner', 'recovery', 'mk', 'slots']) && x.keys === 2 && isNum(x.t)
+  && Number.isInteger(x.iter) && x.iter >= 1000 && b64bytes(x.gsalt) === 16 && (x.rsalt === null || b64bytes(x.rsalt) === 16)
+  && Array.isArray(x.owner) && x.owner.length >= 1 && x.owner.length <= 4 && x.owner.every(isSlotObj) && (x.recovery === null || isSlotObj(x.recovery))
+  && (x.recovery === null) === (x.rsalt === null) && isSlotObj(x.mk) && Array.isArray(x.slots) && x.slots.length <= 24 && x.slots.every(isSlotObj);
+export const isLockObj = (x) => exactKeys(x, ['lock', 'salt', 'iter', 'check']) && x.lock === 1 && b64bytes(x.salt) >= 16 && Number.isInteger(x.iter) && x.iter >= 1000 && isEnvelopeObj(x.check);
+export const isStatusObj = (x) => exactKeys(x, ['lock', 'since']) && x.lock === 'mismatch' && isNum(x.since);
+const isWs = (c) => c === 0x20 || c === 0x0a || c === 0x0d || c === 0x09;
+// A sealed envelope's readable t, or null: only its head is parsed (`ct` must be the last key) and the rest is found natively
+// (the closing quote, no backslash), so a 25 MB body costs no CPU worth counting. u8: the body's bytes.
+export function envelopeT(u8) {
+  const n = u8.length;
+  if (n < 48) return null;
+  let e = n - 1;
+  while (e > 0 && isWs(u8[e])) e--;
+  if (u8[e] !== 0x7d) return null; // }
+  e--;
+  while (e > 0 && isWs(u8[e])) e--;
+  if (u8[e] !== 0x22) return null; // the closing quote of ct
+  const headLen = Math.min(n, 1024);
+  for (let i = 0; i < headLen; i++) if (u8[i] > 0x7e) return null; // the head is plain ASCII: char offsets are byte offsets
+  const head = new TextDecoder().decode(u8.subarray(0, headLen));
+  const m = /"ct"\s*:\s*"/.exec(head);
+  if (!m) return null;
+  const start = m.index + m[0].length;
+  if (start > e || u8.indexOf(0x22, start) !== e || u8.indexOf(0x5c, start) !== -1) return null;
+  if ((e - start) % 4 !== 0 || e - start < 24) return null;
+  let obj;
+  try { obj = JSON.parse(head.slice(0, m.index) + '"ct":"AAAAAAAAAAAAAAAAAAAAAAAA"}'); } catch { return null; }
+  return isEnvelopeObj(obj) ? obj.t : null;
+}
+// The readable time a stored file carries ({ ok, t }): envelopes and keys.json their t, status.json its since, lock.json none.
+export function liveShape(name, u8) {
+  if (ENVELOPE_NAMES.includes(name)) { const t = envelopeT(u8); return t === null ? { ok: false } : { ok: true, t }; }
+  if (u8.length > LIVE.smallMax) return { ok: false };
+  let x;
+  try { x = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(u8)); } catch { return { ok: false }; }
+  if (name === 'keys.json') return isKeysObj(x) ? { ok: true, t: x.t } : { ok: false };
+  if (name === 'lock.json') return isLockObj(x) ? { ok: true, t: null } : { ok: false };
+  if (name === 'status.json') return isStatusObj(x) ? { ok: true, t: x.since } : { ok: false };
+  return { ok: false };
+}
+// A body read up to max bytes (null when longer): no request can make the isolate hold more than that.
+async function readCapped(req, max) {
+  const len = Number(req.headers.get('content-length'));
+  if (Number.isFinite(len) && len > max) return null;
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader(), parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) { try { await reader.cancel(); } catch { /* gone */ } return null; }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.byteLength; }
+  return out;
+}
+const sha256bytes = async (u8) => hex(await crypto.subtle.digest('SHA-256', u8));
+const sameText = (a, b) => { if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+
 const ROUTES = Object.freeze({ '/v1/meta': [], '/v1/days': ['pool', 'from', 'to'], '/v1/hours': ['pool', 'from', 'to'], '/v1/find': ['q', 'days', 'chain'] });
 
-// opts: now (a clock), sql (the queries: tests plant faults through it), limits (rate limits)
-export function makeHandler({ now = () => Date.now(), sql = SQL, rate = LIMITS.rate } = {}) {
+// opts: now (a clock), sql (the queries: tests plant faults through it), limits (rate limits), fetchImpl (the watchdog's
+// requests to GitHub), leaseSql (the lease's statements: tests plant faults through it)
+export function makeHandler({ now = () => Date.now(), sql = SQL, rate = LIMITS.rate, fetchImpl = (u, o) => globalThis.fetch(u, o), leaseSql = LEASE_SQL } = {}) {
   const st = {
     token: makeLimiter(rate.token, rate.windowMs), find: makeLimiter(rate.find, rate.windowMs), bad: makeLimiter(rate.bad, rate.badWindowMs),
-    auth: new Map(), cache: new Map(),
+    liveGet: makeLimiter(LIVE.rate.get, LIVE.rate.windowMs), lease: makeLimiter(LIVE.rate.lease, LIVE.rate.windowMs),
+    auth: new Map(), cache: new Map(), leaseReady: null, key: null, index: null,
   };
   const cached = async (key, ms, t, make) => {
     const c = st.cache.get(key);
@@ -296,24 +430,186 @@ export function makeHandler({ now = () => Date.now(), sql = SQL, rate = LIMITS.r
     if (a.e !== null && a.e <= t) return refuse(); // ended: the hash may linger in a cache, the end date never does
     return { hash, role: a.r };
   }
+  // ---- the lease and the live mirror ----
+  const ensureLease = async (db) => {
+    if (st.leaseReady === db) return;
+    await all(db, leaseSql.table, []);
+    await all(db, leaseSql.row, []);
+    st.leaseReady = db;
+  };
+  // the write key (Worker secret LIVE_WRITE_KEY, 64 hex), imported once per isolate; null when it is not set
+  const writeKey = async (env) => {
+    const k = env.LIVE_WRITE_KEY;
+    if (typeof k !== 'string' || !/^[0-9a-f]{64}$/.test(k)) return null;
+    if (st.key?.hex === k) return st.key.key;
+    const raw = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) raw[i] = parseInt(k.slice(i * 2, i * 2 + 2), 16);
+    const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    st.key = { hex: k, key };
+    return key;
+  };
+  // x-lps-sig: <ts>.<hex>, over METHOD \n path \n ts \n the body's SHA-256 (hex); ts within ±300 s
+  const signed = async (req, path, t, bodyHex, key) => {
+    const m = /^(\d{9,11})\.([0-9a-f]{64})$/.exec(req.headers.get('x-lps-sig') || '');
+    if (!m || Math.abs(t / 1000 - Number(m[1])) > LIVE.skewS) return false;
+    const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${req.method}\n${path}\n${m[1]}\n${bodyHex}`));
+    return sameText(hex(mac), m[2]);
+  };
+  async function leasePost(req, env, t, origin, ip) {
+    const refuse = () => { st.bad.hit(ip, t); return failure(401, 'auth', origin); };
+    if (st.bad.over(ip, t) || !st.lease.hit(ip, t)) return failure(429, 'rate', origin);
+    const key = await writeKey(env);
+    if (!key || !env.DB) return failure(503, 'unavailable', origin);
+    const body = await readCapped(req, LIVE.leaseBodyMax);
+    if (body === null) return failure(413, 'toolarge', origin);
+    const h = await sha256bytes(body), given = req.headers.get('x-lps-sha256');
+    if ((given !== null && given !== h) || !(await signed(req, '/lease', t, h, key))) return refuse();
+    const q = leaseInput(new TextDecoder().decode(body));
+    await ensureLease(env.DB);
+    let ok = true;
+    if (q.op === 'take' || q.op === 'renew') ok = (await all(env.DB, leaseSql.take, [q.holder, t + q.ttl * 60e3, t])).length === 1;
+    else if (q.op === 'release') ok = (await all(env.DB, leaseSql.release, [q.holder, t])).length === 1;
+    else if (q.op === 'ready') ok = (await all(env.DB, leaseSql.ready, [t])).length === 1;
+    const [row] = await all(env.DB, leaseSql.peek, []);
+    const out = { ok, op: q.op, ...leaseOut(row, t) };
+    if (q.op === 'peek') out.cron = { at: num(row?.cron_ms) || null, word: str(row?.cron_word) || null, dispatched_ms: num(row?.dispatched_ms) || null };
+    return answer(out, origin);
+  }
+  async function liveWrite(req, env, t, origin, ip, name) {
+    const refuse = () => { st.bad.hit(ip, t); return failure(401, 'auth', origin); };
+    if (st.bad.over(ip, t)) return failure(429, 'rate', origin);
+    const key = await writeKey(env);
+    if (!key || !env.LIVE) return failure(503, 'unavailable', origin);
+    if (req.method === 'DELETE') {
+      const body = await readCapped(req, LIVE.leaseBodyMax);
+      if (body === null) return failure(413, 'toolarge', origin);
+      if (!(await signed(req, `/live/${name}`, t, await sha256bytes(body), key))) return refuse();
+      await env.LIVE.delete(name);
+      st.index = null;
+      return answer({ ok: true, name }, origin);
+    }
+    // PUT: the signature first (over the declared body hash), so nothing unsigned is ever read into the isolate
+    const h = req.headers.get('x-lps-sha256');
+    if (!h || !/^[0-9a-f]{64}$/.test(h) || !(await signed(req, `/live/${name}`, t, h, key))) return refuse();
+    const body = await readCapped(req, LIVE.maxBytes);
+    if (body === null) return failure(413, 'toolarge', origin);
+    if (body.length <= LIVE.smallMax && (await sha256bytes(body)) !== h) return refuse();
+    const shape = liveShape(name, body);
+    if (!shape.ok) throw bad();
+    const old = await env.LIVE.head(name);
+    const oldT = Number(old?.customMetadata?.t);
+    if (old && old.customMetadata?.sha256 === h) return answer({ ok: true, name, size: body.length, t: shape.t, same: true }, origin);
+    if (old && isNum(shape.t) && old.customMetadata?.t !== '' && Number.isFinite(oldT) && shape.t < oldT) return failure(409, 'older', origin);
+    try {
+      await env.LIVE.put(name, body, { sha256: h, httpMetadata: { contentType: 'application/json; charset=utf-8' }, customMetadata: { t: isNum(shape.t) ? String(shape.t) : '', sha256: h } });
+    } catch (e) {
+      // R2 checks the body against the signed hash: a mismatch is a body that was not signed
+      if (/checksum|digest|10037/i.test(String(e?.message))) return refuse();
+      return failure(503, 'unavailable', origin);
+    }
+    st.index = null;
+    return answer({ ok: true, name, size: body.length, t: shape.t, same: false }, origin);
+  }
+  async function liveRead(req, env, t, origin, ip, name) {
+    if (!st.liveGet.hit(ip, t)) return failure(429, 'rate', origin);
+    if (!env.LIVE) return failure(503, 'unavailable', origin);
+    if (name === 'index.json') {
+      if (!st.index || st.index.until <= t) {
+        const files = [];
+        let cursor;
+        for (let i = 0; i < 5; i++) {
+          const l = await env.LIVE.list({ include: ['customMetadata'], ...(cursor ? { cursor } : {}) });
+          for (const o of l.objects || []) {
+            if (!LIVE_NAME_RE.test(o.key)) continue;
+            const tt = Number(o.customMetadata?.t);
+            files.push({ name: o.key, size: num(o.size), t: o.customMetadata?.t && Number.isFinite(tt) ? tt : null, uploaded: o.uploaded instanceof Date ? o.uploaded.getTime() : null });
+          }
+          if (!l.truncated) break;
+          cursor = l.cursor;
+        }
+        files.sort((a, b) => (a.name < b.name ? -1 : 1));
+        st.index = { v: { v: 1, files }, until: t + LIVE.indexCacheMs };
+      }
+      return answer({ ...st.index.v, now: t }, origin);
+    }
+    if (!LIVE_NAME_RE.test(name)) return failure(404, 'notfound', origin);
+    const o = await env.LIVE.get(name);
+    if (!o) return failure(404, 'notfound', origin);
+    return new Response(o.body, { status: 200, headers: headersFor(origin, { 'content-type': 'application/json; charset=utf-8' }) });
+  }
+  async function liveFetch(req, env, url, origin) {
+    const t = now(), ip = req.headers.get('cf-connecting-ip') || 'none';
+    if (url.search) throw bad();
+    if (url.pathname === '/lease') return req.method === 'POST' ? leasePost(req, env, t, origin, ip) : failure(405, 'method', origin);
+    const name = url.pathname.slice('/live/'.length);
+    if (req.method === 'GET') return liveRead(req, env, t, origin, ip, name);
+    if (req.method !== 'PUT' && req.method !== 'DELETE') return failure(405, 'method', origin);
+    if (!LIVE_NAME_RE.test(name)) throw bad();
+    return liveWrite(req, env, t, origin, ip, name);
+  }
+
+  // ---- the watchdog (the Worker's cron): never throws; the outcome word is kept in the lease row ----
+  const ghHeaders = (token) => ({ authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'assim-ls-watchdog' });
+  async function ghActive(token) {
+    try {
+      const r = await fetchImpl(`${GH.api}/repos/${GH.repo}/actions/workflows/${GH.workflow}/runs?per_page=20`, { headers: ghHeaders(token), signal: AbortSignal.timeout(10_000) });
+      if (r.status !== 200) return null;
+      const j = await r.json();
+      if (!Array.isArray(j?.workflow_runs)) return null;
+      return j.workflow_runs.filter((x) => RUN_ACTIVE.includes(x?.status)).length;
+    } catch { return null; }
+  }
+  async function ghDispatch(token) {
+    try {
+      const r = await fetchImpl(`${GH.api}/repos/${GH.repo}/actions/workflows/${GH.workflow}/dispatches`, {
+        method: 'POST', headers: { ...ghHeaders(token), 'content-type': 'application/json' },
+        body: JSON.stringify({ ref: GH.branch, inputs: { mode: 'live', by: GH.by } }), signal: AbortSignal.timeout(10_000),
+      });
+      return r.status === 204 ? 'dispatched' : 'refused';
+    } catch { return 'github'; }
+  }
+  async function scheduled(env, t = now()) {
+    let word = 'error';
+    try {
+      if (!env.DB) return 'nodb';
+      await ensureLease(env.DB);
+      const [row] = await all(env.DB, leaseSql.peek, []);
+      const w = watchState(row, t);
+      if (w !== 'idle') word = w;
+      else if (typeof env.GH_DISPATCH_TOKEN !== 'string' || !env.GH_DISPATCH_TOKEN) word = 'no token';
+      else if (isNum(row?.dispatched_ms) && row.dispatched_ms > t - LIVE.rateMs) word = 'rate';
+      else {
+        const active = await ghActive(env.GH_DISPATCH_TOKEN);
+        if (active === null) word = 'github';
+        else if (active > 0) word = 'running';
+        else if (!(await all(env.DB, leaseSql.claim, [t, t - LIVE.rateMs])).length) word = 'rate'; // another run of the cron took it
+        else word = await ghDispatch(env.GH_DISPATCH_TOKEN);
+      }
+    } catch { word = 'error'; }
+    try { await all(env.DB, leaseSql.cron, [t, word]); } catch { /* the word is only a record */ }
+    return word;
+  }
+
   async function fetch(req, env) {
     const origin = req.headers.get('origin');
     try {
-      if (origin !== null && origin !== ORIGIN) return failure(403, 'origin', origin);
+      if (origin !== null && !allowed(origin)) return failure(403, 'origin', origin);
+      const url = new URL(req.url);
+      const live = url.pathname === '/lease' || url.pathname.startsWith('/live/');
       if (req.method === 'OPTIONS') {
-        if (origin !== ORIGIN) return failure(403, 'origin', origin);
-        return new Response(null, { status: 204, headers: headersFor(origin, { 'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'authorization', 'access-control-max-age': '600' }) });
+        if (!allowed(origin)) return failure(403, 'origin', origin);
+        return new Response(null, { status: 204, headers: headersFor(origin, { 'access-control-allow-methods': 'GET, OPTIONS', ...(live ? {} : { 'access-control-allow-headers': 'authorization' }), 'access-control-max-age': '600' }) });
       }
+      if (live) return await liveFetch(req, env, url, origin);
       if (req.method !== 'GET') return failure(405, 'method', origin);
       const t = now();
       const a = await authorize(req, env, t);
       if (a.word) return failure(a.status, a.word, origin);
-      const url = new URL(req.url);
       if (!Object.hasOwn(ROUTES, url.pathname)) return failure(404, 'notfound', origin);
-      const allowed = ROUTES[url.pathname];
+      const names = ROUTES[url.pathname];
       if (!st.token.hit(a.hash, t) || (url.pathname === '/v1/find' && !st.find.hit(a.hash, t))) return failure(429, 'rate', origin);
       if (!env.DB) return failure(503, 'unavailable', origin);
-      const p = params(url, allowed);
+      const p = params(url, names);
       let out;
       if (url.pathname === '/v1/meta') out = { ...(await cached(`meta|${dayOf(t)}`, LIMITS.metaCacheMs, t, () => metaAnswer(env.DB, t))), role: a.role, api: typeof env.BUILD === 'string' ? env.BUILD.slice(0, 12) : null };
       else if (url.pathname === '/v1/days') out = await daysAnswer(env.DB, p);
@@ -325,5 +621,5 @@ export function makeHandler({ now = () => Date.now(), sql = SQL, rate = LIMITS.r
       return failure(500, 'server', origin); // never the error's text
     }
   }
-  return { fetch, state: st };
+  return { fetch, scheduled, state: st };
 }

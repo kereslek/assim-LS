@@ -1,8 +1,10 @@
 name: worker
 # The archive's read API: the Cloudflare Worker assim-ls-api over the D1 archive (worker/, scripts/worker.mjs,
 # lib/apiauth.mjs; docs/DATA.md "Archive API"). Never scheduled:
-#   deploy   the KV namespace assim-ls-auth (made if missing), the Worker uploaded with its bindings, its workers.dev route
-#            on; prints the Worker's host (public anyway) and a smoke check
+#   deploy   the KV namespace assim-ls-auth (made if missing), the lease row, the R2 bucket assim-ls-live (made if missing),
+#            the Worker uploaded with its bindings, its secrets LIVE_WRITE_KEY (derived in the job from LOCK_PASSPHRASE, never
+#            printed) and GH_DISPATCH_TOKEN (from ASSIM_GH_TOKEN, when set), its watchdog cron (within the free plan's cron
+#            triggers), its workers.dev route on; prints the Worker's host (public anyway) and smoke checks
 #   test     every endpoint with made-up test tokens put in KV for 10 minutes, then removed (status codes, row counts,
 #            pass/fail only)
 #   sync     the loop's token sync once from the sealed key slots (opened here only), then the owner's and every slot's
@@ -33,7 +35,7 @@ jobs:
         with:
           node-version: 22
       - name: The API's tests first (SQL on SQLite, auth, CORS, limits, planted faults)
-        run: node --test test/worker.test.mjs test/apitoken.test.mjs test/apiauth.test.mjs
+        run: node --test test/worker.test.mjs test/apitoken.test.mjs test/apiauth.test.mjs test/live.test.mjs
       - name: Restore the sealed data (sync only; opened inside this job, never printed)
         if: inputs.mode == 'sync'
         env:
@@ -45,7 +47,8 @@ jobs:
           BUILD: ${{ github.sha }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          LOCK_PASSPHRASE: ${{ (inputs.mode == 'sync') && secrets.LOCK_PASSPHRASE || '' }}
+          LOCK_PASSPHRASE: ${{ (inputs.mode == 'sync' || inputs.mode == 'deploy') && secrets.LOCK_PASSPHRASE || '' }}
+          GH_DISPATCH_TOKEN: ${{ (inputs.mode == 'deploy') && secrets.ASSIM_GH_TOKEN || '' }}
         run: |
           set +x
           if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ]; then echo "worker $MODE: secrets present: no"; exit 1; fi

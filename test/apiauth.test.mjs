@@ -31,6 +31,8 @@ const H = 3600e3, D = 24 * H, NOW = Date.parse('2026-11-23T10:00:00Z');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lps-apiauth-'));
 const hex = (n) => crypto.randomBytes(n).toString('hex');
 const noSleep = async () => {};
+// the deploy derives the live write key from the vault's inbox token (lib/livesig.mjs): a made-up one here
+const LIVE_LOCK = Object.freeze({ keys: Object.freeze({ token: crypto.randomBytes(32) }) });
 
 // ---- real key slots: a throwaway lock, migrated, with made-up guests ----------------------------------------------------
 function makeVault() {
@@ -142,7 +144,7 @@ test('authSync on a made-up Cloudflare: the Worker then accepts the pages\' toke
   const clock = { t: NOW };
   const cf = fakeCloud({ sqlite, clock });
   const say = [];
-  assert.equal(await job('deploy', { env: cf.env, fetchImpl: cf.fetchImpl, wait: async (ms) => { clock.t += ms; }, clock: () => clock.t, say: (s) => say.push(s) }), 0, say.join('\n'));
+  assert.equal(await job('deploy', { env: cf.env, fetchImpl: cf.fetchImpl, wait: async (ms) => { clock.t += ms; }, clock: () => clock.t, say: (s) => say.push(s), lock: LIVE_LOCK }), 0, say.join('\n'));
   const V = makeVault();
   const a = addGuest(V), b = addGuest(V, { role: 'member' });
   const state = {}, lines = [];
@@ -262,7 +264,7 @@ test('the worker job: deploy (namespace made once, its id recorded, the modules 
     .run(pid, new Date(today - i * D).toISOString().slice(0, 10), i === 4 ? 900 : 10 + (i % 4), 1e4);
   for (let i = 3; i < 200; i++) cf.db.prepare('INSERT INTO pool_hour (pool_key, hour, sec, written_at) VALUES (1, ?, 30, 1)').run(Math.floor(NOW / H) - i);
   const lines = [];
-  const opts = (o = {}) => ({ env: { ...cf.env, BUILD: 'c'.repeat(40) }, fetchImpl: cf.fetchImpl, wait: async (ms) => { clock.t += ms; }, clock: () => clock.t, say: (s) => lines.push(s), ...o });
+  const opts = (o = {}) => ({ env: { ...cf.env, BUILD: 'c'.repeat(40) }, fetchImpl: cf.fetchImpl, wait: async (ms) => { clock.t += ms; }, clock: () => clock.t, say: (s) => lines.push(s), lock: LIVE_LOCK, ...o });
   assert.equal(await job('deploy', opts()), 0, lines.join('\n'));
   assert.ok(lines.includes('KV namespace assim-ls-auth: created; its id recorded in the archive\'s meta: yes'));
   assert.ok(lines.includes(`Worker host: ${HOST}`));
@@ -270,7 +272,9 @@ test('the worker job: deploy (namespace made once, its id recorded, the modules 
   const up = cf.script.uploaded;
   assert.equal(up.metadata.main_module, 'index.mjs');
   const ns = [...cf.namespaces.keys()][0];
-  assert.deepEqual(up.metadata.bindings, [{ type: 'd1', name: 'DB', id: DB_ID }, { type: 'kv_namespace', name: 'AUTH', namespace_id: ns }, { type: 'plain_text', name: 'BUILD', text: 'c'.repeat(12) }]);
+  assert.deepEqual(up.metadata.bindings, [{ type: 'd1', name: 'DB', id: DB_ID }, { type: 'kv_namespace', name: 'AUTH', namespace_id: ns }, { type: 'plain_text', name: 'BUILD', text: 'c'.repeat(12) },
+    { type: 'r2_bucket', name: 'LIVE', bucket_name: 'assim-ls-live' }]);
+  assert.deepEqual(up.metadata.keep_bindings, ['secret_text'], 'secrets survive a later upload');
   assert.equal(up.modules['index.mjs'].text, fs.readFileSync(new URL('../worker/index.mjs', import.meta.url), 'utf8'));
   assert.equal(up.modules['api.mjs'].text, fs.readFileSync(new URL('../worker/api.mjs', import.meta.url), 'utf8'));
   assert.ok(Object.values(up.modules).every((m) => m.type === 'application/javascript+module'));

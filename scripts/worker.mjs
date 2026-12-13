@@ -1,7 +1,10 @@
 // The archive API's jobs (.github/workflows/worker.yml; worker/, lib/apiauth.mjs; docs/DATA.md "Archive API"):
 //   node scripts/worker.mjs deploy    the KV namespace assim-ls-auth (created if missing; its id recorded in D1's meta), the
-//                                     Worker assim-ls-api uploaded with its bindings (D1, KV, the build), its workers.dev
-//                                     route on; prints the Worker's host (public anyway) and a smoke check
+//                                     lease row in the archive, the R2 bucket assim-ls-live (created if missing), the Worker
+//                                     assim-ls-api uploaded with its bindings (D1, KV, R2, the build), its secrets
+//                                     LIVE_WRITE_KEY (derived here from LOCK_PASSPHRASE) and GH_DISPATCH_TOKEN (from
+//                                     ASSIM_GH_TOKEN, when set), its cron (*/10, within the free plan's cron triggers), its
+//                                     workers.dev route on; prints the Worker's host (public anyway) and smoke checks
 //   node scripts/worker.mjs test      every endpoint with made-up test tokens put in KV for 10 minutes (removed at the end)
 //   node scripts/worker.mjs sync      the loop's token sync once (needs the restored sealed data and LOCK_PASSPHRASE), then
 //                                     the owner's and every slot's token, derived as the pages derive them, must be accepted
@@ -11,12 +14,24 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { CfError, KV_TITLE, WORKER, authSync, cfClient, nsFromD1, nsToD1 } from '../lib/apiauth.mjs';
+import { CfError, KV_TITLE, LIVE_BUCKET, WORKER, authSync, cfClient, nsFromD1, nsToD1 } from '../lib/apiauth.mjs';
 import { apiTokenFor, tokenHash } from '../lib/apitoken.mjs';
 import { DB_NAME, D1Error, makeClient } from '../lib/d1.mjs';
-import { ORIGIN, PRESETS } from '../worker/api.mjs';
+import { liveClient, liveKeyHex } from '../lib/livesig.mjs';
+import { LEASE_SQL, ORIGIN, ORIGINS, PRESETS } from '../worker/api.mjs';
 
 export const COMPAT_DATE = '2025-09-01';
+export const CRON = '*/10 * * * *';
+// The free plan's cron triggers an account (Cloudflare's docs, read inside the job: the session can't reach them); the
+// last number known when this was written is the fallback when the page can't be read.
+export const CF_LIMITS_DOC = 'https://developers.cloudflare.com/workers/platform/limits/index.md';
+export const FREE_CRONS_LAST_KNOWN = 5;
+// the docs' account limits table: "| Cron Triggers | <free> | <paid> |" (markdown) or the same row as HTML
+export function freeCronLimit(text) {
+  const plain = String(text || '').replace(/<\/t[dh]>/gi, ' | ').replace(/<[^>]+>/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/&nbsp;/g, ' ');
+  const m = /Cron Triggers?[^|\n]{0,40}\|\s*(\d{1,4})\s*\|\s*(\d{1,5})/i.exec(plain);
+  return m ? Number(m[1]) : null;
+}
 const NS_RE = /^[0-9a-f]{32}$/;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const WORD_RE = /^[a-z]+$/;
@@ -49,6 +64,37 @@ async function until(fn, ok, { maxMs, everyMs, wait, clock }) {
   }
 }
 
+// The live write key, hex (lib/livesig.mjs): from an opened vault (tests, the sync), else from LOCK_PASSPHRASE with the data
+// branch's keys.json (readable, copied first); null without a passphrase. Never printed.
+async function liveKeyOf({ env, lock, outDir }) {
+  if (lock?.keys) return liveKeyHex(lock.keys);
+  if (!env.LOCK_PASSPHRASE) return null;
+  const { restoreKeysFile } = await import('./publish-data.mjs');
+  try { restoreKeysFile({ outDir }); } catch { /* no data branch: the lock's own check decides */ }
+  const { openLock } = await import('../lib/lock.mjs');
+  return liveKeyHex(openLock({ env, keysDir: outDir }).keys);
+}
+
+// The watchdog's cron, within the free plan's cron triggers: the plan's number from Cloudflare's docs (read now), the other
+// Workers' crons from the account's script list (counts only: none of them is read or named), then this Worker's one cron.
+async function cronStep(c, { fetchImpl, say, why }) {
+  let limit = null;
+  try { const r = await fetchImpl(CF_LIMITS_DOC, { signal: AbortSignal.timeout(20_000) }); if (r.ok) limit = freeCronLimit(await r.text()); } catch { limit = null; }
+  const max = limit ?? FREE_CRONS_LAST_KNOWN;
+  let others = null;
+  try {
+    const list = (await c.scriptsSummary()).filter((x) => !x.own);
+    if (list.every((x) => x.crons !== null || x.scheduled !== null)) others = list.reduce((n, x) => n + (x.crons ?? (x.scheduled ? 1 : 0)), 0);
+  } catch (e) { say(`cron triggers on the account: unread (${why(e)})`); }
+  say(`cron triggers: the free plan allows ${max} an account (${limit !== null ? 'Cloudflare\'s docs, read now' : `docs unread: the last known ${FREE_CRONS_LAST_KNOWN}`}); other Workers' crons ${others ?? 'unread'}; this Worker wants 1`);
+  if (others !== null && others + 1 > max) { say(`watchdog cron: off (it would pass the free plan's ${max})`); return false; }
+  try {
+    const n = await c.setSchedules([CRON]);
+    say(`watchdog cron: on (every 10 minutes; this Worker's crons ${n ?? '—'})`);
+    return true;
+  } catch (e) { say(`watchdog cron: off (Cloudflare refused: ${why(e)})`); return false; }
+}
+
 async function hostOf(c, say) {
   const sub = await c.accountSubdomain();
   if (!sub) { say('workers.dev subdomain of the account: none (set one in the dashboard: Workers & Pages, then deploy again)'); return null; }
@@ -76,12 +122,36 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`w
     if (!ns) { ns = await c.nsCreate(KV_TITLE); how = 'created'; }
     await nsToD1(d1, db, ns);
     say(`KV namespace ${KV_TITLE}: ${how}; its id recorded in the archive's meta: yes`);
+    const why = (e) => `${e instanceof CfError || e instanceof D1Error ? e.category : 'internal'}${Array.isArray(e?.codes) && e.codes.length ? `, codes ${e.codes.join(' ')}` : ''}`;
+    // the lease row (docs/DATA.md "Primary lease and live data mirror"): coordination state beside the archive, not a migration
+    let leaseOk = true;
+    try { await d1.query(db, LEASE_SQL.table); await d1.query(db, LEASE_SQL.row); } catch (e) { leaseOk = false; say(`lease row in the archive: no (${why(e)})`); }
+    if (leaseOk) say('lease row in the archive: ready');
+    // the live mirror's bucket (only assim-ls-live: lib/apiauth.mjs guards every name)
+    let r2Ok = true;
+    try {
+      let made = 'already there';
+      if (!(await c.r2Has(LIVE_BUCKET))) { await c.r2Create(LIVE_BUCKET); made = 'created'; }
+      say(`R2 bucket ${LIVE_BUCKET}: ${made}`);
+    } catch (e) { r2Ok = false; say(`R2 bucket ${LIVE_BUCKET}: no (${why(e)}; the token needs Workers R2 Storage: Edit)`); }
+    // the write key: derived here from the vault (never printed), uploaded as a secret
+    let wk = null;
+    try { wk = await liveKeyOf({ env, lock, outDir }); } catch (e) { say(`live write key: no (${/^(missing|bad|wrong) /.exec(String(e?.message))?.[1] ?? 'internal'})`); wk = false; }
+    if (wk === null) say('live write key: no (LOCK_PASSPHRASE is not set for this job)');
     const build = /^[0-9a-f]{40}$/.test(String(env.BUILD)) ? env.BUILD.slice(0, 12) : 'local';
     const modules = { 'index.mjs': read('worker/index.mjs'), 'api.mjs': read('worker/api.mjs') };
-    await c.workerUpload({ main_module: 'index.mjs', compatibility_date: COMPAT_DATE, bindings: [
+    await c.workerUpload({ main_module: 'index.mjs', compatibility_date: COMPAT_DATE, keep_bindings: ['secret_text'], bindings: [
       { type: 'd1', name: 'DB', id: db }, { type: 'kv_namespace', name: 'AUTH', namespace_id: ns }, { type: 'plain_text', name: 'BUILD', text: build },
+      ...(r2Ok ? [{ type: 'r2_bucket', name: 'LIVE', bucket_name: LIVE_BUCKET }] : []),
     ] }, modules);
-    say(`Worker ${WORKER}: uploaded (build ${build}; bindings: the archive, the token hashes, the build)`);
+    say(`Worker ${WORKER}: uploaded (build ${build}; bindings: the archive, the token hashes, the build${r2Ok ? ', the live bucket' : ''}; secrets kept)`);
+    let keyOk = false;
+    if (wk) { try { await c.workerSecret('LIVE_WRITE_KEY', wk); keyOk = true; } catch (e) { say(`secret LIVE_WRITE_KEY: no (${why(e)})`); } }
+    if (keyOk) say('secret LIVE_WRITE_KEY: set');
+    const gh = typeof env.GH_DISPATCH_TOKEN === 'string' && env.GH_DISPATCH_TOKEN.length >= 20 ? env.GH_DISPATCH_TOKEN : null;
+    if (gh) { try { await c.workerSecret('GH_DISPATCH_TOKEN', gh); say('secret GH_DISPATCH_TOKEN: set (from ASSIM_GH_TOKEN)'); } catch (e) { say(`secret GH_DISPATCH_TOKEN: no (${why(e)})`); } }
+    else say('secret GH_DISPATCH_TOKEN: skipped (no ASSIM_GH_TOKEN secret: the watchdog cron records its word: no token)');
+    const cronOk = await cronStep(c, { fetchImpl, say, why });
     await c.workerOnSubdomain();
     say('workers.dev route: on');
     const host = await hostOf(c, say);
@@ -89,8 +159,24 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`w
     say(`Worker host: ${host}`);
     const call = worker(host, fetchImpl);
     const s = await until(() => call('/v1/meta'), (r) => r.status === 401, { maxMs: 120e3, everyMs: 10e3, wait, clock });
-    say(`smoke: /v1/meta without a token answers ${s.r.status} '${WORD_RE.test(s.r.body) ? s.r.body : '?'}' (401 'auth' expected; after ${s.s} s): ${s.ok && s.r.body === 'auth' ? 'pass' : 'FAIL'}`);
-    return s.ok && s.r.body === 'auth' ? 0 : 1;
+    const smoke = s.ok && s.r.body === 'auth';
+    say(`smoke: /v1/meta without a token answers ${s.r.status} '${WORD_RE.test(s.r.body) ? s.r.body : '?'}' (401 'auth' expected; after ${s.s} s): ${smoke ? 'pass' : 'FAIL'}`);
+    // the live mirror's index (no auth) and a signed peek at the lease (the new secret may take a moment to reach the edge)
+    let liveSmoke = false, leaseSmoke = false;
+    if (r2Ok) {
+      const x = await until(() => call('/live/index.json', { origin: ORIGINS[1] }), (r) => r.status === 200 && Array.isArray(r.json?.files), { maxMs: 120e3, everyMs: 10e3, wait, clock });
+      liveSmoke = x.ok && x.r.headers.get('access-control-allow-origin') === ORIGINS[1];
+      say(`smoke: /live/index.json from the Pages mirror answers ${x.r.status}, ${Array.isArray(x.r.json?.files) ? x.r.json.files.length : '—'} files (after ${x.s} s): ${liveSmoke ? 'pass' : 'FAIL'}`);
+    }
+    if (keyOk && leaseOk) {
+      const lc = liveClient({ base: `https://${host}`, key: Buffer.from(wk, 'hex'), fetchImpl, now: clock });
+      const x = await until(() => lc.lease('peek', 'github'), (r) => r?.ok === true, { maxMs: 150e3, everyMs: 10e3, wait, clock });
+      leaseSmoke = x.ok;
+      say(`smoke: a signed lease peek answers ${x.r ? `held ${x.r.live ? 'yes' : 'no'}${x.r.live ? ` (by the ${x.r.holder === 'server' ? 'server' : 'GitHub loop'})` : ''}` : 'nothing'} (after ${x.s} s): ${leaseSmoke ? 'pass' : 'FAIL'}`);
+    }
+    const ready = { lease: leaseOk && keyOk && leaseSmoke, mirror: r2Ok && keyOk && liveSmoke, watchdog: cronOk };
+    say(`ready: archive API ${smoke ? 'yes' : 'no'}; lease ${ready.lease ? 'yes' : 'no'}; live mirror ${ready.mirror ? 'yes' : 'no'}; watchdog cron ${ready.watchdog ? 'yes' : 'no'}`);
+    return smoke && ready.lease && ready.mirror && ready.watchdog ? 0 : 1;
   }
 
   const ns = await nsFromD1(d1, db);

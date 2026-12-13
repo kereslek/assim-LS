@@ -198,7 +198,7 @@ test('the public log holds pass/fail, counts, dates and timings only', async () 
   assert.equal(timingsOnly('timings: pass 12s, pool 0x1f98 3s'), false);
 });
 
-test('the watchdog dispatches only when nothing runs and the data is stale or missing', () => {
+test('the watchdog dispatches only when nothing runs and the data is stale or missing', async () => {
   const now = T0;
   const d = (o) => watchdogDecision({ now, staleMin: 20, ...o });
   assert.equal(d({ active: 0, live: 'present', t: now - 25 * MIN }).dispatch, true);
@@ -216,13 +216,13 @@ test('the watchdog dispatches only when nothing runs and the data is stale or mi
     return { status: 0, stdout: '' };
   };
   const said = [];
-  const dry = watchdog({ dryRun: true, repo: 'made-up/repo', branch: 'made-up-branch', gh, say: (s) => said.push(s), now });
+  const dry = await watchdog({ dryRun: true, repo: 'made-up/repo', branch: 'made-up-branch', gh, say: (s) => said.push(s), now });
   assert.ok(dry.dispatch && !dry.dispatched && !calls.some((c) => c[0] === 'workflow'));
   assert.ok(said.some((s) => s.includes('would dispatch the loop: yes (dry run')) && publicOnly(said));
-  const real = watchdog({ dryRun: false, repo: 'made-up/repo', branch: 'made-up-branch', gh, say: () => {}, now });
+  const real = await watchdog({ dryRun: false, repo: 'made-up/repo', branch: 'made-up-branch', gh, say: () => {}, now });
   assert.ok(real.dispatched);
   assert.deepEqual(calls.at(-1), ['workflow', 'run', 'loop.yml', '--repo', 'made-up/repo', '--ref', 'made-up-branch', '-f', 'mode=live', '-f', 'by=watchdog']);
-  const missing = watchdog({ dryRun: true, repo: 'r/r', branch: 'b', say: () => {}, now, gh: (args) => (args[1] === '-H' ? { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' } : gh(args)) });
+  const missing = await watchdog({ dryRun: true, repo: 'r/r', branch: 'b', say: () => {}, now, gh: (args) => (args[1] === '-H' ? { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' } : gh(args)) });
   assert.equal(missing.dispatch, true);
   // planted fault: a decision that ignores running loops is caught
   const ignoresActive = (o) => ({ ...d(o), dispatch: d({ ...o, active: 0 }).dispatch });

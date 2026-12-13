@@ -7,6 +7,7 @@
 //        [--host server --pin <sha> --stop-file <path> --state-dir <dir>]
 //   node scripts/loop.mjs rehearsal-pass       a dummy pass: a sealed made-up live.json through lib/store.mjs
 //   node scripts/loop.mjs watchdog [--dry-run] [--stale-min 20]
+//   node scripts/loop.mjs live-push            mirror the data branch as it stands to the Worker's /live (best-effort)
 //
 // - A failed pass never ends the loop; the process exits 1 only if every pass failed.
 // - A pass that must rebuild the pool list (--list-file missing, or older than --list-max-age-min: the same test the
@@ -31,6 +32,11 @@
 //   pass/fail, counts, dates and timings as names and seconds.
 // - out/loop/successor says whether the workflow should start the next run: "no" until the loop has run
 //   for 30 minutes (a loop that crashes early must not chain runs), "yes" after that in live mode.
+// - The primary lease (lib/lease.mjs, docs/DATA.md "Primary lease and live data mirror"; live mode on GitHub only): before
+//   the restore and before each pass the run takes or renews the lease as 'github'. The server holding it ends the run green
+//   ("server is primary: yes"; out/loop/standby = yes: no last publish, no successor); the server ready ends it after a pass
+//   ("handed back to the server"); the Worker unread changes nothing (fail open). After each publish the data commit's
+//   files go to the Worker's /live mirror (best-effort, counts only).
 // - Server mode (--host server; tools/server/README.md, lib/serverloop.mjs): the loop as a systemd service on a server.
 //   After each pass it notes ok/failed in <state-dir>/passes.log and ends the loop when --stop-file exists or loop/PIN on
 //   the code branch (BRANCH) no longer names --pin (tools/server/run-loop.sh then starts the new code). Without --host
@@ -45,6 +51,8 @@ import { openStore } from '../lib/store.mjs';
 import { guestLine, guestStep, readInbox, removeInbox } from '../lib/guests.mjs';
 import { authSync } from '../lib/apiauth.mjs';
 import { publishData, restoreData, restoreKeysFile } from './publish-data.mjs';
+import { STANDBY, gitRunner, leaseKeeper, mirrorLine, pushTree, serverPrimary } from '../lib/lease.mjs';
+import { liveClient, liveWriteKey } from '../lib/livesig.mjs';
 import { gitIn, serverBetween } from '../lib/serverloop.mjs';
 
 export const HOUR = 3600e3, DAY = 24 * HOUR, MIN = 60e3;
@@ -121,6 +129,11 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
     say('loop: no pass command (the live pass is not wired yet): nothing to run, no successor');
     return { passes: 0, ok: 0, exitCode: 0, refused: true, health: null };
   }
+  // the primary lease (deps.lease: lib/lease.mjs leaseKeeper): before the restore, the keys step and the token sync
+  if (deps.lease && (await deps.lease.before({ passesDone: 0 })) === 'stop') {
+    marker('no');
+    return { passes: 0, ok: 0, exitCode: 0, refused: true, standby: deps.lease.stop, health: null };
+  }
   let restored = null;
   if (restore) {
     const r0 = now();
@@ -135,7 +148,7 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
   let prev = null;
   try { prev = store.get('live.json'); } catch { say('restore: live.json does not open with this lock; counters start empty'); }
   let state = seedState(prev?.health?.loop);
-  if (by === 'watchdog') state = { ...state, watchdogLast: t0 };
+  if (by === 'watchdog' || by === 'cf-watchdog') state = { ...state, watchdogLast: t0 };
   const restored24 = healthOf(state, t0).passes24h;
   say(`loop: mode ${mode}, started by ${by}; a pass every ${spacing}s${maxPasses ? `, at most ${maxPasses} passes` : ''}; counters restored: ${restored24} passes in the last 24 h`);
   const deadline = t0 + deadlineMs, minRest = Math.min(60, spacing / 2) * 1000;
@@ -143,6 +156,7 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
   for (;;) {
     if (now() >= deadline) { reachedEnd = true; break; }
     if (maxPasses != null && i >= maxPasses) break;
+    if (deps.lease && i > 0 && (await deps.lease.before({ passesDone: i })) === 'stop') { marker('no'); break; }
     i++;
     const s = now();
     let r;
@@ -254,7 +268,14 @@ export function watchdogDecision({ active, live, t = null, now, staleMin = 20 })
 
 const ghCall = (args) => spawnSync('gh', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
 
-export function watchdog({ dryRun = true, staleMin = 20, repo, branch, gh = ghCall, say = console.log, now = Date.now() }) {
+// lease: async () => the lease's peek (lib/livesig.mjs) or null; a live lease held by the server means nothing to do.
+export async function watchdog({ dryRun = true, staleMin = 20, repo, branch, gh = ghCall, say = console.log, now = Date.now(), lease = null }) {
+  if (lease) {
+    let L = null;
+    try { L = await lease(); } catch { L = null; }
+    if (serverPrimary(L)) { say('watchdog: the lease is held by the server: server is primary; nothing to do'); return { stale: null, dispatch: false, dispatched: false, primary: 'server' }; }
+    say(`watchdog: lease ${L ? (L.live ? 'held by the GitHub loop' : 'free') : 'unread'}`);
+  }
   let active = null;
   const runs = gh(['api', `repos/${repo}/actions/workflows/loop.yml/runs?per_page=30`]);
   try { if (runs.status === 0) active = JSON.parse(runs.stdout).workflow_runs.filter((r) => ACTIVE.has(r.status)).length; } catch { active = null; }
@@ -285,6 +306,28 @@ export function serverOpts(arg, env = process.env) {
   };
 }
 
+// ---- the live mirror and the lease from the environment ----------------------------------------------------------
+function writeStandby(value) {
+  fs.mkdirSync(path.dirname(STANDBY), { recursive: true });
+  fs.writeFileSync(STANDBY, value + '\n');
+}
+// A lease client from LIVE_API and the vault (LOCK_PASSPHRASE, with the data branch's keys.json), or null. Never prints a key.
+function liveClientFromEnv(env = process.env) {
+  if (!env.LIVE_API || !env.LOCK_PASSPHRASE) return null;
+  try { restoreKeysFile(); } catch { /* the lock's own check decides */ }
+  try { return liveClient({ base: env.LIVE_API, key: liveWriteKey(openLock({ env }).keys) }); } catch { return null; }
+}
+// node scripts/loop.mjs live-push: the data branch as it stands, mirrored to /live (the workflow's last publish step). Never fails.
+async function livePush() {
+  const client = liveClientFromEnv();
+  if (!client) { console.log('live mirror: skipped (no LIVE_API, no passphrase, or the lock did not open)'); return; }
+  const git = gitRunner('.');
+  if (git(['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/data:refs/lps/live-push']) === null) { console.log('live mirror: the data branch was not read (nothing sent)'); return; }
+  let c;
+  try { c = await pushTree({ client, git, ref: 'refs/lps/live-push' }); } catch { c = { sent: 0, same: 0, older: 0, failed: 1, unread: false }; }
+  console.log(mirrorLine(c));
+}
+
 // ---- command line ----------------------------------------------------------------------------------------
 async function main(argv) {
   const arg = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
@@ -293,9 +336,11 @@ async function main(argv) {
   if (argv[0] === 'watchdog') {
     const repo = process.env.GITHUB_REPOSITORY, branch = process.env.BRANCH || 'claude/ecstatic-dirac-wkrqja';
     if (!repo) { console.log('watchdog: GITHUB_REPOSITORY is not set'); process.exitCode = 1; return; }
-    watchdog({ dryRun: argv.includes('--dry-run'), staleMin: num('--stale-min', 'STALE_MIN', 20), repo, branch });
+    const client = liveClientFromEnv();
+    await watchdog({ dryRun: argv.includes('--dry-run'), staleMin: num('--stale-min', 'STALE_MIN', 20), repo, branch, lease: client ? () => client.lease('peek', 'github') : null });
     return;
   }
+  if (argv[0] === 'live-push') { await livePush(); return; }
   // key slots: keys.json is readable, so it comes first; the passphrase must then open one of its owner slots
   try { restoreKeysFile(); } catch (e) { console.log(`loop: keys file not read (${safeMsg(e)}); the lock's own check decides`); }
   let keys;
@@ -313,6 +358,14 @@ async function main(argv) {
   const server = arg('--host', '') === 'server' ? serverOpts(arg) : null;
   const doneFiles = new Set(); // inbox files whose requests were applied or refused: removed after the next publish
   const auth = { state: {}, last: null }; // the archive API's token sync: what this process last synced, and its last line
+  // the primary lease and the live mirror: live mode on GitHub only (a rehearsal or a dry run never takes it; --host server
+  // runs the server's side, tools/server/)
+  let lease = null;
+  if (!dryRun && arg('--host', '') !== 'server') {
+    let client = null;
+    try { client = liveClient({ base: process.env.LIVE_API, key: liveWriteKey(keys) }); } catch { client = null; }
+    lease = leaseKeeper({ client, say, standby: writeStandby });
+  }
   const res = await runLoop({
     passCmd: arg('--pass', ''), mode, by: arg('--by', 'manual'), dryRun, restore: !argv.includes('--no-restore'),
     spacing: num('--spacing', 'SPACING', 360), deadlineMs: num('--deadline-min', 'DEADLINE_MIN', 320) * MIN,
@@ -321,7 +374,13 @@ async function main(argv) {
   }, {
     needsList: listFile ? () => listIsStale(listFile, num('--list-max-age-min', 'LIST_MAX_AGE_MIN', 360) * MIN) : null,
     say, store, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), runPass: runPassCommand, marker: writeMarker,
-    publish: ({ dryRun: d }) => publishData({ dryRun: d, say, ownKeys: true }), restore: () => restoreData({ say }),
+    publish: ({ dryRun: d }) => {
+      if (lease?.lost) throw new Error('refusing: the lease went to the server during this pass');
+      const pr = publishData({ dryRun: d, say, ownKeys: true });
+      if (!d) lease?.mirror(pr?.commit);
+      return pr;
+    },
+    restore: () => restoreData({ say }), lease,
     sealedLog: () => ({ lines: stats().lines, errors: stats().errors, categories: stats().categories }),
     between: server ? ({ ok: passOk, t }) => serverBetween({ ok: passOk, t, ...server }) : null,
     guests: (phase, ctx = {}) => {
@@ -343,6 +402,10 @@ async function main(argv) {
       say(r.pushed ? `inbox: ${r.removed} done request files removed (one commit)` : `inbox: done request files removed: ${r.gone.length ? 'none left' : 'no (push failed; next pass)'}`);
     },
   });
+  if (lease) {
+    await lease.end();
+    if (lease.stop) res.exitCode = 0; // the server is primary, or the run handed back: green
+  }
   if (mode === 'rehearsal' && !res.refused) {
     let back = null;
     try { back = store.get('live.json')?.health?.loop ?? null; } catch { back = null; }

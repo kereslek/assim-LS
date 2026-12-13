@@ -4,6 +4,8 @@ name: watchdog
 # mode on BRANCH (the default branch, the one loop.yml dispatches its successor on), with by=watchdog: the
 # loop then records that start as health.loop.watchdogLast in the sealed live.json (scripts/loop.mjs).
 # Scheduled runs act for real; a manual dispatch is a dry run unless dry_run is unticked.
+# The primary lease first (docs/DATA.md "Primary lease and live data mirror"): a live lease held by the server means the
+# server runs the scanner, so nothing is done; the lease unread (the Worker down, older pinned code) changes nothing.
 # Public log: counts, minutes and yes/no only.
 on:
   schedule:
@@ -52,6 +54,8 @@ jobs:
         working-directory: pinned
         env:
           GH_TOKEN: ${{ github.token }}
+          LIVE_API: https://assim-ls-api.kereslek.workers.dev
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}   # the lease's write key is derived from it inside the step, never printed
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'yes' || 'no' }}
         run: |
           if [ "$DRY" = yes ]; then node scripts/loop.mjs watchdog --dry-run --stale-min "$STALE_MIN"; else node scripts/loop.mjs watchdog --stale-min "$STALE_MIN"; fi

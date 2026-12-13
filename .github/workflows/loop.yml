@@ -16,7 +16,7 @@ on:
       by:
         description: 'who started this run'
         type: choice
-        options: [manual, self, watchdog]
+        options: [manual, self, watchdog, cf-watchdog]   # cf-watchdog: the Worker's cron (docs/DATA.md "Primary lease and live data mirror")
         default: manual
   schedule:
     - cron: '23 */6 * * *'   # backup only: queues behind a running loop (one run at a time)
@@ -35,6 +35,9 @@ jobs:
       MODE: ${{ inputs.mode || 'live' }}
       BY: ${{ inputs.by || 'schedule' }}
       BRANCH: claude/ecstatic-dirac-wkrqja
+      # the primary lease and the live mirror (docs/DATA.md "Primary lease and live data mirror"): the Worker's host, public
+      # anyway (the page's CSP names it); pinned code without lib/lease.mjs ignores it
+      LIVE_API: https://assim-ls-api.kereslek.workers.dev
       # the live pass: the pool list when it is over 6 hours old, then the scan (maps, fees, windows, sealed outputs)
       LIVE_PASS: 'if [ ! -f out/pools-ethereum.json ] || [ $(( $(date +%s) - $(stat -c %Y out/pools-ethereum.json) )) -gt 21600 ]; then node scripts/pools.mjs; fi && node scripts/scan.mjs'
     steps:
@@ -127,10 +130,14 @@ jobs:
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: |
+          # the server is primary, or this run handed back to it (lib/lease.mjs): nothing of this run is published
+          if [ "$(cat out/loop/standby 2>/dev/null)" = yes ]; then echo 'sealed files to publish: none (the server is primary)'; exit 0; fi
           if [ -z "$(ls out/data 2>/dev/null)" ]; then echo 'sealed files to publish: none'; exit 0; fi
           # a real push only in live mode with a live pass wired in; otherwise a dry run. --own-keys: the loop's
           # keys.json (guest slots, the data key) is the one to publish; older pinned code ignores the flag
           if [ "$MODE" = live ] && [ -n "$LIVE_PASS" ]; then node scripts/publish-data.mjs --own-keys; else node scripts/publish-data.mjs --dry-run; fi
+          # the data branch as it now stands, mirrored to the Worker's /live (best-effort; pinned code without it skips)
+          if [ "$MODE" = live ] && grep -q "'live-push'" scripts/loop.mjs; then node scripts/loop.mjs live-push || true; fi
       - name: Save the market-data caches for the next run
         if: always() && hashFiles('pinned/out/cache/**') != ''
         uses: actions/cache/save@v4
@@ -144,6 +151,7 @@ jobs:
         run: |
           next=$(cat pinned/out/loop/successor 2>/dev/null || echo no)
           if [ "$MODE" != live ]; then echo 'successor dispatched: no (rehearsal)'; exit 0; fi
+          if [ "$(cat pinned/out/loop/standby 2>/dev/null)" = yes ]; then echo 'successor dispatched: no (the server is primary)'; exit 0; fi
           if [ "$next" != yes ]; then echo 'successor dispatched: no (the loop ran under 30 minutes or had nothing to run; the watchdog covers it)'; exit 0; fi
           if gh workflow run loop.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f mode=live -f by=self; then
             echo 'successor dispatched: yes'
