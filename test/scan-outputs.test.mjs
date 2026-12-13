@@ -43,6 +43,10 @@ test('the scan writes sealed outputs per docs/DATA.md and prints only areas, pas
   const store = openStore({ lockDir: path.join(dir, 'lock'), outDir: path.join(dir, 'out', 'data'), env: { LOCK_PASSPHRASE: DUMMY } });
   const live = store.get('live.json'), hist = store.get('history.json'), snaps = store.get('snapshots.json');
   assert.ok(contractOk(live), 'live.json follows the contract');
+  // a v4 pool keyed with the zero address has no hook: hooks null, never the zero address (the page tags any address HOOK;
+  // the live page tagged every unhooked v4 pool HOOK, 13 Dec 2026)
+  assert.ok(live.pools.some((p) => p.v === 4), 'the fake world has v4 pools');
+  assert.ok(live.pools.filter((p) => p.v === 4).every((p) => p.hooks === null || !/^0x0{40}$/i.test(String(p.hooks))), 'an unhooked v4 pool publishes hooks: null');
   assert.ok(live.pools.every((p) => live.pairs[p.pairKey]?.pools.includes(p.id)), 'every pool sits in its pair');
   assert.equal(live.defaultWindow, '24h');
   assert.ok(live.pools.every((p) => Array.isArray(p.daily) && p.daily.length <= 30 && 'pattern' in p && 'burst' in p && !('daily' in (p.w['24h'] || {}))));

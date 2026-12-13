@@ -1016,7 +1016,8 @@ async function writeOutputs() {
       id: p.id, chain: p.chain, dex: p.dex, v: p.v, pair: `${symOf(p.t0)}/${symOf(p.t1)}`,
       t0: { sym: symOf(p.t0), addr: p.t0, dec: t0.decimals ?? null, usd: t0.usd ?? null, links: linksOf(p, p.t0) }, t1: { sym: symOf(p.t1), addr: p.t1, dec: t1.decimals ?? null, usd: t1.usd ?? null, links: linksOf(p, p.t1) },
       feeTier, dynamicFee: p.v === 4 && p.fee === DYNAMIC_FEE, lpKeeps: keeps ? (keeps[0] + keeps[1]) / 2 : null,
-      hooks: p.v === 4 ? p.hooks ?? null : null, verified: p.verified ?? null,
+      // a v4 pool keyed with the zero address has no hook: null, as for v3 (the page reads any address as a hook)
+      hooks: p.v === 4 && p.hooks != null && !/^0x0{40}$/i.test(String(p.hooks)) ? p.hooks : null, verified: p.verified ?? null,
       firstSeen: Math.min(X.passT, pp?.firstSeen ?? X.passT, keptSeries?.d[0]?.t ?? X.passT, keptSeries?.h[0]?.t ?? X.passT),
       createdAt: isNum(p.createdAt) ? p.createdAt * 1000 : null, pairAgeDays: isNum(p.createdAt) ? rnd((X.passT / 1000 - p.createdAt) / 86400, 2) : null, young: isNum(p.createdAt) ? X.passT / 1000 - p.createdAt < 30 * 86400 : null,
       tvlUsd: p.tvl ?? null, mapUsd: p.mapUsd ?? null, aggUsd: p.aggReserveUsd ?? null,

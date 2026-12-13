@@ -134,7 +134,8 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
   feeTier: <fraction, e.g. 0.003>, dynamicFee: <bool>, lpKeeps: <fraction LPs keep after the protocol's cut|null>,
                                 // read per venue: Uniswap v3 1 − 1/N per nibble; PancakeSwap v3 1 − fp/10,000 per 16-bit
                                 // share (about 0.66); v4 from slot0's protocolFee and lpFee
-  hooks: "<address>"|null,
+  hooks: "<address>"|null,       // null: no hook (v3, or a v4 pool keyed with the zero address; scanners before 13 Dec 2026
+                                //   published the zero address there, which the page read as a hook)
   verified: true|false|null,    // true = swaps reproduce the fee counters; false = "unverified" (can't be checked, e.g. a hook
                                 //   that moves tokens outside the pool's books): never a gem; null = not checked yet
                                 //   (too few swaps, or unread): may be a gem, tagged "NOT CHECKED"
