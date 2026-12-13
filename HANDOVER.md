@@ -199,7 +199,7 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 | One scan locally | `export COINGECKO_KEY=… ETHERSCAN_KEY=… LOCK_PASSPHRASE=…; node scripts/publish-data.mjs --restore; node scripts/pools.mjs && node scripts/scan.mjs` (add `node scripts/publish-data.mjs` to publish) |
 | Start the loop | `gh api -X POST repos/$R/actions/workflows/loop.yml/dispatches -f ref=$B -f 'inputs[mode]=live' -f 'inputs[by]=manual'` |
 | Rehearse the loop | the same with `inputs[mode]=rehearsal` |
-| Pause the loop | `gh api -X PUT repos/$R/actions/workflows/watchdog.yml/disable`, same for `loop.yml`, then cancel the running run: `gh api -X POST repos/$R/actions/runs/<id>/cancel` |
+| Pause the loop | `gh api -X PUT repos/$R/actions/workflows/watchdog.yml/disable`, same for `loop.yml`, then cancel the running run: `gh api -X POST repos/$R/actions/runs/<id>/cancel` (the Worker's cron then finds `loop.yml` disabled: GitHub refuses its dispatch and it records `refused`, harmless; stop the server's service too if it runs) |
 | Promote loop code | edit `loop/PIN` to the full SHA of a tested commit, commit, push; the next loop run uses it |
 | Page deploy | copy `tools/candidate/index.html` → `site/app/index.html`, commit, push (triggers `pages.yml`), or `gh api -X POST repos/$R/actions/workflows/pages.yml/dispatches -f ref=$B`; then dispatch `live-audit.yml` |
 | Worker deploy / test | `worker.yml` with `inputs[mode]=deploy`, then `test`, then `sync`. Locally: `CF_ACCOUNT_ID=… CF_API_TOKEN=… LOCK_PASSPHRASE=… [GH_DISPATCH_TOKEN=…] node scripts/worker.mjs deploy` (deploy fails, saying what is missing, until the lease, the mirror and the cron are all ready) |
