@@ -6736,7 +6736,7 @@ async function testTokenLinks(browser) {
     let b = await p.evaluate(TL_LOOK, '#best .best-meta'), h = await p.evaluate(TL_LOOK, '#best h2');
     ok(`tokenlinks ${tag}: the best find's title is still the pair (one button, no link inside)`, h && h.text === NM('VELNA/WETH') && h.a.length === 0, JSON.stringify(h));
     ok(`tokenlinks ${tag}: the best find links each coin: VELNA to CoinGecko (no CoinMarketCap slug), WETH to Ethereum on CoinMarketCap`, b && b.a.length === 2 && b.a.every(good)
-      && b.a[0].t === 'VELNA' && b.a[0].href === CG('velna-made-up') && b.a[1].t === 'WETH' && b.a[1].href === CMC('ethereum'), JSON.stringify(b && b.a));
+      && b.a.map((x) => x.t).join('/') === NM('VELNA/WETH') && b.a.find((x) => x.t === 'VELNA').href === CG('velna-made-up') && b.a.find((x) => x.t === 'WETH').href === CMC('ethereum'), JSON.stringify(b && b.a)); // (v0.9.0: in the order the name reads)
     if (SHOTS) { // a fixed ribbon on every screenshot (made-up data)
       await p.addStyleTag({ content: '#tl-rib{position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#E8B84A;color:#03140C;font:700 12px/22px monospace;text-align:center;pointer-events:none}' });
       await p.evaluate(() => { const d = document.createElement('div'); d.id = 'tl-rib'; d.textContent = 'MOCKUP · MADE-UP NUMBERS'; document.documentElement.appendChild(d); });
