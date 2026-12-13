@@ -8612,11 +8612,12 @@ async function testSim(browser) {
     await t.ctx.close();
   }
   // 2 · fit: no text on text, nothing cut or past the card, at every width, both looks (the folded compare open; a narrow
-  // range, full range and Never too). The WebKit job checks 3D too, at the phone (its 3D job is near its time limit).
-  const looks = MODE ? (BROWSER === 'webkit' ? [MODE, MODE === '2d' ? '3d' : '2d'] : [MODE]) : ['2d', '3d'];
+  // range, full range and Never too). WebKit's 2D job ends a minute or two inside its time limit: there, the phone widths and the
+  // 1440 laptop (the Chromium jobs walk every width, one look each)
+  const looks = MODE ? [MODE] : ['2d', '3d'];
   for (const look of looks) {
     const found = [], views = { n: 0 }, errs = [];
-    const sets = BROWSER === 'webkit' && look !== MODE ? [[0]] : [[0, 360, 430], [768, 1300, 1440, 1920]];
+    const sets = BROWSER === 'webkit' ? [[0, 360, 430], [1440]] : [[0, 360, 430], [768, 1300, 1440, 1920]];
     for (const set of sets) {
       const w0 = set[0], t = await openUnlocked(browser, 'default', { ...(w0 ? { width: w0, height: 900 } : phoneO), mode: look }), p = t.page, vp0 = p.viewportSize();
       await simPool(p, 'VELNA/WETH'); await p.click('#slp-cmpb').catch(() => {}); await sleep(150);
@@ -8646,8 +8647,8 @@ async function testSim(browser) {
     ok(`sim ${look}: nothing on the card overlaps, is cut or leaves it; the compare is rows on a phone, a table on a laptop (${views.n} views)`, found.length === 0 && views.n >= 4, `${found.length}: ${found.slice(0, 4).join(' | ')}`);
     ok(`sim ${look}: the sweep ran without page errors`, errs.length === 0, errs[0]);
   }
-  // 3 · a guest: the card is there for the market data, at the public $1,000, never the owner's ticket
-  {
+  // 3 · a guest: the card is there for the market data, at the public $1,000, never the owner's ticket (Chromium: WebKit's time is short)
+  if (BROWSER === 'chromium') {
     const t = await unlockAs(browser, 'keyed', SHARED_PASS, phoneO), p = t.page;
     await waitApp(p); await p.click('#gw-ok').catch(() => {}); await sleep(200);
     await simPool(p, 'VELNA/WETH');
