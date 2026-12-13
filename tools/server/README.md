@@ -23,7 +23,7 @@ the backups. The server holds the secrets file and the market-data caches. A los
 ## Your checklist, in order
 
 Times are rough. Steps marked **(you)** only you can do. Never paste a secret into a chat, an issue or a commit: secrets go
-only into the server's secrets file (step 7).
+only into the server's secrets file (step 8).
 
 1. **(you) Oracle Cloud account** (15 min). Go to `cloud.oracle.com`, choose **Sign up** (Free Tier). It asks for an email,
    a phone number and a card. The card only checks that you are a person: Always Free resources cost nothing.
@@ -71,21 +71,32 @@ only into the server's secrets file (step 7).
    - Repository access: **Only select repositories → assim-LS**.
    - Repository permissions: **Contents: Read and write** (to push the sealed data branch and remove used inbox requests)
      and **Actions: Read and write** (to start `backup.yml`). Metadata: read-only is added by itself.
-   - **Generate token** and copy it (GitHub shows it once). It goes straight into step 7, nowhere else. This is a separate
+   - **Generate token** and copy it (GitHub shows it once). It goes straight into step 8, nowhere else. This is a separate
      token from the GitHub secret `ASSIM_GH_TOKEN` that the Worker's watchdog uses (that one needs only Actions).
-7. **(you) Fill the secrets** (5 min): `sudoedit /etc/assim-ls/secrets.env`. Fill each line as `NAME=value`, with no quotes and
-   no spaces. Use the same values as the GitHub Actions secrets of the same names (`LOCK_PASSPHRASE`, `COINGECKO_KEY`,
-   `ETHERSCAN_KEY`, `CMC_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`), taken from wherever you keep them (GitHub never shows a
-   secret again), plus `ASSIM_GH_TOKEN` = the token from step 6. Save and quit. The file is readable only by root and the
-   service.
-8. **Check without running anything** (5–15 min, the unit tests run once):
+7. **(you) Fresh API keys for the server** (about 10 min). The server gets its own keys, separate from GitHub's, so either
+   place can be switched off alone. Copy each key straight into step 8; never into a chat, an issue or a commit.
+   - **CoinGecko** (`COINGECKO_KEY`): coingecko.com → sign in → **Developer Dashboard** → **+ Add New Key** (the free Demo
+     plan) → name it `assim-ls server` → copy.
+   - **Etherscan** (`ETHERSCAN_KEY`): etherscan.io → sign in → **My Account → API Keys → + Add** → name `assim-ls server` →
+     copy.
+   - **CoinMarketCap** (`CMC_API_KEY`): optional. If your account lets you make a second key (pro.coinmarketcap.com →
+     **API Keys**), add one; otherwise leave the line empty: the scanner then skips CoinMarketCap links and carries on.
+   - **Cloudflare** (`CF_API_TOKEN`): dashboard → **My Profile → API Tokens → Create Token → Create Custom Token**. Name
+     `assim-ls server`; permissions **Account · D1 · Edit** and **Account · Workers KV Storage · Edit**; Account resources:
+     your account; **Continue to summary → Create Token** → copy. `CF_ACCOUNT_ID` is the same account id as GitHub's (on
+     the dashboard's right-hand side, Account ID → copy).
+   - `LOCK_PASSPHRASE`: the same passphrase as always (it opens the sealed data; a different one would refuse to run).
+8. **(you) Fill the secrets** (5 min): `sudoedit /etc/assim-ls/secrets.env`. Fill each line as `NAME=value`, with no quotes
+   and no spaces: the values from step 7, plus `ASSIM_GH_TOKEN` = the token from step 6. Save and quit. The file is readable
+   only by root and the service.
+9. **Check without running anything** (5–15 min, the unit tests run once):
    `sudo -u assim -H /opt/assim-ls/bin/run-loop.sh --dry-run`. It prints the pinned commit, `unit tests: passed`, the server
    check (the passphrase opens the lock; who holds the lease), `GitHub API with the token: yes` and the command it would
    run. Nothing is taken, published or started.
    - If it says `has server mode with the lease: no`, the commit in `loop/PIN` is older than this kit. The server waits
      until `loop/PIN` is moved to a commit that has it (the normal promote step, after the audits).
-9. **Start it**: `sudo systemctl start assim-loop assim-backup.timer`. Both also start by themselves after a reboot.
-10. **Watch it**: `sudo /opt/assim-ls/bin/status.sh` (one line) or `journalctl -u assim-loop -f` (live; Ctrl-C to leave).
+10. **Start it**: `sudo systemctl start assim-loop assim-backup.timer`. Both also start by themselves after a reboot.
+11. **Watch it**: `sudo /opt/assim-ls/bin/status.sh` (one line) or `journalctl -u assim-loop -f` (live; Ctrl-C to leave).
     - The first start runs the unit tests once a day per commit (a few minutes on 1 OCPU).
     - While GitHub's loop holds the lease, the server says `lease: held by the GitHub loop; ready sent`. GitHub hands back
       after its current pass, usually within 10 minutes (up to about 1.5 hours if it is rebuilding the pool list).
@@ -119,7 +130,7 @@ What the `run:` word in `status.sh` means:
 | `paused` | `/opt/assim-ls/state/stop` exists | Remove it to resume |
 | `no-server-mode` | `loop/PIN` names code older than this kit | Promote a newer commit to `loop/PIN` |
 | `tests-failed` | The pinned commit's unit tests failed; no pass runs on it (it retries every 30 min) | Fix and pin a good commit; details in `/opt/assim-ls/state/logs/tests.log` |
-| `settings-missing` | A value in `/etc/assim-ls/secrets.env` (or `server.env`) is empty | Fill it (step 7) |
+| `settings-missing` | A value in `/etc/assim-ls/secrets.env` (or `server.env`) is empty | Fill it (step 8) |
 | `passphrase-mismatch` | `LOCK_PASSPHRASE` opens no key slot; nothing ran or was published | Put the right passphrase in the secrets file |
 | `bad-pin`, `commit-missing`, `github-unreachable` | `loop/PIN` is not a commit SHA, or GitHub can't be reached | Check `loop/PIN`; GitHub outages pass by themselves |
 
