@@ -205,5 +205,5 @@ fi
 
 step "done"
 echo "next: sudoedit $ETC/secrets.env   (fill every value; never paste one into a chat)"
-echo "then: sudo -u assim $BASE/bin/run-loop.sh --dry-run   (checks, nothing published)"
+echo "then: sudo -u assim -H $BASE/bin/run-loop.sh --dry-run   (checks, nothing published)"
 echo "then: sudo systemctl start assim-loop assim-backup.timer && sudo $BASE/bin/status.sh"

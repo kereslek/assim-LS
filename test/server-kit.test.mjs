@@ -218,8 +218,13 @@ test('run-loop.sh refuses (waits, runs nothing) on failed tests, pinned code wit
   const f = await expectNoRun({}, 'unit tests: FAILED (tests 2 pass 1 fail 1; exit 1); no pass runs on this code', 'tests-failed');
   assert.ok(f.lines.includes('waiting 30 min (failed unit tests)'));
   assert.ok(!f.out.includes('made-up failure'), 'the test output stays in state/logs/tests.log');
+  // a new commit gets a clean folder, but the caches (state/cache) stay
+  fs.writeFileSync(path.join(k.base, 'state', 'cache', 'made-up-cache.json'), '{}');
   k.pin(k.nolease);
   await expectNoRun({}, `pinned code ${k.nolease.slice(0, 12)} has server mode with the lease: no`, 'no-server-mode');
+  assert.ok(fs.existsSync(path.join(k.base, 'state', 'cache', 'made-up-cache.json')), 'the caches survive a new commit');
+  assert.ok(fs.existsSync(path.join(k.base, 'pinned', 'out', 'cache', 'made-up-cache.json')), 'and are linked into the new checkout');
+  assert.equal(fs.existsSync(path.join(k.base, 'pinned', 'test', 'bad.test.mjs')), false, 'the old commit\'s files are gone');
   k.pin('not-a-sha');
   await expectNoRun({}, 'loop/PIN holds a commit SHA: no', 'bad-pin');
   k.pin(k.good);

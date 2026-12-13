@@ -24,7 +24,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
 | Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy |
 | Off-site copies | Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026): the full copy daily, and the sealed data refreshed after every later backup, so data in R2 is at most about 2 h old (none 00:30–03:30 UTC); pulled nightly into the owner's vault, so data there is under about 24 h old |
-| Unit tests | 570 passing (`node --test test/*.test.mjs`, Node 22, about 2–3 min) |
+| Unit tests | 650 (649 passing, 1 skipped by design) on 13 Dec 2026 (`node --test test/*.test.mjs`, Node 22, about 2–3 min) |
 
 Further reading in the repo: `docs/DATA.md` (data contract), `docs/RESTORE.md` (backup tiers and restores),
 `docs/briefs/` (design briefs), `docs/handout.md` (know-how from the predecessor project), `.claude/skills/lp-scanner-ops/SKILL.md`.
@@ -243,7 +243,7 @@ pause, update, rebuild) are in **`tools/server/README.md`**; this section is the
 7. Not portable as-is: `scripts/alarm.mjs` (GitHub issues: on the server a passphrase mismatch is only logged, nothing is
    published, and GitHub's standby raises the alarm if its own passphrase fails too), the watchdog mode of `loop.mjs` and the
    `restore.mjs --apply` loop check (both need `GITHUB_REPOSITORY` and the GitHub API; off GitHub the restore refuses — see
-   5a step 4). On a new git host, change `/etc/assim-ls/server.env` (repository URL, `owner/name`, branch).
+   5a step 4). On a new git host, change `/etc/assim-ls/server.env` (repository URL, `owner/name`, branch; `LIVE_API` if the Worker moves).
 8. **Publishing the page elsewhere if Pages is gone:** the Cloudflare Pages mirror (`mirror.yml`, section 2.4) already serves
    it; to run it without GitHub Actions: `node scripts/mirror.mjs build <dir> --lock <lock.json>`, then wrangler as in the
    table above. Otherwise any static host serving the `pages.yml` layout

@@ -79,7 +79,7 @@ only into the server's secrets file (step 7).
    secret again), plus `ASSIM_GH_TOKEN` = the token from step 6. Save and quit. The file is readable only by root and the
    service.
 8. **Check without running anything** (5–15 min, the unit tests run once):
-   `sudo -u assim /opt/assim-ls/bin/run-loop.sh --dry-run`. It prints the pinned commit, `unit tests: passed`, the server
+   `sudo -u assim -H /opt/assim-ls/bin/run-loop.sh --dry-run`. It prints the pinned commit, `unit tests: passed`, the server
    check (the passphrase opens the lock; who holds the lease), `GitHub API with the token: yes` and the command it would
    run. Nothing is taken, published or started.
    - If it says `has server mode with the lease: no`, the commit in `loop/PIN` is older than this kit. The server waits

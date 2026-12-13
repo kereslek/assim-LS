@@ -277,10 +277,14 @@ test('a planned stop releases it, so the GitHub loop need not wait for it to run
   assert.equal(k.lost, true);
   assert.match(fs.readFileSync(path.join(stateDir, 'lease'), 'utf8'), /\nholder=free\nlive=no\nours=no\n/);
   assert.ok(lines.includes('lease: released: yes'));
-  // releasing what the GitHub loop holds does nothing
+  // releasing what the GitHub loop holds does nothing, and says so; the Worker down says that
   w.github();
   assert.equal(await k.release(), false);
   assert.equal(w.holder, 'github');
+  assert.ok(lines.includes("lease: not this server's (held by github); nothing to release"), lines.join('\n'));
+  w.down = true;
+  assert.equal(await k.release(), false);
+  assert.ok(lines.includes('lease: released: no (the Worker did not answer; it runs out by itself within 15 min)'));
 });
 
 test('after each publish the data commit goes to the live mirror (queued, awaited before the next pass); without push, nothing', async () => {
