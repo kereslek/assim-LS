@@ -28,6 +28,7 @@ import { topic } from '../lib/keccak.mjs';
 import { lvrApr, rerangesPerYear, suggestRange, swapCostPerRerange, concentration } from '../lib/economics.mjs';
 import { gtUrl, parseOhlcv, baseSide } from '../lib/feehist.mjs';
 import { routerName } from '../lib/routers.mjs';
+import { makeBudget } from '../lib/budget.mjs';
 
 const out = [], pub = console.log.bind(console);
 for (const m of ['log', 'info', 'debug', 'warn', 'error', 'trace', 'dir', 'table']) console[m] = () => {}; // only this script's lines
@@ -196,7 +197,7 @@ async function pagedApi(base, q, from, to, label, src) {
 const logSrc = new Map();
 // The window's events, read twice: the API in block chunks (Etherscan's paging once stopped at 1,000 logs with no error) and
 // the chain's RPC nodes; the union by tx and log index, with both counts printed.
-async function getLogsBoth(CH, address, t0, t1, from, to) {
+async function getLogsBoth(CH, address, t0, t1, from, to, { rpcOn = true } = {}) {
   const q = `address=${address}&topic0=${t0}${t1 ? `&topic1=${t1}&topic0_1_opr=and` : ''}`;
   const CHUNK = CH.id === 'ethereum' ? 25_000 : 2_000_000;
   let api = null;
@@ -204,7 +205,8 @@ async function getLogsBoth(CH, address, t0, t1, from, to) {
     try { const got = []; for (let a = from; a <= to; a += CHUNK) got.push(...(await pagedApi(base, q, a, Math.min(to, a + CHUNK - 1), src, src))); api = { logs: got, src }; break; } catch (e) { logSrc.set(`${src} refused (${cat(e)})`, (logSrc.get(`${src} refused (${cat(e)})`) || 0) + 1); }
   }
   const lr = makeRpc(CH.rpcs.filter((u) => !CH.noLogs.some((x) => u.includes(x))), { timeout: 30000, maxRefusals: 1000 });
-  const rpcLogs = await logsAdaptive(lr, { address, topics: [t0, ...(t1 ? [t1] : [])] }, from, to, { step: CH.id === 'ethereum' ? 3000 : 10000, maxStep: CH.logMax, segments: CH.id === 'ethereum' ? 6 : 12, confirmEmpty: CH.confirmEmpty, retries: 2 });
+  // the RPC read within a time cap (public nodes that refuse a chunk make it halve; a long tail of tiny chunks once ate a run)
+  const rpcLogs = rpcOn ? await logsAdaptive(lr, { address, topics: [t0, ...(t1 ? [t1] : [])] }, from, to, { step: CH.swapStep, maxStep: CH.swapStep, minStep: CH.id === 'ethereum' ? 250 : 2500, segments: CH.id === 'ethereum' ? 8 : 12, confirmEmpty: CH.confirmEmpty, retries: 1, budget: makeBudget({ ms: CH.id === 'ethereum' ? 240e3 : 420e3 }) }) : null;
   const seen = new Map();
   for (const l of [...(api?.logs || []), ...(rpcLogs || [])]) { const li = l.logIndex === '0x' ? '0x0' : l.logIndex; const k2 = `${lower(l.transactionHash)}:${parseInt(li, 16)}`; if (!seen.has(k2)) seen.set(k2, { ...l, logIndex: li, topics: (l.topics || []).filter(Boolean) }); }
   return { logs: api || rpcLogs ? [...seen.values()] : null, api: api ? api.logs.length : null, apiSrc: api?.src ?? null, rpc: rpcLogs ? rpcLogs.length : null };
@@ -218,7 +220,7 @@ async function getLogsAll(CH, address, t0, t1, from, to, { rpcMaxSpan = CH.id ==
   if (to - from > rpcMaxSpan) { logSrc.set('rpc skipped (range too long)', (logSrc.get('rpc skipped (range too long)') || 0) + 1); return null; }
   const lr = makeRpc(CH.rpcs.filter((u) => !CH.noLogs.some((x) => u.includes(x))), { timeout: 30000, maxRefusals: 1000 });
   const step = CH.id === 'ethereum' ? 2000 : 10000;
-  const r = await logsAdaptive(lr, { address, topics: [t0, ...(t1 ? [t1] : [])] }, from, to, { step, maxStep: CH.logMax, segments: CH.id === 'ethereum' ? 4 : 12, confirmEmpty: CH.confirmEmpty, retries: 2 });
+  const r = await logsAdaptive(lr, { address, topics: [t0, ...(t1 ? [t1] : [])] }, from, to, { step, maxStep: CH.logMax, minStep: CH.id === 'ethereum' ? 250 : 2500, segments: CH.id === 'ethereum' ? 4 : 12, confirmEmpty: CH.confirmEmpty, retries: 1, budget: makeBudget({ ms: 360e3 }) });
   logSrc.set(r ? 'rpc' : 'rpc unread', (logSrc.get(r ? 'rpc' : 'rpc unread') || 0) + 1);
   return r;
 }
@@ -260,6 +262,8 @@ function valueRaw(L, a, b, s) {
   return L * (1 / s - 1 / sb) * s * s + L * (s - sa);
 }
 
+// a watchdog under the job's limit: the summary of what was done prints before the runner stops the step
+setTimeout(() => { say('\nwatchdog: stopped at 48 min (the job limit is 60)'); printSummary(); finish(0); }, 48 * 60e3).unref();
 await ethPrices();
 say(`ETH: now ${usd(ethNow)}; daily closes ${ethPx.get('all')?.size ?? 0} (DefiLlama)`);
 const summary = [];
@@ -378,8 +382,9 @@ for (const t of targets) {
   const swT = v4 ? SWAP_TOPICS.v4 : SWAP_TOPICS.v3;
   const addr = v4 ? C.v4PoolManager : id, t1 = v4 ? id : null;
   const swB = await getLogsBoth(CH, addr, swT, t1, from, X.head), swLogs = swB.logs;
-  const exB = await getLogsBoth(CH, addr, v4 ? EXTRA_TOPICS.donate : EXTRA_TOPICS.flash, t1, from, X.head), exLogs = exB.logs;
-  const prB = await getLogsBoth(CH, addr, v4 ? T.protoV4 : T.setFeeV3, t1, from, X.head), prLogs = prB.logs;
+  const apiOk = swB.api != null;
+  const exB = await getLogsBoth(CH, addr, v4 ? EXTRA_TOPICS.donate : EXTRA_TOPICS.flash, t1, from, X.head, { rpcOn: !apiOk }), exLogs = exB.logs;
+  const prB = await getLogsBoth(CH, addr, v4 ? T.protoV4 : T.setFeeV3, t1, from, X.head, { rpcOn: !apiOk }), prLogs = prB.logs;
   say(`log reads: swaps API ${swB.api ?? 'unread'} (${swB.apiSrc ?? '—'}) · RPC ${swB.rpc ?? 'unread'} · union ${swLogs?.length ?? '—'}; ${v4 ? 'donations' : 'flash'} API ${exB.api ?? '—'} · RPC ${exB.rpc ?? '—'}; protocol events API ${prB.api ?? '—'} · RPC ${prB.rpc ?? '—'}`);
   if (!swLogs) { say('swaps: UNREAD'); continue; }
   const Bsorted = [...X.bound].sort((a, b) => a[1] - b[1]);
@@ -586,6 +591,9 @@ for (const t of targets) {
     i: { tier, keyFee: key.fee, hook: v4 ? (/^0x0{40}$/i.test(key.hooks) ? 'none' : hookFlags(key.hooks).join('+') || 'no bits') : 'v3', sigma: sig, r, V: Vr, F: Fday, vol: volTot / span, feeApr: E?.feeApr, lvr: E?.lvr, net: E?.net, netOwn: E?.netOwn, cf: cfApr, netCf, tvl: v4 ? tvlPos : tvlBal, gtVol: gtVol > 0 ? gtVol / Math.max(1, gtDays) : null, top3: lpTot > 0 ? top3 / lpTot : null, senders: senders.length, top1: known > 0 && senders[0] ? senders[0].vol / known : null } });
 }
 
+printSummary();
+finish(0);
+function printSummary() {
 say(`\nlog sources: ${[...logSrc].map(([k, n]) => `${k} ${n}`).join(', ')}`);
 say('\n=== summary (30 d; S = scanner, I = independent) ===');
 say('pool | tier S/I | σ S/I | r S/I | in range S/I | LP fees/d S/I | vol/d S/I/GT | TVL S/I | fee APR S/I/cf | LVR S/I | net S/I/cf | gem | top3 days | senders, top1');
@@ -593,4 +601,4 @@ for (const x of summary) {
   const s = x.s || {}, i = x.i;
   say(`${x.label} | ${pc(s.tier, 3)}/${pc(i.tier, 3)} | ${pc(s.sigma, 2)}/${pc(i.sigma, 2)} | ${pc(s.r, 0)}/${pc(i.r, 0)} | ${usd(s.V)}/${usd(i.V)} | ${usd(s.F)}/${usd(i.F)} | ${usd(s.vol)}/${usd(i.vol)}/${usd(i.gtVol)} | ${usd(s.tvl)}/${usd(i.tvl)} | ${pc(s.feeApr, 0)}/${pc(i.feeApr, 0)}/${pc(i.cf, 0)} | ${pc(s.lvr, 0)}/${pc(i.lvr, 0)} | ${pc(s.net, 0)}/${pc(i.net, 0)}/${pc(i.netCf, 0)} | ${s.gem ?? '—'} | ${pc(i.top3, 0)} | ${i.senders}, ${pc(i.top1, 0)}`);
 }
-finish(0);
+}
