@@ -8339,6 +8339,9 @@ async function testCut(browser) {
 // caught mid-upload (the next pass's live.json there, its owner.json not yet) never mixes into a pass: the owner gets the
 // whole older pass, a guest (who reads no owner file) the newer one. The badge's label says where the pass came from.
 // /fxdown/ answers nothing (the connection fails at once); /fxhang/ never answers. Each check fails on v0.8.7.
+// the pass on screen by its time (the fixtures age as the run goes on, so never FRESH vs LATE): the case's live.json t
+const SRC_HM = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const passOf = (s, c) => s.aria.includes(`scanner pass ${SRC_HM.format(JSON.parse(fs.readFileSync(path.join(FX, c, 'live.json'), 'utf8')).t)},`);
 const SRC_LOOK = (p) => p.evaluate(() => { const b = document.querySelector('#fresh'); return { aria: b.getAttribute('aria-label') || '', cls: b.className, txt: document.querySelector('#fresh-t').textContent, banner: !document.querySelector('#banner').hidden, text: document.body.innerText }; });
 async function srcOpen(browser, base, live, o = {}) {
   const t = await newPage(browser, o);
@@ -8371,7 +8374,7 @@ async function testSources(browser) {
     await run(tag, async () => {
       const t = await srcOpen(browser, `/fx/${gh}/`, `/fx/${cf}/`, o), s = await SRC_LOOK(t.page);
       const both = ['amber', 'default'].every((c) => t.reqs.includes(`/fx/${c}/live.json`));
-      ok(`sources: ${tag} → the newer pass shows (FRESH), via ${want}, both sources read`, /fresh/.test(s.cls) && /^FRESH/.test(s.txt) && via(s, want) && both && !s.banner, `${s.txt} | ${s.aria} | both ${both}`);
+      ok(`sources: ${tag} → the newer pass shows (its time), via ${want}, both sources read`, passOf(s, 'default') && via(s, want) && both && !s.banner, `${s.txt} | ${s.aria} | both ${both}`);
       // the Worker refuses any query string (docs/DATA.md): its URLs carry none; GitHub's keep the cache-buster
       const cfq = t.qs.filter(([u]) => u.startsWith(`/fx/${cf}/`)), ghq = t.qs.filter(([u]) => u.startsWith(`/fx/${gh}/`));
       ok(`sources: ${tag} → Cloudflare's URLs carry no query (${cfq.length} reads), GitHub's carry ?t= (${ghq.length} reads)`, cfq.length >= 3 && cfq.every(([, q]) => q === '') && ghq.length >= 3 && ghq.every(([, q]) => /^\?t=\d+$/.test(q)), JSON.stringify(cfq.find(([, q]) => q) || ghq.find(([, q]) => !q) || []));
@@ -8383,7 +8386,7 @@ async function testSources(browser) {
   for (const [tag, gh, cf, want] of [['GitHub down', '/fxdown/keyed/', '/fx/keyed/', 'Cloudflare'], ['Cloudflare down', '/fx/keyed/', '/fxdown/keyed/', 'GitHub']]) {
     await run(tag, async () => {
       const t = await srcOpen(browser, gh, cf, o), s = await SRC_LOOK(t.page);
-      ok(`sources: ${tag} → the owner unlocks and sees the pass (FRESH, own ticket), via ${want}, no banner`, /^FRESH/.test(s.txt) && via(s, want) && !s.banner && s.text.includes(ticket), `${s.txt} | ${s.aria} | banner ${s.banner} | ticket ${s.text.includes(ticket)}`);
+      ok(`sources: ${tag} → the owner unlocks and sees the pass (its time, own ticket), via ${want}, no banner`, passOf(s, 'keyed') && via(s, want) && !s.banner && s.text.includes(ticket), `${s.txt} | ${s.aria} | banner ${s.banner} | ticket ${s.text.includes(ticket)}`);
       ok(`sources: ${tag} → no page errors`, t.errors.length === 0, t.errors[0]);
       await t.ctx.close();
     });
@@ -8393,7 +8396,7 @@ async function testSources(browser) {
     const t = await srcOpen(browser, '/fx/default/', '/fx/amber/', o), p = t.page;
     await p.route('**/fx/default/**', () => {});
     const ms = await srcRefresh(p), s = await SRC_LOOK(p);
-    ok(`sources: GitHub hangs on a refresh → done in ${(ms / 1000).toFixed(1)} s (under 9 s, not the 15 s timeout), no failure, still the newer pass via GitHub`, ms < 9000 && !s.banner && /^FRESH/.test(s.txt) && via(s, 'GitHub'), `${ms} ms | ${s.txt} | ${s.aria} | banner ${s.banner}`);
+    ok(`sources: GitHub hangs on a refresh → done in ${(ms / 1000).toFixed(1)} s (under 9 s, not the 15 s timeout), no failure, still the newer pass via GitHub`, ms < 9000 && !s.banner && passOf(s, 'default') && via(s, 'GitHub'), `${ms} ms | ${s.txt} | ${s.aria} | banner ${s.banner}`);
     await p.unroute('**/fx/default/**');
     ok('sources: GitHub hangs → no page errors', t.errors.length === 0, t.errors[0]);
     await t.ctx.close();
@@ -8407,7 +8410,7 @@ async function testSources(browser) {
     await p.unroute('**/fx/default/**'); await p.unroute('**/fx/amber/**');
     await srcRefresh(p);
     const b = await SRC_LOOK(p);
-    ok('sources: both down → the last good pass stays, STALE · REFRESH FAILED with the banner; back up → FRESH via GitHub, banner gone', a.banner && /REFRESH FAILED/.test(a.txt) && /stale/.test(a.cls) && (await p.textContent('#best h2')) === h2 && !b.banner && /^FRESH/.test(b.txt) && via(b, 'GitHub'), `${a.txt} → ${b.txt} | ${b.aria}`);
+    ok('sources: both down → the last good pass stays, STALE · REFRESH FAILED with the banner; back up → the newer pass via GitHub, banner gone', a.banner && /REFRESH FAILED/.test(a.txt) && /stale/.test(a.cls) && (await p.textContent('#best h2')) === h2 && !b.banner && passOf(b, 'default') && via(b, 'GitHub'), `${a.txt} → ${b.txt} | ${b.aria}`);
     ok('sources: both down → no page errors', t.errors.length === 0, t.errors[0]);
     await t.ctx.close();
   });
@@ -8415,7 +8418,7 @@ async function testSources(browser) {
   for (const [tag, gh, cf, want] of [['half on Cloudflare', 'keyed', 'keyedhalf', 'GitHub'], ['half on GitHub', 'keyedhalf', 'keyed', 'Cloudflare']]) {
     await run(tag, async () => {
       const t = await srcOpen(browser, `/fx/${gh}/`, `/fx/${cf}/`, o), s = await SRC_LOOK(t.page);
-      ok(`sources: ${tag} (the next live.json, the old owner.json) → the owner gets the whole pass via ${want}, own ticket shown`, via(s, want) && s.text.includes(ticket) && /^FRESH/.test(s.txt), `${s.aria} | ticket ${s.text.includes(ticket)}`);
+      ok(`sources: ${tag} (the next live.json, the old owner.json) → the owner gets the whole pass via ${want}, own ticket shown`, via(s, want) && s.text.includes(ticket) && passOf(s, 'keyed'), `${s.aria} | ticket ${s.text.includes(ticket)}`);
       ok(`sources: ${tag} → no page errors`, t.errors.length === 0, t.errors[0]);
       await t.ctx.close();
     });
