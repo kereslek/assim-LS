@@ -35,7 +35,7 @@ jobs:
   audit:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45 # a full walk takes about 24 min (13 Dec 2026); one WebKit stall hit the old 30-min limit
     steps:
       - uses: actions/checkout@v5
         with:
