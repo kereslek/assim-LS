@@ -8472,8 +8472,8 @@ const SIM_CMP = () => { // the folded compare as drawn: which layout shows, each
   const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none';
   const list = cm.querySelector('.slp-cl'), tbl = cm.querySelector('.slp-tb'), mode = vis(list) && !vis(tbl) ? 'rows' : vis(tbl) && !vis(list) ? 'table' : 'both';
   const money = (s) => { const m = String(s || '').replace(/,/g, '').match(/([+−-]?)\$(\d+(?:\.\d+)?)/); return m ? (m[1] === '−' ? -1 : 1) * +m[2] : null; };
-  const cols = mode === 'table' ? [...tbl.querySelectorAll('thead th')].slice(1).map((th, i) => ({ w: th.firstChild.textContent.trim(), best: !!th.querySelector('.slp-bf'), net: money(tbl.querySelector(`tr.netrow td:nth-child(${i + 2})`).textContent), cellBest: tbl.querySelector(`tr.netrow td:nth-child(${i + 2})`).classList.contains('best') }))
-    : [...list.querySelectorAll('.slp-cr')].map((r) => ({ w: r.querySelector('.slp-cw').firstChild.textContent.trim(), best: !!r.querySelector('.slp-bf'), net: money(r.querySelector('.slp-cn').firstChild.textContent), cellBest: r.classList.contains('best') }));
+  const cols = mode === 'table' ? [...tbl.querySelectorAll('thead th')].slice(1).map((th, i) => ({ w: th.firstChild.textContent.trim(), best: !!th.querySelector('.slp-bf'), net: money(tbl.querySelector(`tr.netrow td:nth-child(${i + 2})`).textContent), cellBest: tbl.querySelector(`tr.netrow td:nth-child(${i + 2})`).classList.contains('slp-best') }))
+    : [...list.querySelectorAll('.slp-cr')].map((r) => ({ w: r.querySelector('.slp-cw').firstChild.textContent.trim(), best: !!r.querySelector('.slp-bf'), net: money(r.querySelector('.slp-cn').firstChild.textContent), cellBest: r.classList.contains('slp-best') }));
   return { open: true, mode, cols, head: (cm.querySelector('.slp-v b') || {}).textContent || '', flags: [...cm.querySelectorAll('.slp-bf')].filter(vis).length };
 };
 const SIM_X = () => { // every figure on the card (a digit or a dash) and the element that explains it
