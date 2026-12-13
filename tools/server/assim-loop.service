@@ -1,0 +1,53 @@
+# assim-loop.service: the assim-LS scanner loop, 24/7 on this server (tools/server/README.md).
+# Installed by tools/server/install.sh as /etc/systemd/system/assim-loop.service. It runs run-loop.sh as the user
+# `assim` (no sudo), which checks out the commit named in loop/PIN, runs its unit tests and then the loop.
+# A crash, a failed check or the end of a loop run (every 24 h, or when loop/PIN changes) ends run-loop.sh;
+# systemd starts it again after 60 s (Restart=always), so this unit is also the watchdog.
+[Unit]
+Description=assim-LS scanner loop
+After=network-online.target
+Wants=network-online.target
+# never give up restarting
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=assim
+Group=assim
+EnvironmentFile=/etc/assim-ls/server.env
+EnvironmentFile=/etc/assim-ls/secrets.env
+# UTC, like the Actions runners the loop was written for
+Environment=TZ=UTC
+ExecStart=/opt/assim-ls/bin/run-loop.sh
+Restart=always
+RestartSec=60
+# a stop sends SIGTERM to run-loop.sh only; it stops the loop and leaves; whatever is left after 3 minutes is killed
+KillMode=mixed
+TimeoutStopSec=180
+# a polite neighbour on a small VM: lower CPU and disk priority, a memory ceiling, a process cap
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+MemoryHigh=75%
+MemoryMax=85%
+TasksMax=512
+# hardening: read-only system, no home folders, private /tmp; it may write only under these folders
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/assim-ls/repo /opt/assim-ls/pinned /opt/assim-ls/state /opt/assim-ls/home
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0027
+# the loop's public lines (pass/fail, counts, timings) go to the journal; everything else stays sealed (lib/quietlogs.mjs)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=assim-loop
+
+[Install]
+WantedBy=multi-user.target

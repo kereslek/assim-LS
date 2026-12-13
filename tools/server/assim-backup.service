@@ -1,0 +1,25 @@
+# assim-backup.service: start backup.yml on GitHub (the sealed, dated copies), as the Actions loop does every 2 hours
+# while it runs (tools/server/README.md). Started by assim-backup.timer; does nothing unless this server is running the
+# loop. GitHub unreachable or a refusal: one line in the journal, and the next timer tries again.
+[Unit]
+Description=assim-LS sealed copies (start backup.yml on GitHub)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=assim
+Group=assim
+EnvironmentFile=/etc/assim-ls/server.env
+EnvironmentFile=/etc/assim-ls/secrets.env
+ExecStart=/opt/assim-ls/bin/dispatch-backup.sh
+TimeoutStartSec=120
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/assim-ls/state
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0027
+SyslogIdentifier=assim-backup

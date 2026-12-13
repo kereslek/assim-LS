@@ -1,0 +1,11 @@
+# assim-backup.timer: every 2 hours (and 15 minutes after boot), start assim-backup.service.
+[Unit]
+Description=assim-LS sealed copies every 2 hours
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=2h
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

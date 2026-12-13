@@ -5,7 +5,7 @@ restore it from backups alone, for example if the GitHub account were locked wit
 public) and is also copied off-site with every backup. It holds **no secrets and no personal data**: secrets are named,
 never shown. Where something is not recorded in the repo, it says **unknown — ask the owner**.
 
-Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
+Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
 services, secret names, how to restore, or the rules (CLAUDE.md, "Handover file").
 
 ## 1. What it is, status, date
@@ -18,6 +18,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | Part | State on 12 Dec 2026 |
 |---|---|
 | Scanner loop | Live, 24/7 as chained GitHub Actions jobs (`loop.yml`), code pinned by `loop/PIN` |
+| Scanner on a server (primary) | **Kit built, not deployed** (13 Dec 2026): `tools/server/` runs the same loop as a systemd service on an Oracle Cloud Always Free VM (Ampere A1, Ubuntu 24.04), holding the Worker's lease; GitHub's loop becomes the standby. Waits for the owner to create the VM (`tools/server/README.md`) and for a `loop/PIN` with server mode |
 | Dashboard | Live on GitHub Pages, page build `v0.8.7` (`site/app/index.html`); candidate `v0.8.8` in `tools/candidate/index.html` (reads GitHub and the Worker's `/live/` copy at once), not deployed |
 | Cloudflare Pages mirror | **Built, not yet run** (13 Dec 2026): `mirror.yml` deploys the same site to the Pages project `assim-ls` (`assim-ls.pages.dev`) after every Pages deploy; waits for the owner to add "Cloudflare Pages: Edit" to `CF_API_TOKEN` (section 3) |
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
@@ -94,6 +95,9 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
   changes; `lib/guests.mjs`), then removes the applied files. It also syncs API token hashes to KV (`lib/apiauth.mjs`).
 - **Alarm:** if `LOCK_PASSPHRASE` opens no owner slot, `scripts/alarm.mjs` publishes a readable `status.json` flag and opens one
   GitHub issue; the next good pass clears both.
+- **On a server** (section 4.1, `tools/server/`): the same loop, `scripts/loop.mjs --host server`, run by systemd
+  (`assim-loop.service` → `run-loop.sh`). It holds the Worker's lease as `server` and publishes only while it does (fail
+  closed); GitHub's loop then stays quiet (standby) and takes over by itself when the lease runs out.
 
 ### 2.4 The page
 
@@ -155,6 +159,8 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (used by `offsite.yml` since 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
 | `ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` | Owner's vault, `/etc/vault/secrets.env` | **Read-only** access for the vault's nightly pull and for restores | Cloudflare → R2 → Manage R2 API tokens (Object Read only, this bucket) |
 | `GITHUB_TOKEN` | Automatic per job | Dispatch, push to `data`/`backup`/`inbox`, issues | Automatic |
+| Server: `LOCK_PASSPHRASE`, `COINGECKO_KEY`, `ETHERSCAN_KEY`, `CMC_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN` | The server's `/etc/assim-ls/secrets.env` (root:assim, 0640; `tools/server/secrets.env.example` lists the names) | The same values as the GitHub secrets of the same names, for the loop on the server | As above |
+| Server: `ASSIM_GH_TOKEN` | The server's `/etc/assim-ls/secrets.env` | A fine-grained token on this repository only: **Contents read and write** (push `data`, remove applied `inbox/` files), **Actions read and write** (start `backup.yml` every 2 h). Not the GitHub secret of the same name the Worker's watchdog uses (Actions only) | GitHub → Settings → Developer settings → Fine-grained tokens |
 
 - **The lock** (`lock/lock.json`, public): salt, iteration count (600k), a sealed check string. Key = PBKDF2-SHA256(passphrase,
   salt) → AES-256-GCM. A new lock (new salt) would orphan every sealed file: `lock-init` refuses to overwrite.
@@ -192,56 +198,36 @@ new features or schedule changes in the live loop, anything that costs money or 
 
 ### 4.1 Running the scanner off GitHub (rented Linux server)
 
-**Not designed or tested yet** (open decision, section 7). Minimal path:
+**Built: `tools/server/`** (13 Dec 2026; the owner's pick: an Oracle Cloud Always Free VM, Ampere A1 Flex, sized for 1 OCPU
+/ 6 GB, Ubuntu 24.04; GitHub stays as the standby). The owner's click-by-click steps (account, VM, install, secrets, start,
+pause, update, rebuild) are in **`tools/server/README.md`**; this section is the summary.
 
-1. Server: any Linux with `git`, Node **22** (the workflows' version) and outbound HTTPS to the hosts in 2.6. The loop's memory and CPU needs were never measured off GitHub (unknown; Actions runners have 4 vCPU and 16 GB; `backtest.mjs` runs with `--max-old-space-size=6144`).
-2. Code: clone the repo from the new git host to `/opt/assim-ls`; check out the commit in `loop/PIN` into `/opt/assim-ls/pinned` (`git worktree add pinned $(cat loop/PIN)`).
-3. Git push rights to the remote `origin` (an SSH deploy key with write access): the loop pushes the `data` branch and removes applied `inbox/` files from the code branch.
-4. Environment file `/etc/assim-ls.env` (mode 600, root): `LOCK_PASSPHRASE`, `COINGECKO_KEY`, `ETHERSCAN_KEY`, optional `CMC_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, and `BRANCH=<code branch>` (for `inbox/`).
-5. Data and caches live in the working copy: `pinned/out/cache/` (keep it: creation-event cache, prices, API counts),
-   `pinned/out/data/` (sealed outputs), `pinned/out/pools-*.json`, `pinned/out/loop/`. The truth stays on the `data` branch.
-6. systemd sketch (replaces `loop.yml` + `watchdog.yml`; `Restart=always` plays the watchdog). A wrapper keeps the quoting simple:
-
-```sh
-#!/bin/bash
-# /opt/assim-ls/run-loop.sh  (chmod 755)
-set -u
-cd /opt/assim-ls/pinned
-node --test test/*.test.mjs || exit 1          # a broken check never reads real data
-LIVE_PASS='if [ ! -f out/pools-ethereum.json ] || [ $(( $(date +%s) - $(stat -c %Y out/pools-ethereum.json) )) -gt 21600 ]; then node scripts/pools.mjs; fi && node scripts/scan.mjs'
-node scripts/loop.mjs --mode live --by manual --pass "$LIVE_PASS" --spacing 360 --deadline-min 1440 \
-  --pass-timeout-min 50 --list-file out/pools-ethereum.json --list-max-age-min 360 --list-timeout-min 90
-node scripts/publish-data.mjs --own-keys      # the loop's own sealed log, as loop.yml's last publish step
-```
-
-```ini
-# /etc/systemd/system/assim-ls-loop.service
-[Unit]
-Description=assim-LS scanner loop
-After=network-online.target
-Wants=network-online.target
-[Service]
-EnvironmentFile=/etc/assim-ls.env
-ExecStart=/opt/assim-ls/run-loop.sh
-Restart=always
-RestartSec=60
-[Install]
-WantedBy=multi-user.target
-```
-
-```ini
-# /etc/systemd/system/assim-ls-backup.timer  (with a matching assim-ls-backup.service that runs:
-#   git fetch origin data backup; node scripts/backup.mjs make --data <data checkout> --lock lock --out stage --stamp <UTC stamp> --no-prune
-#   node scripts/backup.mjs daily --repo <backup checkout> --stage stage --stamp <same stamp>)
-[Timer]
-OnCalendar=*-*-* 00/2:17:00
-Persistent=true
-[Install]
-WantedBy=timers.target
-```
-
-7. Not portable as-is: `scripts/alarm.mjs` (GitHub issues), the watchdog mode of `loop.mjs` and the `restore.mjs --apply`
-   loop check (both need `GITHUB_REPOSITORY` and the GitHub API; off GitHub the restore refuses — see 5a step 4).
+1. **Install:** on the VM, clone the repo and run `sudo bash tools/server/install.sh` (idempotent; arm64 or amd64). It
+   installs Node 22 (nodejs.org tarball, SHA-256 checked), git, unattended security upgrades (no automatic reboot), a 2 GB
+   swap file, the user `assim` (no sudo), `/opt/assim-ls/{bin,repo,pinned,state,home}`, `/etc/assim-ls/server.env` and
+   `/etc/assim-ls/secrets.env` (names only, root:assim 0640, never overwritten), the units, a journald cap (500 MB / 1 month),
+   and a firewall with SSH only (ufw; on Oracle images their own iptables rules, which already allow SSH only, are kept).
+2. **What runs:** `assim-loop.service` (user `assim`, `Restart=always`, `RestartSec=60`, memory cap 85%, `Nice=10`, read-only
+   system) runs `/opt/assim-ls/bin/run-loop.sh`, one run at a time: fetch the code branch → `loop/PIN` → check that commit out
+   into `/opt/assim-ls/pinned` (a git worktree of `/opt/assim-ls/repo`; `out/cache` is a link to `/opt/assim-ls/state/cache`)
+   → refuse code without server mode (`SERVER_MODE` and `SERVER_LEASE` in `scripts/loop.mjs`) → the unit tests, in a clean
+   environment (once a day per commit) → `node scripts/loop.mjs --mode live --by server` with `loop.yml`'s live pass and
+   flags (a test keeps them equal) plus `--deadline-min 1440 --host server --pin <sha> --stop-file … --state-dir …`.
+3. **Server mode** (`lib/serverloop.mjs`): the lease as `server` (15 min, renewed before each pass and every 5 min; while
+   GitHub holds it: `ready` every 5 min and `take` every minute until GitHub hands back); no pass and no publish without a
+   live lease of its own (fail closed; exit 75 → the service retries); after each publish the data commit's files go to the
+   Worker's `/live` mirror; the run ends after 24 h, after a pass when `loop/PIN` changes or the stop file exists, or when
+   the lease is lost; SIGTERM (`systemctl stop`) stops the pass and releases the lease.
+4. **Pushes:** `git push` to `data` and to the code branch (`inbox/` removals) with `ASSIM_GH_TOKEN` through a git credential
+   helper that reads it from the environment (never stored).
+5. **Sealed copies:** `assim-backup.timer` (every 2 h) runs `dispatch-backup.sh`: `backup.yml` with `by=loop` through the
+   GitHub API, only while the server's lease note says it holds the lease.
+6. **Owner's view:** `sudo /opt/assim-ls/bin/status.sh` (one line: service, pinned commit, the run's state word, last pass,
+   24-hour ok/failed, lease holder, copies, disk free); the journal holds the public lines only.
+7. Not portable as-is: `scripts/alarm.mjs` (GitHub issues: on the server a passphrase mismatch is only logged, nothing is
+   published, and GitHub's standby raises the alarm if its own passphrase fails too), the watchdog mode of `loop.mjs` and the
+   `restore.mjs --apply` loop check (both need `GITHUB_REPOSITORY` and the GitHub API; off GitHub the restore refuses — see
+   5a step 4). On a new git host, change `/etc/assim-ls/server.env` (repository URL, `owner/name`, branch).
 8. **Publishing the page elsewhere if Pages is gone:** the Cloudflare Pages mirror (`mirror.yml`, section 2.4) already serves
    it; to run it without GitHub Actions: `node scripts/mirror.mjs build <dir> --lock <lock.json>`, then wrangler as in the
    table above. Otherwise any static host serving the `pages.yml` layout
@@ -307,7 +293,9 @@ adds about the size of the code bundle (~330 MB). Pruning old nights is the owne
 8. **Page.** Enable Pages with source "GitHub Actions" (or a static host, 4.1 step 8); dispatch `pages.yml` (its success starts
    `mirror.yml`, the Cloudflare Pages copy; needs "Cloudflare Pages: Edit" on `CF_API_TOKEN`).
    **Check:** the page unlocks with the passphrase and shows the restored data's times; `live-audit.yml` and `site-check.yml` pass.
-9. **Loop.** Enable `loop` and `watchdog`; dispatch `loop` live (section 4), or start the systemd service.
+9. **Loop.** Enable `loop` and `watchdog`; dispatch `loop` live (section 4), or start the systemd service. **The server:**
+   nothing on it needs restoring (the data lives on `data`, `/live`, D1 and the backups); a lost or reclaimed VM is rebuilt
+   with `tools/server/README.md` from step 3, with the same secrets.
    **Check:** within ~10 min a new pass appears (`live.json` time moves), `backup.yml` runs, and `restore-drill.yml` passes.
 
 ### 5b. From R2 directly
@@ -374,7 +362,8 @@ encryption protects the data.
 | Problem | Detail |
 |---|---|
 | GitHub cron is best-effort | Schedules fire far less often than set; the loop chains itself and the watchdog covers gaps |
-| Actions as the 24/7 host | The whole system depends on one GitHub account and on long Actions jobs; a lock or policy change stops scanning, page, backups and the off-site trigger at once |
+| Actions as the 24/7 host | The whole system depends on one GitHub account and on long Actions jobs; a lock or policy change stops scanning, page, backups and the off-site trigger at once (the server kit, section 4.1, moves the loop off it once deployed) |
+| Oracle idle reclaim | Oracle may reclaim an Always Free VM idle for 7 days (95th-percentile CPU, network and, on Ampere, memory all under 20%); the lease then runs out and GitHub's standby takes over; rebuild with `tools/server/README.md` |
 | Pool-list rebuild time | Was 35–55 min and was killed by the 50-min pass limit (4–7 Dec 2026). Since 12 Dec 2026: 90 min for list passes, and the v3 creation events are cached in `out/cache` (`lib/evcache.mjs`) and read within a 25-min cap (about 12 min warm). Losing the cache (a new host, an expired Actions cache) means one slow read again |
 | D1 backup read cap | A copy is refused above 1,500,000 rows read; the archive grows ~7,500 rows/day, so the cap is reached **around late May 2027**. Owner to pick: (a) monthly carry-forward copies, or (b) D1 paid plan |
 | D1 storage | Free plan 500 MB per database: hours fill it in ~2.5 years |
@@ -388,7 +377,7 @@ encryption protects the data.
 
 | Decision | Options / note |
 |---|---|
-| Move the 24/7 scanner to a rented server | "Hetzner / Oracle / wait"; sketch in 4.1 |
+| Move the 24/7 scanner to a rented server | **Decided: Oracle Cloud Always Free** (13 Dec 2026), GitHub as the standby; kit built (`tools/server/`, section 4.1); open: the owner creates the VM, and a `loop/PIN` with server mode is promoted |
 | Move the watchdog to a Cloudflare scheduled Worker | Would survive GitHub cron gaps; not built |
 | Spike alerts | Proposed design "O + (a)" (mockup on 28 Nov 2026); awaiting the owner's pick; not built |
 | ntfy | Phone alerts via ntfy: awaiting the owner's set-up ("ntfy done"); not wired into the code (no ntfy host in it) |
