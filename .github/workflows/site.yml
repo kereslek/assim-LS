@@ -37,7 +37,7 @@ concurrency:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 60 # the WebKit 3D job grew past 45 min with the v0.7.0 groups (16 Nov 2026)
+    timeout-minutes: 80 # WebKit 2D reached 59.5 of 60 min with the v0.8.9 groups (13 Dec 2026); was 60 since v0.7.0 (16 Nov)
     strategy:
       fail-fast: false
       matrix:
