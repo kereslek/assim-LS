@@ -190,10 +190,13 @@ echo "journald: at most 500 MB, one month"
 
 # --- 10. firewall ------------------------------------------------------------------------------------------------
 step "10. firewall: SSH in, nothing else"
-if grep -qi 'oraclecloud' /sys/class/dmi/id/chassis_asset_tag 2>/dev/null || [ -f /etc/iptables/rules.v4 ]; then
+if grep -qi 'oraclecloud' /sys/class/dmi/id/chassis_asset_tag 2>/dev/null; then
   # Oracle Cloud images: their iptables rules (/etc/iptables/rules.v4) accept SSH and refuse every other incoming port,
   # and the cloud's security list does the same in front of the VM. Oracle warns against ufw on these images.
-  echo "firewall: the image's own iptables rules are kept (incoming: SSH only); ufw is not used here"
+  echo "firewall: Oracle Cloud image; its own iptables rules are kept (incoming: SSH only); ufw is not used here"
+elif [ -f /etc/iptables/rules.v4 ]; then
+  # another machine already managing its firewall with iptables-persistent: two firewalls would fight
+  echo "firewall: /etc/iptables/rules.v4 is in use, kept as it is (ufw not turned on): check that it lets in SSH only"
 else
   apt-get install -y -q ufw
   ufw default deny incoming >/dev/null

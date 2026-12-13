@@ -52,7 +52,7 @@ test('the systemd units: the loop as user assim, restarted always after 60 s, th
   assert.match(unit, /^MemoryMax=\d+%$/m);
   assert.doesNotMatch(unit, /^User=root$/m);
   const timer = fs.readFileSync(path.join(KIT, 'assim-backup.timer'), 'utf8');
-  assert.match(timer, /^OnUnitActiveSec=2h$/m);
+  assert.match(timer, /^OnUnitActiveSec=15min$/m);
   if (!has('systemd-analyze')) return;
   const dir = tmp('lps-kit-units-');
   const copy = (name, text) => { fs.writeFileSync(path.join(dir, name), text.replace(/^ExecStart=.*$/m, 'ExecStart=/bin/true')); return path.join(dir, name); };
@@ -309,35 +309,44 @@ test('status.sh: one line from the notes; junk in a note is not shown', async ()
   assert.match(e.lines[0], /run: no run yet · last pass none · 24 h: 0 ok, 0 failed · lease: unknown · copies: none started here/);
 });
 
-test('dispatch-backup.sh: starts backup.yml (by=loop) only while this server holds the lease; GitHub down or a refusal is one line, exit 0', { skip: !has('curl') }, async () => {
+test('dispatch-backup.sh: starts backup.yml (by=loop) only while this server holds the lease and a copy is due; GitHub down or a refusal is one line, exit 0', { skip: !has('curl') }, async () => {
   const base = tmp('lps-kit-backup-'), loop = path.join(base, 'state', 'loop');
   fs.mkdirSync(loop, { recursive: true });
   const note = (ours, agoS = 60) => fs.writeFileSync(path.join(loop, 'lease'), `t=${(Math.floor(Date.now() / 1000) - agoS) * 1000}\nholder=${ours ? 'server' : 'github'}\nlive=yes\nours=${ours ? 'yes' : 'no'}\nleft_min=12\n`);
   const gh = await fakeGitHub((req) => (req.method === 'POST' ? 204 : 404));
-  const env = (o = {}) => ({ PATH: process.env.PATH, ASSIM_BASE: base, ASSIM_GH_API: gh.url, ASSIM_GH_REPO: 'made-up/repo', ASSIM_BRANCH: BRANCH, ASSIM_GH_TOKEN: TOKEN, ASSIM_NO_SLEEP: '1', ...o });
+  const env = (o = {}) => ({ PATH: process.env.PATH, ASSIM_BASE: base, ASSIM_GH_API: gh.url, ASSIM_GH_REPO: 'made-up/repo', ASSIM_BRANCH: BRANCH, ASSIM_GH_TOKEN: TOKEN, ...o });
   try {
     note(true);
     const r = await run('dispatch-backup.sh', [], env());
     assert.equal(r.status, 0, r.err);
-    assert.deepEqual(r.lines, ['sealed copies: backup.yml started: yes (try 1)']);
+    assert.deepEqual(r.lines, ['sealed copies: backup.yml started: yes']);
     assert.deepEqual(gh.seen.map((s) => [s.method, s.url, s.auth, JSON.parse(s.body)]), [['POST', '/repos/made-up/repo/actions/workflows/backup.yml/dispatches', `Bearer ${TOKEN}`, { ref: BRANCH, inputs: { by: 'loop' } }]]);
     assert.match(fs.readFileSync(path.join(loop, 'backup'), 'utf8'), /^t=\d+\nok=yes\n$/);
+    const again = await run('dispatch-backup.sh', [], env());
+    assert.deepEqual([again.status, again.lines, gh.seen.length], [0, [], 1], 'not due 15 minutes later: quiet, no request');
+    fs.writeFileSync(path.join(loop, 'backup'), `t=${Math.floor(Date.now() / 1000) - 116 * 60}\nok=yes\n`);
+    const due = await run('dispatch-backup.sh', [], env());
+    assert.deepEqual([due.lines, gh.seen.length], [['sealed copies: backup.yml started: yes'], 2], 'due again after 115 minutes');
+    fs.rmSync(path.join(loop, 'backup'));
     note(false);
     const n = await run('dispatch-backup.sh', [], env());
     assert.ok(n.lines[0].startsWith('sealed copies: not started here (this server holds the lease: no'), n.out);
     note(true, 3600);
     const s = await run('dispatch-backup.sh', [], env());
     assert.ok(s.lines[0].startsWith('sealed copies: not started here'), 'a lease note an hour old is not trusted');
-    assert.equal(gh.seen.length, 1, 'no request without a fresh lease of our own');
+    assert.equal(gh.seen.length, 2, 'no request without a fresh lease of our own');
     note(true);
     const d = await run('dispatch-backup.sh', [], env({ ASSIM_GH_API: 'http://127.0.0.1:9' }));
     assert.equal(d.status, 0);
-    assert.deepEqual(d.lines, ['sealed copies: backup.yml started: no (GitHub unreachable); the next timer tries again']);
+    assert.deepEqual(d.lines, ['sealed copies: backup.yml started: no (GitHub unreachable); the next timer tries again in 15 min']);
     const gh403 = await fakeGitHub(403);
     const f = await run('dispatch-backup.sh', [], env({ ASSIM_GH_API: gh403.url }));
     await gh403.close();
-    assert.ok(f.lines[0].includes('HTTP 403: check ASSIM_GH_TOKEN'), f.out);
-    assert.equal(gh403.seen.length, 3, 'three tries');
+    assert.ok(f.lines[0].includes('HTTP 403: check ASSIM_GH_TOKEN'), 'a failed start is tried again at the next timer');
+    assert.equal(gh403.seen.length, 1);
     assert.ok([r, n, s, d, f].every((x) => !x.out.includes(TOKEN)));
+    // planted fault: a lease note with an odd value is not trusted
+    fs.writeFileSync(path.join(loop, 'lease'), `t=${Date.now()}\nours=yes;rm\n`);
+    assert.ok((await run('dispatch-backup.sh', [], env())).lines[0].startsWith('sealed copies: not started here'));
   } finally { await gh.close(); }
 });

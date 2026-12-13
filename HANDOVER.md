@@ -236,8 +236,8 @@ pause, update, rebuild) are in **`tools/server/README.md`**; this section is the
    the lease is lost; SIGTERM (`systemctl stop`) stops the pass and releases the lease.
 4. **Pushes:** `git push` to `data` and to the code branch (`inbox/` removals) with `ASSIM_GH_TOKEN` through a git credential
    helper that reads it from the environment (never stored).
-5. **Sealed copies:** `assim-backup.timer` (every 2 h) runs `dispatch-backup.sh`: `backup.yml` with `by=loop` through the
-   GitHub API, only while the server's lease note says it holds the lease.
+5. **Sealed copies:** `assim-backup.timer` (every 15 min) runs `dispatch-backup.sh`: `backup.yml` with `by=loop` through the
+   GitHub API every 2 h (a failed start is retried 15 min later), only while the server's lease note says it holds the lease.
 6. **Owner's view:** `sudo /opt/assim-ls/bin/status.sh` (one line: service, pinned commit, the run's state word, last pass,
    24-hour ok/failed, lease holder, copies, disk free); the journal holds the public lines only.
 7. Not portable as-is: `scripts/alarm.mjs` (GitHub issues: on the server a passphrase mismatch is only logged, nothing is

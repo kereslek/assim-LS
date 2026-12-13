@@ -1,11 +1,13 @@
-# assim-backup.timer: every 2 hours (and 15 minutes after boot), start assim-backup.service.
+# assim-backup.timer: every 15 minutes (the first 10 minutes after boot), run assim-backup.service. dispatch-backup.sh
+# starts backup.yml only when this server holds the lease and no copy was started from here in the last 115 minutes, so
+# copies come every 2 hours while the server runs the loop, and a failed start is tried again 15 minutes later.
 [Unit]
-Description=assim-LS sealed copies every 2 hours
+Description=assim-LS sealed copies (checked every 15 minutes, started every 2 hours)
 
 [Timer]
-OnBootSec=15min
-OnUnitActiveSec=2h
-RandomizedDelaySec=2min
+OnBootSec=10min
+OnUnitActiveSec=15min
+RandomizedDelaySec=1min
 
 [Install]
 WantedBy=timers.target
