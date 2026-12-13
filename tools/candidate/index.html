@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-m6b1I3ZeAAvFFa4d+WAtiLKBsVNSM0fbiEykxRph9mo='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-27zHUjXS9v5Ep/lo/DZaVlZYRttNWZuJyDdSuEKZAMo='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -3163,7 +3163,7 @@ const pairLinks = (p, label) => { const txt = String(label == null ? pairTxt(p) 
 const setTitleLinks = (el, p, label) => { const h = p ? pairLinks(p, label) : esc(label); el.innerHTML = h;
   if (/<a /.test(h)) el.setAttribute('aria-label', el.textContent); else el.removeAttribute('aria-label'); };
 // the best find's title opens the pair view, so its coin pages sit in its meta line ("coin info" and the links only)
-const tokAbout = (p) => { const l = [p && p.t0, p && p.t1].filter((t) => t && tokUrl(t)).map((t) => tokLink(t.sym, t)); return l.length ? ` · <span class="best-tk">coin info ${l.join(' · ')}</span>` : ''; };
+const tokAbout = (p) => { const l = (p && p.t0 && p.t1 ? [pxBase(p), pxQuote(p)] : [p && p.t0, p && p.t1]).filter((t) => t && tokUrl(t)).map((t) => tokLink(t.sym, t)); return l.length ? ` · <span class="best-tk">coin info ${l.join(' · ')}</span>` : ''; };
 const symN = (s) => { const u = String(s || '').toUpperCase(); return u === 'ETH' ? 'WETH' : u; };
 const pairSyms = (p) => (p.t0 && p.t1 ? [p.t0.sym, p.t1.sym] : String(p.pair || '').split('/'));
 const PAIRS = () => (S.live && S.live.pairs && typeof S.live.pairs === 'object' ? S.live.pairs : null);

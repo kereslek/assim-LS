@@ -1783,7 +1783,7 @@ async function testSimilar(browser) {
     await sleep(400);
     a = await read();
     const opened = live.pools.find((x) => x.id === second);
-    ok(`similar ${tag}: a card's name opens that pool, shape first, now first in its own strip`, a.ids[0] === second && (await p.textContent('#sheet-title')) === opened.pair && a.first === 'liq-detail' && (await p.evaluate(() => document.querySelector('#sheet-body').scrollTop)) === 0, `${a.ids[0] === second}`);
+    ok(`similar ${tag}: a card's name opens that pool, shape first, now first in its own strip`, a.ids[0] === second && (await p.textContent('#sheet-title')) === fxName(opened) && a.first === 'liq-detail' && (await p.evaluate(() => document.querySelector('#sheet-body').scrollTop)) === 0, `${a.ids[0] === second}`);
     // the small window pills
     const pill = await p.evaluate(() => [...document.querySelectorAll('#sheet-win button')].map((b) => ({ b: b.getBoundingClientRect().height, s: b.firstElementChild.getBoundingClientRect().height })));
     ok(`similar ${tag}: the 24H/7D/30D switch is a small pill (~22 px) with 44 px tap areas`, pill.length === 3 && pill.every((x) => x.b >= 43.5 && x.s >= 19 && x.s <= 25), JSON.stringify(pill));
@@ -1894,7 +1894,7 @@ async function testSearch(browser) {
     a = await list();
     ok(`search ${tag}: a pool id's first characters suggest that pool`, a.items[0] && a.items[0].startsWith('POOL ' + pool.id.slice(0, 6)), a.items[0]);
     await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await sleep(400);
-    ok(`search ${tag}: …and picking it opens it, shape first`, (await p.isVisible('#sheet')) && (await p.textContent('#sheet-title')) === pool.pair);
+    ok(`search ${tag}: …and picking it opens it, shape first`, (await p.isVisible('#sheet')) && (await p.textContent('#sheet-title')) === fxName(pool));
     await p.click('#sheet-close');
     // Escape; planted HTML ticker
     await p.focus('#f-q'); await p.fill('#f-q', ''); await p.keyboard.type('<img', { delay: 20 }); await sleep(150);
@@ -3326,7 +3326,7 @@ async function testDisc(browser) {
     // each card: pair, chain mark and edge, fee and venue, the lane's evidence, net with its $/day at the ticket; missing reads —
     const cards = await p.evaluate(() => [...document.querySelectorAll('#disc .mc.dc')].map((c) => ({ id: c.dataset.id, lane: c.closest('.lane').dataset.lane, n: c.querySelector('.n').textContent, m: c.querySelector('.m').textContent,
       mark: !!c.querySelector('.m .cg[aria-label]'), cc: getComputedStyle(c).getPropertyValue('--cc').trim(), stripe: /inset 3px/.test(getComputedStyle(c).boxShadow) || /3px 0px 0px/.test(getComputedStyle(c).boxShadow), txt: c.innerText, h: c.getBoundingClientRect().height })));
-    const bad = cards.filter((c) => { const q = poolOf(c.id); return !q || c.n !== q.pair || !c.mark || !c.cc || !c.stripe || !/v[34]/.test(c.m) || !/net\s+(—|(≈\s*)?−?[\d.,]+%[\s\S]*\/day)/.test(c.txt) || /NaN|undefined|null/.test(c.txt) || c.h < 44; });
+    const bad = cards.filter((c) => { const q = poolOf(c.id); return !q || c.n !== fxName(q) || !c.mark || !c.cc || !c.stripe || !/v[34]/.test(c.m) || !/net\s+(—|(≈\s*)?−?[\d.,]+%[\s\S]*\/day)/.test(c.txt) || /NaN|undefined|null/.test(c.txt) || c.h < 44; });
     ok(`disc ${tag}: ${cards.length} cards carry pair, chain mark + edge, fee · venue, net with $/day, nothing junk, ≥ 44 px`, cards.length >= 15 && !bad.length, String(JSON.stringify(bad[0])).slice(0, 160));
     const c1 = cards.find((c) => c.lane === 'newPools'), q1 = c1 && poolOf(c1.id), age = q1 && Math.round((L.t - q1.createdAt) / 3600e3);
     ok(`disc ${tag}: a new pool's card reads its age in hours and its swaps · distinct traders (senders)`, c1 && new RegExp(age + ' h old').test(c1.m.replace(/\s+/g, ' ')) && new RegExp(`${q1.w['24h'].swaps.toLocaleString('en-US')} swaps · ${q1.w['24h'].flow.senders} traders`).test(c1.txt), c1 && c1.txt.replace(/\n/g, ' | '));
@@ -3342,7 +3342,7 @@ async function testDisc(browser) {
     const pick = cx[1] || cx[0];
     await p.evaluate((id) => { const b = document.querySelector(`#disc .mc.dc[data-id="${id}"]`); b.scrollIntoView({ block: 'center', inline: 'nearest' }); }, pick.id); await sleep(200);
     await p.click(`#disc .mc.dc[data-id="${pick.id}"]`); await p.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await sleep(350);
-    ok(`disc ${tag}: a tap on a card opens that pool (${poolOf(pick.id).pair})`, (await p.isVisible('#sheet')) && (await p.textContent('#sheet-title')) === poolOf(pick.id).pair);
+    ok(`disc ${tag}: a tap on a card opens that pool (${poolOf(pick.id).pair})`, (await p.isVisible('#sheet')) && (await p.textContent('#sheet-title')) === fxName(poolOf(pick.id)));
     if (SHOTS) await snap(p, `disc-${tag}-opened`);
     await p.click('#sheet-close').catch(() => {}); await sleep(200);
     ok(`disc ${tag}: closing returns the focus to the card`, (await p.evaluate(() => { const a = document.activeElement; return a && a.closest && !!a.closest('#disc'); })));
@@ -7585,7 +7585,7 @@ async function testWhy(browser) {
     await p.click('#gemwhy [data-act="gemwhy-v"][data-v="vs"]'); await sleep(250);
     a = await p.evaluate(WHY_LOOK);
     const r30 = rank('30d'), top = r30[0] === best ? r30[1] : r30[0], med = r30[Math.floor(r30.length / 2)];
-    ok(`why ${tag}: "vs #1" shows the same four parts as bars for this pool, ${r30[0] === best ? '#2' : '#1'} and the median pool`, a.view === 'vs' && a.vs && a.vs.length === 4 && a.vs.every((n) => n === 3) && a.legend.includes(`${top.pair}`) && a.legend.includes(`median pool${med === best ? ' (this one)' : ''} ${med.w['30d'].gem.total}`) && a.verdict === 'vs', JSON.stringify({ view: a.view, vs: a.vs, legend: a.legend }));
+    ok(`why ${tag}: "vs #1" shows the same four parts as bars for this pool, ${r30[0] === best ? '#2' : '#1'} and the median pool`, a.view === 'vs' && a.vs && a.vs.length === 4 && a.vs.every((n) => n === 3) && a.legend.includes(`${fxName(top)}`) && a.legend.includes(`median pool${med === best ? ' (this one)' : ''} ${med.w['30d'].gem.total}`) && a.verdict === 'vs', JSON.stringify({ view: a.view, vs: a.vs, legend: a.legend }));
     ok(`why ${tag}: the comparison's verdict says where the gap is`, r30[0] === best ? /^This is the #1 pool in the 30D window/.test(a.vtext) : new RegExp(`^#1 is ${top.w['30d'].gem.total - g.total} points? ahead`).test(a.vtext), a.vtext.slice(0, 120));
     ov = await OVL(p, '#gemwhy');
     ok(`why ${tag}: the comparison has no text on text`, ov.length === 0 && a.hs <= 0 && a.out === 0, JSON.stringify(ov[0]));
@@ -8858,13 +8858,20 @@ const CH_LOOK = (id) => {
   return { chips, view: h ? h.dataset.view : null, foc: tx('.mgfoc'), focId: (box.querySelector('.mgfoc') || { dataset: {} }).dataset.mgfoc || null, cmp: !!box.querySelector('.cmp'), ghost: !!(h && h.querySelector('path.ghost')),
     layers: h ? h.querySelectorAll('path.mg').length : 0, legend: tx('.legend'), line: tx('.mgline'), pill: tx('.cpill'), frlab: tx('.frlab'), say: tx('.mgsay'), ph: (box.querySelector('.mgchips') || { dataset: {} }).dataset.ph || 'end' };
 };
+async function dblTap(p, l) { // two quick taps of a finger on the same spot (a double-tap: no wait between them)
+  const b = await l.boundingBox({ timeout: 4000 }).catch(() => null);
+  if (!b) return;
+  const x = b.x + b.width / 2, y = b.y + b.height / 2;
+  await p.touchscreen.tap(x, y); await sleep(60); await p.touchscreen.tap(x, y);
+}
 async function chTap(p, id, chip, { touch = false, dbl = false } = {}) {
   const sel = `[data-chartbox="${id}"] .mgchips [data-act="merge"][data-id="${chip}"]`;
   const l = p.locator(sel).first();
-  await l.scrollIntoViewIfNeeded().catch(() => {});
-  if (dbl && touch) { await l.tap(); await p.locator(sel).first().tap(); }
-  else if (dbl) await l.dblclick();
-  else if (touch) await l.tap(); else await l.click();
+  await l.scrollIntoViewIfNeeded({ timeout: 4000 }).catch(() => {});
+  const o = { timeout: 4000 }; // a chip that isn't there (an older page) fails its checks, not the whole group
+  if (dbl && touch) await dblTap(p, l);
+  else if (dbl) await l.dblclick(o).catch(() => {});
+  else if (touch) await l.tap(o).catch(() => {}); else await l.click(o).catch(() => {});
   await sleep(dbl ? 450 : 520); // past the double-tap window, the layer's 280 ms
 }
 const chOn = (a) => a.chips.filter((c) => c.on).map((c) => c.id).sort().join(',');
@@ -8879,11 +8886,11 @@ async function testChips(browser) {
     let a = await look();
     ok(`chips ${tag}: every pool of the pair is a toggle button, "this" too (${a.chips.length}), 44 px tall, all on at first`, a.chips.length === peers.length + 1 && a.chips.every((c) => c.btn && c.h >= 43.5) && a.chips.some((c) => c.self && c.id === base.id) && chOn(a) === all && a.cmp, JSON.stringify(a.chips.map((c) => [c.self, c.on, c.btn, Math.round(c.h)])));
     // a single tap toggles at once (no wait for a second tap)
-    const now = await p.evaluate((id) => { const b = document.querySelector(`[data-chartbox="liq-detail"] [data-act="merge"][data-id="${id}"]`); b.click(); const n = document.querySelector(`[data-chartbox="liq-detail"] [data-act="merge"][data-id="${id}"]`); return n.getAttribute('aria-pressed'); }, base.id);
+    const now = await p.evaluate((id) => { const b = document.querySelector(`[data-chartbox="liq-detail"] [data-act="merge"][data-id="${id}"]`); if (!b) return null; b.click(); const n = document.querySelector(`[data-chartbox="liq-detail"] [data-act="merge"][data-id="${id}"]`); return n && n.getAttribute('aria-pressed'); }, base.id);
     await sleep(520);
     a = await look();
     const want = mgModel(base, [], viewOf(a)); // "this" off: the three others stacked, "this" pool's own bars gone
-    ok(`chips ${tag}: a tap on "this" switches it off at once (aria-pressed ${now}): its bars, price pill and parked labels go, the other ${peers.length} stay stacked`, now === 'false' && !a.chips.find((c) => c.self).on && a.layers === peers.length && !a.pill && !/ this /.test(a.line + ' '), JSON.stringify({ now, layers: a.layers, pill: a.pill, line: a.line.slice(0, 80) }));
+    ok(`chips ${tag}: a tap on "this" switches it off at once (aria-pressed ${now}): its bars, price pill and parked labels go, the other ${peers.length} stay stacked`, now === 'false' && !(a.chips.find((c) => c.self) || { on: true }).on && a.layers === peers.length && !a.pill && !/ this /.test(a.line + ' '), JSON.stringify({ now, layers: a.layers, pill: a.pill, line: a.line.slice(0, 80) }));
     await chTap(p, ID, base.id, { touch });
     // down to one: the others off one by one; the last one on stays on when tapped
     for (const q of peers.slice(1)) await chTap(p, ID, q.id, { touch });
@@ -8902,7 +8909,7 @@ async function testChips(browser) {
     ok(`chips ${tag}: …zoomed all the way out it spans its own map (${za.view} vs ${(s1.depthSpan[1] - s1.depthSpan[0]).toFixed(4)})`, near(+za.view.split(',')[1], s1.depthSpan[1] - s1.depthSpan[0], 2e-3), za.view);
     await chTap(p, ID, q1.id, { touch });
     a = await look();
-    ok(`chips ${tag}: the last pool on stays on when tapped, and says why ("${a.say || a.chips.find((c) => c.id === q1.id).title}")`, chOn(a) === q1.id && /at least one pool stays on/i.test(a.say + ' ' + a.chips.find((c) => c.id === q1.id).title), JSON.stringify({ on: chOn(a), say: a.say }));
+    ok(`chips ${tag}: the last pool on stays on when tapped, and says why ("${a.say || (a.chips.find((c) => c.id === q1.id) || {}).title}")`, chOn(a) === q1.id && /at least one pool stays on/i.test(a.say + ' ' + (a.chips.find((c) => c.id === q1.id) || {}).title), JSON.stringify({ on: chOn(a), say: a.say }));
     // a double-tap keeps a pool alone; a second one brings every pool back
     await sleep(450);
     await chTap(p, ID, q1.id, { touch, dbl: true });
@@ -8927,13 +8934,13 @@ async function testChips(browser) {
     await p.click('#sheet-hist'); await wsWait(p);
     const HS = () => { const h = document.querySelector('#ws .hs'); if (!h) return null; return { mode: h.dataset.mode, on: [...document.querySelectorAll('#ws .hs-chip[data-act="ws-tier"]')].filter((b) => b.dataset.v !== 'all' && b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.v).sort().join(','),
       head: (document.querySelector('#ws .hs-stack') || { getAttribute: () => '' }).getAttribute('aria-label') || '', heads: [...document.querySelectorAll('#ws .hs-stack .lbl, #ws .hs-main > .hs-stack [class*="hd"]')].map((e) => e.textContent).join(' | '), aprt: (document.querySelector('#ws [data-aprh]') || {}).title || '', card: (document.querySelector('#ws .hs-dd small') || {}).textContent || '', say: (document.querySelector('#ws .hssay') || {}).textContent || '', leg: (document.querySelector('#ws .hs-leg') || {}).innerText || '' }; };
-    const hsTap = async (v, dbl = false) => { const l = p.locator(`#ws .hs-chip[data-act="ws-tier"][data-v="${v}"]`).first(); await l.scrollIntoViewIfNeeded().catch(() => {}); if (dbl && touch) { await l.tap(); await p.locator(`#ws .hs-chip[data-act="ws-tier"][data-v="${v}"]`).first().tap(); } else if (dbl) await l.dblclick(); else if (touch) await l.tap(); else await l.click(); await sleep(dbl ? 450 : 500); };
-    let hs = await p.evaluate(HS);
-    const tiers = hs ? hs.on.split(',').filter(Boolean) : [];
-    const other = tiers.find((x) => x !== base.id), oq = poolOf(other);
+    const hsTap = async (v, dbl = false) => { const l = p.locator(`#ws .hs-chip[data-act="ws-tier"][data-v="${v}"]`).first(), o = { timeout: 4000 }; await l.scrollIntoViewIfNeeded(o).catch(() => {}); if (dbl && touch) await dblTap(p, l); else if (dbl) await l.dblclick(o).catch(() => {}); else if (touch) await l.tap(o).catch(() => {}); else await l.click(o).catch(() => {}); await sleep(dbl ? 450 : 500); };
+    let hs = (await p.evaluate(HS)) || { on: '', mode: null, head: '', aprt: '', card: '', say: '', leg: '' };
+    const tiers = hs.on.split(',').filter(Boolean);
+    const other = tiers.find((x) => x !== base.id) || peers[0].id, oq = poolOf(other);
     await hsTap(base.id); // "this" off in History too
     for (const x of tiers.filter((v) => v !== base.id && v !== other)) await hsTap(x);
-    hs = await p.evaluate(HS);
+    hs = (await p.evaluate(HS)) || hs;
     const hsHead = hs.head.split(':')[0], ft = `${(oq.feeTier * 100).toFixed(2)}%`;
     ok(`chips ${tag}: History with one tier left (this one off) reads as that pool alone: "${hsHead.slice(0, 70)}", its legend "${hs.leg.split('\n')[0]}"`, !!oq && hs.mode === 'one' && hs.on === other && hsHead.includes(`${fxName(oq)} ${ft}`) && hsHead.includes(`v${oq.v}`) && hs.leg.split('\n')[0].includes(`${ft} v${oq.v}`) && !/combined|each tier|this pool/i.test(hsHead + hs.aprt + hs.card + hs.leg) && hs.card.includes(ft), JSON.stringify({ hs, hsHead }));
     await hsTap(other);
@@ -8951,7 +8958,7 @@ async function testChips(browser) {
     const wl = () => p.evaluate(CH_LOOK, 'liq-ws');
     let w = await wl();
     const wsSel = (c) => `[data-chartbox="liq-ws"] .mgchips [data-act="merge"][data-id="${c}"]`;
-    const wtap = async (c, dbl = false) => { const l = p.locator(wsSel(c)).first(); await l.scrollIntoViewIfNeeded().catch(() => {}); if (dbl && touch) { await l.tap(); await p.locator(wsSel(c)).first().tap(); } else if (dbl) await l.dblclick(); else if (touch) await l.tap(); else await l.click(); await sleep(dbl ? 450 : 520); };
+    const wtap = async (c, dbl = false) => { const l = p.locator(wsSel(c)).first(), o = { timeout: 4000 }; await l.scrollIntoViewIfNeeded(o).catch(() => {}); if (dbl && touch) await dblTap(p, l); else if (dbl) await l.dblclick(o).catch(() => {}); else if (touch) await l.tap(o).catch(() => {}); else await l.click(o).catch(() => {}); await sleep(dbl ? 450 : 520); };
     const w0 = w && w.chips.length;
     await wtap(peers[1].id, true);
     w = await wl();
@@ -8966,6 +8973,29 @@ async function testChips(browser) {
     ok(`chips ${tag}: no page errors, no NaN`, t.errors.length === 0 && noJunk(await bodyText(p)), t.errors[0]);
     await t.ctx.close();
   }
+  // the new pieces at every width in this look (Chromium: one job a look): the chips row, the one-pool caption and its map,
+  // History's one-tier legend: no text over text or a control, nothing past the edge or cut
+  if (BROWSER !== 'chromium') return;
+  const t = await openUnlocked(browser, 'default', { width: 1440, mg: true }), p = t.page, found = [];
+  const edgeCut = (root) => p.evaluate((root) => { const vw = document.documentElement.clientWidth, out = []; for (const e of document.querySelectorAll(root)) { const r = e.getBoundingClientRect(); if (r.width > 2 && (r.right > vw + 0.5 || r.left < -0.5 || (getComputedStyle(e).overflow === 'hidden' && e.scrollWidth > e.clientWidth + 1))) out.push((e.className || e.tagName) + ' ' + Math.round(r.left) + '–' + Math.round(r.right)); } return out; }, root);
+  for (const w of [360, 393, 430, 768, 1300, 1440, 1920]) {
+    await p.setViewportSize({ width: w, height: 900 }); await sleep(300);
+    await orPanel(p, base.id);
+    await chTap(p, 'liq-detail', peers[0].id, { dbl: true }); // one other pool alone: its caption, its own map
+    for (const x of await p.evaluate(TEXT_OVERLAP, { root: '[data-chartbox="liq-detail"]' })) found.push(`${w} map · ${x.kind}: ${x.a} × ${x.b}`);
+    for (const x of await edgeCut('[data-chartbox="liq-detail"] .mgchips > *, [data-chartbox="liq-detail"] .mgfoc, [data-chartbox="liq-detail"] .legend > *')) found.push(`${w} map · past the edge or cut: ${x}`);
+    await chTap(p, 'liq-detail', peers[0].id, { dbl: true });
+    await p.click('#sheet-hist'); await wsWait(p);
+    await wsOnly(p, peers[0].id);
+    for (const x of await p.evaluate(TEXT_OVERLAP, { root: '#ws .hs' })) found.push(`${w} History one tier · ${x.kind}: ${x.a} × ${x.b}`);
+    for (const x of await edgeCut('#ws .hs-leg > *, #ws .hs-tiers > *')) found.push(`${w} History · past the edge or cut: ${x}`);
+    if (SHOTS) { await snap(p, `chips-hist-one-${w}`); }
+    await p.click('#ws-close').catch(() => {}); await wsWait(p, false).catch(() => {});
+    if (!(await p.isHidden('#sheet'))) { await p.click('#sheet-close').catch(() => {}); await sleep(200); }
+  }
+  ok(`chips ${MODE || 'own look'}: one pool alone (its caption, chips and legend) and History's one tier fit at 360…1920: nothing over anything, past the edge or cut`, found.length === 0, found.slice(0, 4).join(' | '));
+  ok('chips widths: no page errors', t.errors.length === 0, t.errors[0]);
+  await t.ctx.close();
 }
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
