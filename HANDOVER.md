@@ -20,7 +20,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | Scanner loop | Live, 24/7 as chained GitHub Actions jobs (`loop.yml`), code pinned by `loop/PIN` |
 | Scanner on a server (primary) | **Kit built, not deployed** (13 Dec 2026): `tools/server/` runs the same loop as a systemd service on an Oracle Cloud Always Free VM (Ampere A1, Ubuntu 24.04), holding the Worker's lease; GitHub's loop becomes the standby. Waits for the owner to create the VM (`tools/server/README.md`) and for a `loop/PIN` with server mode |
 | Dashboard | Live on GitHub Pages, page build `v0.8.7` (`site/app/index.html`); candidate `v0.8.9` in `tools/candidate/index.html` (v0.8.8: reads GitHub and the Worker's `/live/` copy at once; v0.8.9: the "Should I LP here?" what-if card in the pool panel, a model on the page's own data, nothing new published), not deployed |
-| Cloudflare Pages mirror | **Built, not yet run** (13 Dec 2026): `mirror.yml` deploys the same site to the Pages project `assim-ls` (`assim-ls.pages.dev`) after every Pages deploy; waits for the owner to add "Cloudflare Pages: Edit" to `CF_API_TOKEN` (section 3) |
+| Cloudflare Pages mirror | **Live** (13 Dec 2026, first run 49166610098): `mirror.yml` deploys the same site to the Pages project `assim-ls` (`assim-ls.pages.dev`) after every Pages deploy; needs "Cloudflare Pages: Edit" on `CF_API_TOKEN` (section 3) |
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
 | Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy |
 | Off-site copies | Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026): the full copy daily, and the sealed data refreshed after every later backup, so data in R2 is at most about 2 h old (none 00:30–03:30 UTC); pulled nightly into the owner's vault, so data there is under about 24 h old |
@@ -137,7 +137,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `assim-ls-live` | R2 bucket (made by `worker.yml` deploy) | The live mirror: the `data` branch's sealed files (and `keys.json`, `lock.json`, `status.json`), newest copy wins, at most 25 MB a file |
 | `assim-ls-auth` | KV namespace | SHA-256 hashes of API tokens with role and end; its id recorded in D1 `meta` |
 | `assim-ls-backups` | R2 bucket (new, 12 Dec 2026) | Off-site copies (section 5) |
-| `assim-ls` | Pages project (made by `mirror.yml` on its first run; not yet run on 13 Dec 2026) | The dashboard's mirror at `assim-ls.pages.dev`: direct upload, production branch `main`, no Git connection, no custom domain |
+| `assim-ls` | Pages project (made by `mirror.yml` on its first run, 13 Dec 2026) | The dashboard's mirror at `assim-ls.pages.dev`: direct upload, production branch `main`, no Git connection, no custom domain |
 
 Worker bindings: `DB` (D1), `AUTH` (KV), `BUILD` (plain text, the commit), `LIVE` (R2 `assim-ls-live`). Worker secrets:
 `LIVE_WRITE_KEY` (the live write key, 64 hex: HKDF-SHA256 of the vault's inbox token with info `assim-ls-live-write`; anyone
@@ -169,8 +169,8 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `ETHERSCAN_KEY` | GitHub Actions secret | Etherscan API (`lib/etherscan.mjs`) | etherscan.io → API keys |
 | `CMC_API_KEY` | GitHub Actions secret (optional) | CoinMarketCap slugs for token links | pro.coinmarketcap.com dashboard |
 | `CF_ACCOUNT_ID` | GitHub Actions secret | Cloudflare account for D1/KV/Worker | Cloudflare dashboard (account home) |
-| `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain; **Cloudflare Pages: Edit** for `mirror.yml`; **Workers R2 Storage: Edit** for `worker.yml` deploy (makes the bucket `assim-ls-live`) (both not yet added on 13 Dec 2026) | Cloudflare → My Profile → API Tokens (edit the token, add Account → Cloudflare Pages → Edit and Account → Workers R2 Storage → Edit) |
-| `ASSIM_GH_TOKEN` | GitHub Actions secret (not yet created on 13 Dec 2026) | The Cloudflare watchdog's GitHub token: `worker.yml` deploy copies it into the Worker secret `GH_DISPATCH_TOKEN`. A fine-grained token on this repository only, **Actions: Read and write** (list `loop.yml` runs, dispatch it). Without it the cron records `no token` | GitHub → Settings → Developer settings → Fine-grained tokens; then repo Settings → Secrets → Actions; then run `worker.yml` deploy |
+| `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain; **Cloudflare Pages: Edit** for `mirror.yml`; **Workers R2 Storage: Edit** for `worker.yml` deploy (makes the bucket `assim-ls-live`) (both added 13 Dec 2026) | Cloudflare → My Profile → API Tokens (edit the token, add Account → Cloudflare Pages → Edit and Account → Workers R2 Storage → Edit) |
+| `ASSIM_GH_TOKEN` | GitHub Actions secret (created 13 Dec 2026; a fine-grained token, 1 year) | The Cloudflare watchdog's GitHub token: `worker.yml` deploy copies it into the Worker secret `GH_DISPATCH_TOKEN`. A fine-grained token on this repository only, **Actions: Read and write** (list `loop.yml` runs, dispatch it). Without it the cron records `no token` | GitHub → Settings → Developer settings → Fine-grained tokens; then repo Settings → Secrets → Actions; then run `worker.yml` deploy |
 | `LIVE_WRITE_KEY`, `GH_DISPATCH_TOKEN` | Worker secrets on `assim-ls-api` (set by `worker.yml` deploy) | The live write key (signs `/lease` and `PUT /live`; derived from `LOCK_PASSPHRASE`, never stored elsewhere) and the watchdog's GitHub token (a copy of `ASSIM_GH_TOKEN`) | Run `worker.yml` deploy again (after a new `ASSIM_GH_TOKEN`; the write key changes only with a new vault) |
 | `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (used by `offsite.yml` since 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
 | `ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` | Owner's vault, `/etc/vault/secrets.env` | **Read-only** access for the vault's nightly pull and for restores | Cloudflare → R2 → Manage R2 API tokens (Object Read only, this bucket) |
@@ -395,7 +395,7 @@ encryption protects the data.
 
 | Decision | Options / note |
 |---|---|
-| Move the 24/7 scanner to a rented server | **Decided: Oracle Cloud Always Free** (13 Dec 2026), GitHub as the standby; kit built (`tools/server/`, section 4.1); open: the owner creates the VM, and a `loop/PIN` with server mode is promoted |
+| Move the 24/7 scanner to a rented server | **Decided: Oracle Cloud Always Free** (13 Dec 2026), GitHub as the standby; kit built (`tools/server/`, section 4.1); `loop/PIN` with server mode promoted 13 Dec 2026 (e575550; the Worker `assim-ls-api` with the lease, `/live` and the watchdog cron deployed the same day); open: the owner creates the VM |
 | Move the watchdog to a Cloudflare scheduled Worker | Would survive GitHub cron gaps; not built |
 | Spike alerts | Proposed design "O + (a)" (mockup on 28 Nov 2026); awaiting the owner's pick; not built |
 | ntfy | Phone alerts via ntfy: awaiting the owner's set-up ("ntfy done"); not wired into the code (no ntfy host in it) |
