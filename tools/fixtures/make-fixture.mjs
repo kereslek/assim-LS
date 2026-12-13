@@ -225,13 +225,13 @@ const NEW_POOL_MS = 72 * H, NEW_POOL_SENDERS = 20, BLOCKS_DAY = { ethereum: 7200
 // LCX case: a v3 pool LUXA/WETH (token0 LUXA, price ≈ 0.0000180 WETH per LUXA) and a deeper v4 pool ETH/LUXA (native ETH as
 // token0, price ≈ 55,556 LUXA per ETH); the page shows both as LUXA per ETH. USDT/USDC is a stablecoin pair near parity, one
 // pool each way round (the fixed ranking makes USDC the unit); RIVO/USDC (below) straddles the parity band. `flip` builds the pool, then swaps its tokens (price 1/x,
-// its sparkline 1/x). Their own random stream, after every other pool, so no earlier draw moves.
+// its sparkline 1/x); ETH/LUXA carries the zero address in `hooks`, as passes before 13 Dec 2026 wrote an unhooked v4 pool. Their own random stream, after every other pool, so no earlier draw moves.
 const ONE = { '24h': 1, '7d': 1, '30d': 1 };
 export const ORIENT_EXTRAS = [
   { base: 'LUXA', quote: 'WETH', chain: 'ethereum', v: 3, fee: 0.01, shape: 'mixed', tvl: 1.3e6, inside9: 300e3, lps: 8, sigma: 0.04, volDay: 60e3,
     ageDays: 240, pairAgeDays: 400, persistence: 0.2, markout: 0.5, traders7d: 50, usd: 0.0612, vmul: ONE, smul: ONE, firstGemAgoH: 9 },
   { base: 'LUXA', quote: 'ETH', chain: 'ethereum', v: 4, fee: 0.003, shape: 'served', tvl: 2.1e6, inside9: 900e3, lps: 12, sigma: 0.04, volDay: 210e3,
-    ageDays: 150, pairAgeDays: 400, persistence: 0.2, markout: 0.5, traders7d: 90, usd: 0.0612, vmul: ONE, smul: ONE, firstGemAgoH: 9, flip: true },
+    ageDays: 150, pairAgeDays: 400, persistence: 0.2, markout: 0.5, traders7d: 90, usd: 0.0612, vmul: ONE, smul: ONE, firstGemAgoH: 9, flip: true, hooksZero: true },
   { base: 'USDT', quote: 'USDC', chain: 'base', v: 3, fee: 0.0001, shape: 'served', tvl: 3.1e6, inside9: 2.9e6, lps: 30, sigma: 0.0008, volDay: 2.4e6,
     ageDays: 500, pairAgeDays: 500, persistence: 0.1, markout: 0.5, traders7d: 300, usd: 1.0004, vmul: ONE, smul: ONE, firstGemAgoH: 9 },
   { base: 'USDT', quote: 'USDC', chain: 'base', v: 3, fee: 0.0005, shape: 'served', tvl: 1.2e6, inside9: 1.1e6, lps: 14, sigma: 0.0008, volDay: 600e3,
@@ -478,6 +478,7 @@ export function makeData({ now = Date.now(), seed = 7, mode = 'default' } = {}) 
   const rOri = rng(seed + 2309); // v0.9.0: the pairs held both ways round, last
   pools.push(...ORIENT_EXTRAS.map((spec) => {
     const p = buildPool(spec, rOri);
+    if (spec.hooksZero) p.hooks = '0x' + '0'.repeat(40); // as older passes wrote an unhooked v4 pool (the page must not call it hooked)
     if (!spec.flip) return p;
     [p.t0, p.t1] = [p.t1, p.t0];
     p.pair = p.t0.sym + '/' + p.t1.sym; p.price = sig(1 / p.price, 6);

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-27zHUjXS9v5Ep/lo/DZaVlZYRttNWZuJyDdSuEKZAMo='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-TolahzGtrr7q8PvhEgfM4oiMzYUBpInz9tE92aprzHg='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -3026,6 +3026,8 @@ const isGem = (p, wk = S.win) => p.verified !== false && (gemOf(p, wk) ?? -1) >=
 const poolById = (id) => (S.live && S.live.pools.find((p) => p.id === id)) || null;
 const ageDays = (p) => (isNum(p.createdAt) ? (S.live.t - p.createdAt) / D : null);
 const quoteSym = (p) => (p.t1 && p.t1.sym) || 'the quote token';
+// v0.9.0: a hook only where there is one: older passes (and their backups) wrote the zero address for an unhooked v4 pool
+const hasHook = (p) => !!(p && p.hooks && !/^0x0{40}$/i.test(String(p.hooks)));
 
 function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   const t = [], x = (k, h) => (explain ? termB(k, h) : h);
@@ -3037,7 +3039,7 @@ function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   if (gt.includes('unchecked') && !(slim && p.verified === null)) t.push(x('unchecked', '<span class="tag amber" title="A safety check didn’t run: the gem is capped at 40">UNCHECKED</span>'));
   if (gt.includes('unconfirmed') && !slim) t.push(x('unconfirmed', '<span class="tag amber">UNCONFIRMED</span>'));
   if (gt.includes('one-off') && !slim) t.push(x('oneoff', '<span class="tag amber">ONE-OFF</span>'));
-  if (p.hooks) t.push(x('hook', '<span class="tag amber">HOOK</span>'));
+  if (hasHook(p)) t.push(x('hook', '<span class="tag amber">HOOK</span>'));
   if (p.offMarket && !slim) t.push(x('offmarket', '<span class="tag amber">OFF MARKET</span>'));
   const w = W(p, wk);
   if (w && w.partial) t.push(x('partial', `<span class="tag info">${esc(Math.round(w.days * 10) / 10)} OF ${WIN_DAYS[wk]} D</span>`));
@@ -4509,7 +4511,7 @@ function topTen(wk, raw = false) {
 }
 function tabTags(p) {
   return keptTag(p) + (p.verified === false ? '<span class="tag bad">UNVERIFIED</span>' : p.verified === null ? '<span class="tag amber">NOT CHECKED</span>' : '')
-    + (p.hooks ? '<span class="tag amber">HOOK</span>' : '') + (p.young ? '<span class="tag amber">YOUNG</span>' : '');
+    + (hasHook(p) ? '<span class="tag amber">HOOK</span>' : '') + (p.young ? '<span class="tag amber">YOUNG</span>' : '');
 }
 function xfade(...els) { if (reduced()) return; for (const el of els) if (el) { el.classList.remove('xfade'); void el.offsetWidth; el.classList.add('xfade'); } }
 function setBestSel(id, focus) {
@@ -6645,7 +6647,7 @@ function renderDetail() {
   const FACT_TERM = { 'Fee check': 'feecheck', 'Fee tier': 'fee', 'LPs keep': 'lpkeeps', Hook: 'hook', 'TVL · map · aggregator': 'tvl', 'Vs market': 'vsmarket', Shape: 'shape', 'LPs at the price': 'lpsat', Walls: 'walls' };
   const facts = [
     ['Pool id', poolLinks(p)], ['Fee check', p.verified === true ? 'swaps match the fee counters' : p.verified === false ? 'unverified: never a gem' : 'not checked yet'],
-    ['Fee tier', feeTxt(p.feeTier) + (p.dynamicFee ? ' · dynamic' : '')], ['LPs keep', pct(p.lpKeeps)], ['Hook', p.hooks ? addrLink(p.chain, p.hooks, 'address', 'Hook contract') : 'none'],
+    ['Fee tier', feeTxt(p.feeTier) + (p.dynamicFee ? ' · dynamic' : '')], ['LPs keep', pct(p.lpKeeps)], ['Hook', hasHook(p) ? addrLink(p.chain, p.hooks, 'address', 'Hook contract') : 'none'],
     ['Created', isNum(p.createdAt) ? dm(p.createdAt) + ' ' + new Date(p.createdAt).getUTCFullYear() + ' · ' + Math.round(ageDays(p)) + ' d old' : DASH],
     ['Pair age', isNum(p.pairAgeDays) ? int(p.pairAgeDays) + ' d' : DASH], ['First seen', full(p.firstSeen)],
     ['TVL · map · aggregator', `${usd(p.tvlUsd)} · ${usd(p.mapUsd)} · ${usd(p.aggUsd)}`],

@@ -37,6 +37,7 @@
 //                                                    sources (v0.8.8: GitHub and its Cloudflare copy read at once: the newer whole pass, one down, one hanging, both down, a half copy)
 //                                                    sim (v0.8.9: "Should I LP here?": the what-if card in the pool panel, its controls, sums, missing data, compare, fit, holds)
 //                                                    orient (v0.9.0: one price orientation per pair: names, units, 1/x, [1/b, 1/a], % again, mirrored maps, CSV, search)
+//                                                    hooks (v0.9.0: no HOOK tag for a v4 pool whose hooks is the zero address; a real hook keeps it)
 //                                                    chips (v0.9.0: every chip a toggle, "this" too; one left: its own map, re-fitted; double-tap alone/all; History)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
@@ -80,7 +81,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim,orient,chips').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim,orient,chips,hooks').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -8997,12 +8998,38 @@ async function testChips(browser) {
   ok('chips widths: no page errors', t.errors.length === 0, t.errors[0]);
   await t.ctx.close();
 }
+// ---------- v0.9.0 · no false HOOK: an unhooked v4 pool written with the zero address (passes before 13 Dec 2026, backups) ----------
+// The made-up fixtures' ETH/LUXA v4 pool carries hooks "0x000…0" (40 zeros); a hooked v4 pool (FENX/WETH) keeps its tag.
+const HK_ZERO = /^0x0{40}$/i;
+async function testHooks(browser) {
+  const P = FXD.live.pools, zero = P.find((q) => HK_ZERO.test(String(q.hooks || ''))), real = P.find((q) => q.pair === 'FENX/WETH');
+  ok('hooks: the fixtures hold a v4 pool whose hooks is the zero address, and a v4 pool with a real hook', !!zero && zero.v === 4 && !!real && real.v === 4 && !!real.hooks && !HK_ZERO.test(real.hooks));
+  if (!zero || !real) return;
+  const views = DEVICE ? [{ phone: true }, { width: 1440 }] : [{ width: 393 }, { width: 1440 }];
+  for (const o of views) {
+    const t = await openUnlocked(browser, 'default', o), p = t.page, tag = o.phone || o.width < 700 ? 'phone' : 'laptop', out = {};
+    for (const [k, q] of [['zero', zero], ['real', real]]) {
+      await fillQ(p, q.id.slice(0, 12)); await sleep(150);
+      const row = await p.evaluate((id) => { const r = [...document.querySelectorAll('#all tbody tr.row')].find((x) => x.dataset.id === id); return r ? r.innerText.replace(/\s+/g, ' ') : null; }, q.id);
+      await fillQ(p, '');
+      await orPanel(p, q.id);
+      const pan = await p.evaluate((f) => ({ tags: (document.querySelector('#sheet-main .tags') || {}).innerText || '', fact: (new Function('return ' + f))()('Hook'), link: !![...document.querySelectorAll('#sheet dl.facts dt')].find((d) => d.textContent.trim() === 'Hook')?.nextElementSibling.querySelector('a') }), OR_FACT.toString());
+      await p.click('#sheet-close'); await sleep(200);
+      out[k] = { row, ...pan };
+    }
+    const z = out.zero, r = out.real;
+    ok(`hooks ${tag}: a v4 pool whose hooks is the zero address shows no HOOK tag (its row, its panel) and its Hook fact reads "none"`, z.row != null && !/\bHOOK\b/.test(z.row) && !/\bHOOK\b/.test(z.tags) && z.fact === 'none' && !z.link, JSON.stringify(z).slice(0, 200));
+    ok(`hooks ${tag}: …a pool with a real hook still says HOOK and links its hook contract`, /\bHOOK\b/.test(r.row || '') && /\bHOOK\b/.test(r.tags) && r.link, JSON.stringify({ row: (r.row || '').slice(0, 80), tags: r.tags, link: r.link }));
+    ok(`hooks ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim, orient: testOrient, chips: testChips }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim, orient: testOrient, chips: testChips, hooks: testHooks }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
 const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 // v0.8.9: the WebKit 2D job ends within seconds of its 60 minutes; the 3D job has about a quarter of an hour to spare: these run there
-const WK_3D_ONLY = new Set(['sim', 'orient', 'chips']); // v0.9.0: the WebKit 3D job has the time to spare
+const WK_3D_ONLY = new Set(['sim', 'orient', 'chips', 'hooks']); // v0.9.0: the WebKit 3D job has the time to spare
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {
