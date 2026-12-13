@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CfError, cfClient } from '../lib/apiauth.mjs';
-import { BRANCH, HEADERS, HOST, PROJECT, build, check, ensureProject, guardProject, lockOk, pagesSite } from '../scripts/mirror.mjs';
+import { BRANCH, HEADERS, HOST, PROJECT, build, check, ensureProject, guardPagesPath, guardProject, lockOk, pagesCall, pagesSite } from '../scripts/mirror.mjs';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (f) => fs.readFileSync(new URL(f, ROOT), 'utf8');
@@ -47,9 +47,15 @@ test('the project: made when missing (production branch main), left alone when t
     f = fakeApi([n]);
     await assert.rejects(ensureProject(f.c, n), CfError);
     assert.equal(f.calls.length, 0, 'no request names another project');
-    await assert.rejects(f.c.call('GET', `/pages/projects/${n}`), CfError); // the client's own path guard too
+    await assert.rejects(async () => pagesCall(f.c)('GET', `/pages/projects/${n}`), CfError); // every request's path guard too
     assert.equal(f.calls.length, 0);
   }
+});
+
+test('the path guard: the projects list and our project only; never a Worker, a bucket, KV or another project', () => {
+  for (const p of ['/pages/projects', '/pages/projects/assim-ls', '/pages/projects/assim-ls/deployments', '/pages/projects?page=1']) assert.equal(guardPagesPath(p), p);
+  for (const p of ['/pages/projects/kt-pulse', '/pages/projects/kt-relay/deployments', '/pages/projects/kt%2Drelay', '/workers/scripts/kt-relay', '/r2/buckets/kt-backups',
+    '/storage/kv/namespaces', '/pages/projects/assim-lsx', '/pages/projects/%E0%A4%A', '/accounts', '']) assert.throws(() => guardPagesPath(p), CfError, p);
 });
 
 test('the project: an auth failure is a category and a status, never a message', async () => {

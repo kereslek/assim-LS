@@ -10,14 +10,14 @@
 //   node scripts/mirror.mjs check <dir> [--host-file <f>]  the deployed copy: every file's bytes and the headers, yes/no
 //   node scripts/mirror.mjs guard <name>                exits 1 unless <name> is an assim-ls* project
 // Only the Pages project assim-ls is ever made, read or deployed: the account holds another project's resources (a Worker,
-// a bucket, KV namespaces named kt-*), which no request here may name (lib/apiauth.mjs guardPath, assertOwn).
+// a bucket, KV namespaces named kt-*), which no request here may name: every request goes through pagesCall's guard.
 // Needs CF_ACCOUNT_ID and CF_API_TOKEN (with "Cloudflare Pages: Edit") for project. Prints yes/no, counts and sizes only:
 // never the account, an id, a deployment's host or an API message (Cloudflare's numeric codes at most).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CfError, assertOwn, cfClient } from '../lib/apiauth.mjs';
+import { CfError, cfClient } from '../lib/apiauth.mjs';
 
 export const PROJECT = 'assim-ls', BRANCH = 'main', HOST = `${PROJECT}.pages.dev`;
 export const HEADERS = '/*\n  X-Robots-Tag: noindex, nofollow\n  Referrer-Policy: no-referrer\n';
@@ -26,7 +26,19 @@ const DATA_META = '<meta name="lps-data" content="https://raw.githubusercontent.
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 // the guard: a Pages project of this project's (assim-ls, assim-ls-…), never another's (kt-…)
-export function guardProject(name) { return assertOwn(name); }
+export const OWN_NAME_RE = /^assim-ls(?:-[a-z0-9]+)*$/;
+export function guardProject(name) {
+  if (typeof name !== 'string' || !OWN_NAME_RE.test(name)) throw new CfError('name');
+  return name;
+}
+// Every request this script makes: only the Pages projects list (to make ours) or a path under one of our projects
+export function guardPagesPath(p) {
+  const m = /^\/pages\/projects(?:\/([^/?]+))?(?:[/?]|$)/.exec(String(p));
+  if (!m) throw new CfError('name');
+  if (m[1] !== undefined) { let n; try { n = decodeURIComponent(m[1]); } catch { throw new CfError('name'); } guardProject(n); }
+  return p;
+}
+export const pagesCall = (c) => (method, p, o) => c.call(method, guardPagesPath(p), o);
 
 // What pages.yml publishes, read from pages.yml itself so the two never drift: { slug, root (the blank page), robots }
 export function pagesSite(yml) {
@@ -77,9 +89,10 @@ function walk(dir, pre = '') {
 // The Pages project: made when missing, with its production branch. { made, host (its pages.dev host or null), branch }
 export async function ensureProject(c, name = PROJECT) {
   guardProject(name);
+  const call = pagesCall(c);
   let r = null, made = false;
-  try { r = await c.call('GET', `/pages/projects/${name}`); } catch (e) { if (!(e instanceof CfError) || e.category !== 'notfound') throw e; }
-  if (!r) { r = await c.call('POST', '/pages/projects', { json: { name, production_branch: BRANCH } }); made = true; }
+  try { r = await call('GET', `/pages/projects/${name}`); } catch (e) { if (!(e instanceof CfError) || e.category !== 'notfound') throw e; }
+  if (!r) { r = await call('POST', '/pages/projects', { json: { name, production_branch: BRANCH } }); made = true; }
   if (!r || r.name !== name) throw new CfError('answer');
   const host = typeof r.subdomain === 'string' && /^[a-z0-9-]+\.pages\.dev$/.test(r.subdomain) ? r.subdomain : null;
   return { made, host, branch: r.production_branch ?? null };
