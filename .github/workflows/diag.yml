@@ -9,12 +9,14 @@ name: diag
 # the sealed data here; counts, ratios and categories only: how many day figures are absurd, why, and what lib/sanity.mjs's
 # gates refuse). market: the market-valuation probe (scripts/mktaudit.mjs: opens the sealed data here, read-only; counts and
 # ratios only: the figures refused for an off-market pool price, how many have a market reference that day, and how many of
-# them the market price could value with the token amounts known one by one).
+# them the market price could value with the token amounts known one by one). apr: the APR audit (scripts/aprcheck.mjs: opens the
+# sealed data here, read-only, and prints the scanner's figures for a few named PUBLIC pools next to an independent rebuild from
+# chain logs; pool: a ';'-separated list of "PAIR FEE CHAIN VERSION", else the script's own list; public market data only).
 on:
   workflow_dispatch:
     inputs:
       parts:
-        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market (comma list)'
+        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr (comma list)'
         default: 'probe'
       pool:
         description: 'spikes: the pool to look at, in public market terms'
@@ -51,6 +53,13 @@ jobs:
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/publish-data.mjs --restore && node scripts/mktaudit.mjs
+      - name: APR audit (the sealed data opened here read-only; public log market figures of the named public pools only)
+        if: contains(inputs.parts, 'apr')
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+          ETHERSCAN_KEY: ${{ secrets.ETHERSCAN_KEY }}
+          APR_POOLS: ${{ contains(inputs.pool, ';') && inputs.pool || '' }}
+        run: node scripts/publish-data.mjs --restore && node scripts/aprcheck.mjs
       - name: Tier days (public data only; no lock)
         if: contains(inputs.parts, 'tiers')
         run: node scripts/probe-tiers.mjs
