@@ -10,7 +10,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LEASE_SQL, LIVE, ORIGINS, envelopeT, isKeysObj, isLockObj, leaseInput, liveShape, makeHandler, watchState } from '../worker/api.mjs';
+import { ENVELOPE_NAMES, LEASE_SQL, LIVE, LIVE_NAME_RE, ORIGINS, envelopeT, isKeysObj, isLockObj, leaseInput, liveShape, makeHandler, watchState } from '../worker/api.mjs';
+import { LIVE_NAME_RE as CLIENT_NAME_RE } from '../lib/livesig.mjs';
+import { ALL_FILES } from '../lib/store.mjs';
 import { EMPTY_SHA, LIVE_NAMES, bodyHash, liveClient, liveKeyHex, liveWriteKey, sigHeaders, sigString, signature } from '../lib/livesig.mjs';
 import { CfError, assertOwn, cfClient, guardPath } from '../lib/apiauth.mjs';
 import { seal, newLockFile } from '../lib/lock.mjs';
@@ -256,6 +258,13 @@ test('live mirror: only the data branch\'s names; only sealed envelopes (shape, 
   const s = setup();
   const ok = sealed({ made: 'up' });
   for (const n of LIVE_NAMES) assert.match(n, /^[a-z]+\.json$/);
+  // the allowlist is exactly the data branch's files (lib/store.mjs ALL_FILES, plus lock.json, keys.json, status.json), the
+  // same on both sides; the sealed ones are exactly lib/store.mjs's data files
+  assert.deepEqual([...LIVE_NAMES].sort(), [...ALL_FILES, 'lock.json', 'keys.json', 'status.json'].sort());
+  assert.deepEqual([...ENVELOPE_NAMES].sort(), [...ALL_FILES].sort());
+  assert.equal(String(LIVE_NAME_RE), String(CLIENT_NAME_RE));
+  for (const n of LIVE_NAMES) assert.ok(LIVE_NAME_RE.test(n), n);
+  for (const n of ['config.json', 'inbox.json', 'lock2.json', 'index.json', 'relay-log.json', 'x-main.json', 'live.json.bak', 'LIVE.json', 'guests', 'keys.json.json']) assert.equal(LIVE_NAME_RE.test(n), false, n);
   // names: anything outside the allowlist is refused before the body is looked at
   for (const n of ['config.json', 'inbox.json', 'lock2.json', 'index.json', 'relay-log.json', 'x-main.json', 'live.json.bak', 'LIVE.json', '..%2Flive.json', 'live.json/x', 'sub/live.json', '']) {
     const r = await s.raw('PUT', `/live/${n}`, { body: ok });
@@ -349,9 +358,11 @@ test('the watchdog cron: held or idle under an hour does nothing; idle over an h
   assert.equal(d[0].headers.authorization, 'Bearer made-up-github-token-0123456789');
   assert.ok(d[0].headers['user-agent']);
   assert.equal(s.row().cron_word, 'dispatched'); assert.equal(s.row().dispatched_ms, NOW);
-  // 10 minutes later: still idle, but the rate guard holds (one dispatch per 30 minutes)
+  // 10 minutes later: still idle, but the rate guard holds (one dispatch per 30 minutes), before any request to GitHub
   s.clock.t += 10 * MIN;
+  const before = s.gh.calls.length;
   assert.equal(await s.h.scheduled(s.env, s.clock.t), 'rate');
+  assert.equal(s.gh.calls.length, before, 'no GitHub request while the guard holds');
   s.clock.t += 21 * MIN;
   s.gh.runs = [{ status: 'queued' }];
   assert.equal(await s.h.scheduled(s.env, s.clock.t), 'running', 'a loop run queued: nothing');
