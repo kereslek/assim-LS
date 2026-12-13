@@ -8551,6 +8551,11 @@ async function testSim(browser) {
     ok(`sim: full range → "Full range 0 → ∞", always in range, never leaves, no swaps`, /^Full range 0 → ∞/.test(L.wo) && L.tir.big === '100%' && /never leaves/.test(L.tir.ln) && !/swaps/.test(L.gas.ln) && L.net.big !== n2, `${L.wo} ${L.tir.big} ${L.tir.ln}`);
     await p.focus('#slp-w', { timeout: 3000 }).catch(() => {}); await p.keyboard.press('ArrowLeft'); await sleep(150); L = await p.evaluate(SIM_LOOK);
     ok('sim: the slider takes the arrow keys (full range ← → ±50%) and keeps its focus', /^±50%/.test(L.wo) && L.focus === 'slp-w', `${L.wo} ${L.focus}`);
+    await p.evaluate(() => { const s = document.querySelector('#slp'); if (s) s.__mark = 1; });
+    await p.click('#sheet-win [data-w="7d"]', { timeout: 3000 }).catch(() => {}); await sleep(300);
+    const kept = await p.evaluate(() => { const s = document.querySelector('#slp'); return { same: !!s && s.__mark === 1, wo: (document.querySelector('#slp-wo') || {}).textContent || '', win: (document.querySelector('#sheet-win [aria-pressed="true"]') || {}).dataset || {} }; });
+    await p.click('#sheet-win [data-w="30d"]', { timeout: 3000 }).catch(() => {}); await sleep(300);
+    ok(`sim: a panel redraw (the window switched to 7D) keeps the card as it was: the same node, its width (${kept.wo.slice(0, 5)})`, kept.same && /^±50%/.test(kept.wo) && kept.win.w === '7d', JSON.stringify(kept));
     await simWidth(p, 4); await sleep(120);
     // the folded compare: closed at first; open, it shows the four widths, one ★ BEST on the highest net above $0
     L = await p.evaluate(SIM_LOOK);
@@ -8612,8 +8617,8 @@ async function testSim(browser) {
     await t.ctx.close();
   }
   // 2 · fit: no text on text, nothing cut or past the card, at every width, both looks (the folded compare open; a narrow
-  // range, full range and Never too). WebKit's 2D job ends a minute or two inside its time limit: there, the phone widths and the
-  // 1440 laptop (the Chromium jobs walk every width, one look each)
+  // range, full range and Never too). On WebKit (its 3D job, the other is at its time limit) the phone widths and the 1440
+  // laptop; the Chromium jobs walk every width, one look each
   const looks = MODE ? [MODE] : ['2d', '3d'];
   for (const look of looks) {
     const found = [], views = { n: 0 }, errs = [];
@@ -8661,7 +8666,9 @@ async function testSim(browser) {
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
   guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
-const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources', 'sim']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
+const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
+// v0.8.9: the WebKit 2D job ends within seconds of its 60 minutes; the 3D job has about a quarter of an hour to spare: these run there
+const WK_3D_ONLY = new Set(['sim']);
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {
@@ -8669,6 +8676,7 @@ try {
     // the WebKit 3D job also runs the live audit and ends within a minute or two of its time limit: checks that don't
     // depend on the look run on WebKit in its 2D job (the same iPhone), unless asked for by name
     if (BROWSER === 'webkit' && MODE === '3d' && !opt('only') && WK_2D_ONLY.has(g)) { console.log(`  · ${g}: in the WebKit 2D job`); continue; }
+    if (BROWSER === 'webkit' && MODE === '2d' && !opt('only') && WK_3D_ONLY.has(g)) { console.log(`  · ${g}: in the WebKit 3D job`); continue; }
     const s = Date.now();
     try { await groups[g](browser); } catch (e) { if (process.env.ST_DEBUG) console.error(e.stack); ok(`${g}: ran to the end`, false, String(e.message).split('\n')[0].slice(0, 160)); }
     console.log(`  · ${g} ${((Date.now() - s) / 1000).toFixed(1)} s`);

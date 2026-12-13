@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-152wOPCDfU0ab8sGBCT2pY+uicSyVjUnlPr4mLRHkUM='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-5Ft/DDaGiUrTGaAVc79JcoqciY/ViNjFaGWlCagf6kM='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -6503,12 +6503,12 @@ function renderDetail() {
     ['LPs at the price', int(s2.lpsAtPrice)], ['Walls', `below ${s2.walls && isNum(s2.walls.below) ? rangeTxt(Math.abs(s2.walls.below)).replace('±', MINUS) : DASH} · above ${s2.walls && isNum(s2.walls.above) ? rangeTxt(s2.walls.above).replace('±', '+') : DASH}`],
     ['Token 0', tok(p.t0)], ['Token 1', tok(p.t1)],
   ];
-  const lq = liqChart(p, w, 'liq-detail'), slpK = slpKeep(); // v0.8.9: a control of the what-if card keeps its focus through a redraw
+  const lq = liqChart(p, w, 'liq-detail'), slpK = slpKeep(), slpO = slpOld(p); // v0.8.9: the what-if card moves into the redrawn panel as it is; its control keeps the focus
   $('#sheet-main').innerHTML = `<div class="dsec chartbox" data-chartbox="liq-detail"><div class="pane-title"><span class="lbl">Liquidity around the price · ${term('logscale', 'log')} · <span class="pz-cap1">${liqCap('liq-detail')}</span></span>${ztools('liq-detail', p.id)}</div>${lq}</div>` // the shape first
     + `<div class="best-head"><div class="grow"><div class="tags">${tagsHtml(p, wk, false, true)}</div>`
     + `<p class="sentence lead" data-lead style="margin-top:8px">${w ? `${leadLine(w)} · ${term('net', 'net APR')} ${WIN_LABEL[wk]}` : `No ${WIN_WORD[wk]} reading for this pool yet (${DASH}).`}</p></div>${gwRing(p, wk, ring(p.verified === false ? null : gemOf(p, wk), !isGem(p, wk)))}</div>`
     + (w ? `<div class="dsec"><span class="lbl">Breakdown · ${WIN_LABEL[wk]}</span>${breakdown(w)}</div>` : '')
-    + slpCard(p) // v0.8.9: "Should I LP here?"
+    + slpSlot(p, slpO) // v0.8.9: "Should I LP here?"
     + `<div class="dsec"><span class="lbl">Every window</span>${wt}</div>`
     + `<div class="dsec">${dailyStrip(p, w, 'daily-detail')}</div>`
     + (parts ? `<div class="dsec"><span class="lbl">Gem now parts · ${WIN_LABEL[wk]}</span><div class="parts">${parts}</div></div>` : '')
@@ -6520,7 +6520,7 @@ function renderDetail() {
     + `<div class="dsec"><span class="lbl">Checks</span>${checksLine(p).replace('class="checks"', 'class="checks" style="margin:0;border:0;padding:0"')}</div>`
     + `<div class="dsec"><span class="lbl">Pool facts</span><dl class="facts">${facts.map(([k, v]) => `<dt>${FACT_TERM[k] ? term(FACT_TERM[k], esc(k)) : esc(k)}</dt><dd>${v}</dd>`).join('')}</dl></div>`;
   liqDeclutter('liq-detail');
-  slpRender(p, slpK);
+  slpPut(p, slpO, slpK);
   if (!$('#sheet').hidden) stickyAll();
 }
 
@@ -10675,6 +10675,16 @@ function slpRender(p, keep = null) {
   const cb = $('#slp-cmpb'), cm = $('#slp-cmp');
   cb.setAttribute('aria-expanded', String(SLP.cmp)); cb.querySelector('i').textContent = SLP.cmp ? '▾' : '▸';
   cm.hidden = !SLP.cmp; cm.innerHTML = SLP.cmp ? slpCmp(p, d) : '';
+  if (keep && keep.id) { const f = document.getElementById(keep.id); if (f && f !== document.activeElement) { f.focus({ preventScroll: true }); if (keep.sel != null && f.setSelectionRange) try { f.setSelectionRange(keep.sel, keep.sel); } catch (x) { /* a range input */ } } }
+}
+// the panel redraws often (a tier chip, the window, a chart's switch): the card's node moves into the new panel as it is while
+// the pool and the data are the same, so a redraw costs it nothing and its controls keep their state
+const slpOld = (p) => { const el = $('#slp'); return el && p && el.dataset.id === p.id && SLPC.l === S.live && SLPC.h === S.hist && SLPC.v === AR.ver ? el : null; };
+const slpSlot = (p, old) => (old ? '<div id="slp-slot"></div>' : slpCard(p));
+function slpPut(p, old, keep) {
+  const slot = $('#slp-slot');
+  if (!old || !slot) { slpRender(p, keep); return; }
+  slot.replaceWith(old);
   if (keep && keep.id) { const f = document.getElementById(keep.id); if (f && f !== document.activeElement) { f.focus({ preventScroll: true }); if (keep.sel != null && f.setSelectionRange) try { f.setSelectionRange(keep.sel, keep.sel); } catch (x) { /* a range input */ } } }
 }
 const slpKeep = () => { const a = document.activeElement; return a && a.closest && a.closest('#slp') && a.id ? { id: a.id, sel: a.selectionStart ?? null } : null; };
