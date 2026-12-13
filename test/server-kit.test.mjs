@@ -233,7 +233,7 @@ test('run-loop.sh refuses (waits, runs nothing) on failed tests, pinned code wit
   assert.equal(k.records().length, 1);
 });
 
-test('run-loop.sh after the loop: the lease not ours, a passphrase mismatch, GitHub unreachable; a stop is passed to the loop', async () => {
+test('run-loop.sh after the loop: the lease not ours, a passphrase mismatch, GitHub unreachable; a stop is passed to the loop', { timeout: 120e3 }, async () => {
   const k = kit();
   const a = await run('run-loop.sh', [], k.env({ FAKE_EXIT: '75' }));
   assert.ok(a.lines.includes('loop: the lease is not ours (GitHub holds it, or the Worker is unreachable); trying again in a minute'), a.out);
@@ -249,7 +249,11 @@ test('run-loop.sh after the loop: the lease not ours, a passphrase mismatch, Git
   const up = path.join(k.dir, 'up');
   const t0 = Date.now();
   const d = await run('run-loop.sh', [], k.env({ FAKE_WAIT: up }), {
-    onStart: (child) => { const iv = setInterval(() => { if (fs.existsSync(up)) { clearInterval(iv); child.kill('SIGTERM'); } }, 50); },
+    onStart: (child) => {
+      // once the loop is up (or after 15 s, so a regression fails instead of hanging): the stop
+      const iv = setInterval(() => { if (fs.existsSync(up) || Date.now() - t0 > 15e3) { clearInterval(iv); child.kill('SIGTERM'); } }, 50);
+      child.on('close', () => clearInterval(iv));
+    },
   });
   assert.equal(d.status, 0, d.out + d.err);
   assert.ok(d.lines.includes('stop asked: passed to the step running now') && d.lines.includes('loop: stopped (the lease released)'), d.out);

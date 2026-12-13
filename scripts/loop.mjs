@@ -4,7 +4,7 @@
 //   node scripts/loop.mjs --pass "<command>" [--mode live|rehearsal] [--by manual|self|watchdog|schedule]
 //        [--spacing 360] [--deadline-min 320] [--max-passes N] [--pass-timeout-min 45] [--dry-run] [--no-restore]
 //        [--list-file out/pools-ethereum.json --list-max-age-min 360 --list-timeout-min 90]
-//        [--host server --pin <sha> --stop-file <path> --state-dir <dir>]
+//        [--host server --pin <sha> --stop-file <path> --state-dir <dir> [--lease-wait-min 60]]
 //   node scripts/loop.mjs rehearsal-pass       a dummy pass: a sealed made-up live.json through lib/store.mjs
 //   node scripts/loop.mjs watchdog [--dry-run] [--stale-min 20]
 //   node scripts/loop.mjs live-push            mirror the data branch as it stands to the Worker's /live (best-effort)
@@ -39,8 +39,11 @@
 //   files go to the Worker's /live mirror (best-effort, counts only).
 // - Server mode (--host server; tools/server/README.md, lib/serverloop.mjs): the loop as a systemd service on a server.
 //   After each pass it notes ok/failed in <state-dir>/passes.log and ends the loop when --stop-file exists or loop/PIN on
-//   the code branch (BRANCH) no longer names --pin (tools/server/run-loop.sh then starts the new code). Without --host
-//   server nothing of this runs.
+//   the code branch (BRANCH) no longer names --pin (tools/server/run-loop.sh then starts the new code). In live mode it
+//   holds the lease as 'server' and fails closed (serverLeaseKeeper): no lease of its own → no pass, no publish, exit 75
+//   (run-loop.sh tries again); SIGTERM stops the running pass and releases the lease; the stop file releases it too.
+//   `node scripts/loop.mjs server-check`: run-loop.sh --dry-run's read-only checks (the lock opens; a lease peek).
+//   Without --host server nothing of this runs.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -53,7 +56,7 @@ import { authSync } from '../lib/apiauth.mjs';
 import { publishData, restoreData, restoreKeysFile } from './publish-data.mjs';
 import { STANDBY, gitRunner, leaseKeeper, mirrorLine, pushTree, serverPrimary } from '../lib/lease.mjs';
 import { liveClient, liveWriteKey } from '../lib/livesig.mjs';
-import { gitIn, serverBetween } from '../lib/serverloop.mjs';
+import { gitIn, leasePeekLine, serverBetween, serverLeaseKeeper } from '../lib/serverloop.mjs';
 
 export const HOUR = 3600e3, DAY = 24 * HOUR, MIN = 60e3;
 export const MARKER = 'out/loop/successor';
@@ -61,6 +64,9 @@ export const MARKER = 'out/loop/successor';
 export const ALARM = 'out/loop/alarm';
 // tools/server/run-loop.sh runs a pass on a server only when the pinned code carries this line (--host server below)
 export const SERVER_MODE = 1;
+// ... and only when it carries the server's side of the lease (serverLease below): older code would run next to GitHub's loop
+export const SERVER_LEASE = 1;
+export const EXIT_NO_LEASE = 75;   // a server run that ended without a lease of its own: run-loop.sh tries again in a minute
 const GRACE = 15 * MIN;              // a pass may run this far past the deadline before it is stopped
 const HANDOVER_AFTER = 30 * MIN;     // a live loop asks for a successor only once it has run this long
 const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
@@ -207,12 +213,15 @@ export async function runLoop({ passCmd, mode = 'rehearsal', by = 'manual', spac
 // ---- real dependencies -------------------------------------------------------------------------------
 // The pass runs as a child process; its output goes to the sealed log line by line (stdout as log lines,
 // stderr as warnings, so their first words become the public error categories).
+const RUNNING = new Set(); // the process groups of the passes running now (server mode stops them on SIGTERM)
 export function runPassCommand(cmd, { pass, mode, timeoutMs }) {
   return new Promise((resolve) => {
     let child;
     try {
       child = spawn('bash', ['-c', cmd], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, LOOP_PASS: String(pass), LOOP_MODE: mode } });
     } catch { resolve({ ok: false, code: null, timedOut: false }); return; }
+    RUNNING.add(child.pid);
+    child.on('exit', () => RUNNING.delete(child.pid));
     const pipe = (stream, out) => {
       let buf = '';
       stream.setEncoding('utf8');
@@ -306,6 +315,40 @@ export function serverOpts(arg, env = process.env) {
   };
 }
 
+// The server's keeper (live mode): a lease client from LIVE_API and the vault's write key, the live mirror through
+// lib/lease.mjs; no client (no LIVE_API) means no lease, so no pass (fail closed).
+function serverLease(keys, { say, stateDir, waitMaxMs }) {
+  let client = null;
+  try { client = liveClient({ base: process.env.LIVE_API, key: liveWriteKey(keys) }); } catch { client = null; }
+  return serverLeaseKeeper({ client, say, stateDir, push: pushTree, line: mirrorLine, git: gitRunner('.'), ...(Number.isFinite(waitMaxMs) && waitMaxMs >= 0 ? { waitMaxMs } : {}) });
+}
+// systemctl stop (run-loop.sh passes the SIGTERM on): the running pass is stopped and nothing more is published, the
+// lease released (15 s at most), then exit 143 (the sealed log is written on exit).
+function onServerStop({ lease, say }) {
+  process.once('SIGTERM', async () => {
+    say('loop: stop asked (SIGTERM): the running pass is stopped and not published');
+    const freed = lease?.release ? lease.release() : null; // marks the lease closing at once: no publish, no renew from here
+    for (const pid of RUNNING) { try { process.kill(-pid, 'SIGTERM'); } catch { /* already gone */ } }
+    if (freed) { try { await Promise.race([freed, new Promise((r) => setTimeout(r, 15000))]); } catch { /* it runs out by itself */ } }
+    process.exit(143);
+  });
+}
+// node scripts/loop.mjs server-check: tools/server/run-loop.sh --dry-run's read-only checks: the passphrase opens the lock,
+// LIVE_API and the write key are there, and who holds the lease (a peek). yes/no, holders and minutes only.
+async function serverCheck(env = process.env) {
+  try { restoreKeysFile(); } catch { /* the lock's own check decides */ }
+  let keys;
+  try { keys = openLock({ env }).keys; } catch (e) { console.log(`server check: the passphrase opens the lock: no (${safeMsg(e)})`); process.exitCode = 1; return; }
+  console.log('server check: the passphrase opens the lock: yes');
+  let client = null;
+  try { client = liveClient({ base: env.LIVE_API, key: liveWriteKey(keys) }); } catch { client = null; }
+  if (!client) { console.log(`server check: lease client: no (LIVE_API ${env.LIVE_API ? 'not an https URL' : 'missing'})`); process.exitCode = 1; return; }
+  let L = null;
+  try { L = await client.lease('peek', 'server'); } catch { L = null; }
+  console.log(`server check: ${leasePeekLine(L)}`);
+  if (!L) process.exitCode = 1;
+}
+
 // ---- the live mirror and the lease from the environment ----------------------------------------------------------
 function writeStandby(value) {
   fs.mkdirSync(path.dirname(STANDBY), { recursive: true });
@@ -341,6 +384,7 @@ async function main(argv) {
     return;
   }
   if (argv[0] === 'live-push') { await livePush(); return; }
+  if (argv[0] === 'server-check') { await serverCheck(); return; }
   // key slots: keys.json is readable, so it comes first; the passphrase must then open one of its owner slots
   try { restoreKeysFile(); } catch (e) { console.log(`loop: keys file not read (${safeMsg(e)}); the lock's own check decides`); }
   let keys;
@@ -366,6 +410,9 @@ async function main(argv) {
     try { client = liveClient({ base: process.env.LIVE_API, key: liveWriteKey(keys) }); } catch { client = null; }
     lease = leaseKeeper({ client, say, standby: writeStandby });
   }
+  // the server's side (--host server, live mode; lib/serverloop.mjs): fails closed; SIGTERM stops the pass and releases it
+  if (!dryRun && server) lease = serverLease(keys, { say, stateDir: server.stateDir, waitMaxMs: argv.includes('--lease-wait-min') ? Number(arg('--lease-wait-min', '60')) * MIN : null });
+  if (server) onServerStop({ lease, say });
   const res = await runLoop({
     passCmd: arg('--pass', ''), mode, by: arg('--by', 'manual'), dryRun, restore: !argv.includes('--no-restore'),
     spacing: num('--spacing', 'SPACING', 360), deadlineMs: num('--deadline-min', 'DEADLINE_MIN', 320) * MIN,
@@ -405,6 +452,8 @@ async function main(argv) {
   if (lease) {
     await lease.end();
     if (lease.stop) res.exitCode = 0; // the server is primary, or the run handed back: green
+    if (server && lease.stop) res.exitCode = EXIT_NO_LEASE; // on the server: no lease of its own (run-loop.sh tries again)
+    if (server && res.stopped === 'stop file') await lease.release(); // a pause by hand: free it for the GitHub loop at once
   }
   if (mode === 'rehearsal' && !res.refused) {
     let back = null;
