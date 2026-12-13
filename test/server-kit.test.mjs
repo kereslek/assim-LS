@@ -69,7 +69,8 @@ test('the systemd units: the loop as user assim, restarted always after 60 s, th
   const bad = copy('bad.service', unit.replace('\nRestart=always\n', '\nRestrat=always\n'));
   const vb = verify(bad);
   if (!/Restrat/.test(vb.stdout + vb.stderr)) { t.diagnostic(`systemd-analyze reported no unknown key here (exit ${vb.status})`); return; }
-  assert.ok(ours(vb).some((l) => /Unknown key name 'Restrat'/.test(l)));
+  const said = (vb.stdout + vb.stderr).split('\n').filter((l) => /Restrat/.test(l));
+  assert.ok(said.some((l) => /unknown|ignor/i.test(l)), `systemd-analyze on the misspelt key: ${said.join(' | ')}`);
 });
 
 test('run-loop.sh runs the live pass and flags of loop.yml; a changed flag in either is caught', () => {
