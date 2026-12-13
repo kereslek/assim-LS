@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { initLock } from '../lib/lock.mjs';
 import { openStore } from '../lib/store.mjs';
 import { MIN, runLoop, rehearsalPass, serverOpts, SERVER_MODE } from '../scripts/loop.mjs';
-import { PASSES_LOG, branchPin, gitIn, notePass, serverBetween } from '../lib/serverloop.mjs';
+import { PASSES_LOG, branchPin, gitIn, notePass, serverBetween, serverLeaseKeeper } from '../lib/serverloop.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DUMMY = 'server loop test dummy passphrase, not a secret';
@@ -157,4 +157,156 @@ test('through the script: --host server with a stop file ends after one pass; wi
   assert.equal(q.status, 0, q.stdout + q.stderr);
   assert.equal(q.stdout.split('\n').filter((l) => /^pass \d: /.test(l)).length, 3);
   assert.equal(fs.existsSync(path.join(b.root, 'state')), false);
+});
+
+// ---- the server's side of the lease (serverLeaseKeeper) --------------------------------------------------------------
+// A made-up Worker: one lease row, the contract's rules (take/renew granted when free, run out or already ours; release
+// only by the holder; ready marks the server waiting); `down` makes every call unread. A fake clock moves with sleeps.
+function fakeWorker({ start = T0 } = {}) {
+  const w = { clock: start, holder: '', expires: 0, ready: 0, down: false, calls: [] };
+  w.client = {
+    async lease(op, holder, ttl) {
+      w.calls.push(op);
+      if (w.down) return null;
+      const now = w.clock, free = !w.holder || w.expires < now;
+      let ok = true;
+      if (op === 'take' || op === 'renew') { if (free || w.holder === holder) { w.holder = holder; w.expires = now + ttl * MIN; } else ok = false; }
+      else if (op === 'release') { if (w.holder === holder && !free) { w.holder = ''; w.expires = Math.min(w.expires, now); } else ok = false; }
+      else if (op === 'ready') w.ready = now;
+      return { ok, op, holder: w.holder, live: !!w.holder && w.expires > now, expires_ms: w.expires, renewed_ms: now, ready_server_ms: w.ready, now };
+    },
+    put: async () => ({ ok: true, status: 200, json: { same: false } }), del: async () => ({ ok: true, status: 200 }),
+  };
+  w.github = (ttl = 40) => { w.holder = 'github'; w.expires = w.clock + ttl * MIN; };
+  w.keeper = (o = {}) => {
+    const beats = [];
+    const k = serverLeaseKeeper({ client: w.client, now: () => w.clock, sleep: async (ms) => { w.clock += ms; if (o.onSleep) o.onSleep(w); }, every: (fn) => { beats.push(fn); return () => {}; }, ...o });
+    return { k, beats };
+  };
+  return w;
+}
+
+test('the server takes a free lease at once, renews it before each pass and in the background, and notes it for status.sh', async () => {
+  const w = fakeWorker();
+  const stateDir = path.join(tmp('lps-srv-lease-'), 'loop'), lines = [];
+  const { k, beats } = w.keeper({ stateDir, say: (s) => lines.push(s) });
+  assert.equal(k.lost, true, 'nothing is ours before the first take');
+  assert.equal(await k.before({ passesDone: 0 }), 'run');
+  assert.equal(k.lost, false);
+  assert.equal(beats.length, 1, 'the background renew is on');
+  assert.deepEqual(w.calls, ['take']);
+  assert.match(fs.readFileSync(path.join(stateDir, 'lease'), 'utf8'), /^t=\d{13}\nholder=server\nlive=yes\nours=yes\nleft_min=15\n$/);
+  w.clock += 14 * MIN;
+  assert.equal(k.lost, true, 'a granted answer covers 15 minutes less a 2-minute margin, no more');
+  await beats[0]();
+  assert.equal(k.lost, false, 'the background renew covers a long pass');
+  assert.equal(await k.before({ passesDone: 1 }), 'run');
+  assert.deepEqual(w.calls, ['take', 'renew', 'renew']);
+  assert.ok(lines.every((l) => /^lease: [\w ,.():;-]+$/.test(l)), lines.join('\n'));
+});
+
+test('while the GitHub loop holds it: ready at once and every 5 minutes, take every minute, run once GitHub hands back', async () => {
+  const w = fakeWorker();
+  w.github();
+  const lines = [];
+  // the made-up GitHub loop hands back 7 minutes in (its next pass saw the server ready)
+  const { k } = w.keeper({ say: (s) => lines.push(s), onSleep: (x) => { if (x.clock - T0 >= 7 * MIN && x.holder === 'github') { x.holder = ''; x.expires = x.clock; } } });
+  assert.equal(await k.before({ passesDone: 0 }), 'run');
+  assert.equal(w.calls.filter((c) => c === 'take').length, 8, 'a take each minute, 0 to 7');
+  assert.equal(w.calls.filter((c) => c === 'ready').length, 2, 'ready at 0 and 5 minutes');
+  assert.ok(w.ready > T0, 'the server marked itself ready');
+  assert.equal(k.lost, false);
+  assert.ok(lines.some((l) => l.startsWith('lease: held by the GitHub loop; ready sent')));
+  assert.ok(lines.some((l) => /^lease: held by this server .* after 7 min of waiting$/.test(l)), lines.join('\n'));
+  assert.equal(lines.filter((l) => l.startsWith('lease: held by the GitHub loop')).length, 1, 'one line per state, not one a minute');
+  // a GitHub loop that never hands back: the run ends after the wait (exit 75 in the script), nothing runs
+  const g = fakeWorker();
+  g.github(600);
+  const { k: kg } = g.keeper({});
+  assert.equal(await kg.before({ passesDone: 0 }), 'stop');
+  assert.equal(kg.stop, 'github');
+  assert.equal(g.clock - T0, 60 * MIN);
+});
+
+test('fail closed: an unread lease (no client, the Worker down) never runs a pass; the GitHub loop failing open is not copied', async () => {
+  const none = serverLeaseKeeper({ client: null });
+  assert.equal(await none.before({ passesDone: 0 }), 'stop');
+  assert.equal(none.stop, 'unread');
+  const w = fakeWorker();
+  w.down = true;
+  const { k } = w.keeper({});
+  assert.equal(await k.before({ passesDone: 0 }), 'stop');
+  assert.deepEqual([k.stop, k.lost, w.calls.length], ['unread', true, 61]);
+  // planted fault: the GitHub loop's rule (unread → run as before) is what the server must not do
+  const failOpen = async (kk) => ((await kk.before({})) === 'stop' && kk.stop === 'unread' ? 'run' : 'stop');
+  assert.equal(await failOpen(serverLeaseKeeper({ client: null })), 'run');
+  assert.notEqual(await serverLeaseKeeper({ client: null }).before({}), 'run');
+});
+
+test('the GitHub loop taking it during a pass: not published, the run stops; a renew unread is fine only until the lease runs out', async () => {
+  const w = fakeWorker();
+  const { k, beats } = w.keeper({});
+  await k.before({ passesDone: 0 });
+  // the lease ran out during a stalled pass and the GitHub loop took it; the background renew finds out
+  w.clock += 20 * MIN;
+  w.github();
+  await beats[0]();
+  assert.equal(k.lost, true, 'the publish hook refuses now');
+  assert.equal(await k.before({ passesDone: 1 }), 'stop');
+  assert.equal(k.stop, 'lost');
+  // a Worker hiccup: the renew unread, 10 minutes still left → run; once the time is up → stop
+  const v = fakeWorker();
+  const { k: kv } = v.keeper({});
+  await kv.before({ passesDone: 0 });
+  v.down = true;
+  v.clock += 3 * MIN;
+  assert.equal(await kv.before({ passesDone: 1 }), 'run');
+  v.clock += 10 * MIN;
+  assert.equal(kv.lost, true);
+  assert.equal(await kv.before({ passesDone: 2 }), 'stop');
+  assert.equal(kv.stop, 'unread');
+});
+
+test('a planned stop releases it, so the GitHub loop need not wait for it to run out', async () => {
+  const w = fakeWorker();
+  const stateDir = path.join(tmp('lps-srv-rel-'), 'loop'), lines = [];
+  const { k } = w.keeper({ stateDir, say: (s) => lines.push(s) });
+  await k.before({ passesDone: 0 });
+  assert.equal(await k.release(), true);
+  assert.equal(w.holder, '');
+  assert.equal(k.lost, true);
+  assert.match(fs.readFileSync(path.join(stateDir, 'lease'), 'utf8'), /\nholder=free\nlive=no\nours=no\n/);
+  assert.ok(lines.includes('lease: released: yes'));
+  // releasing what the GitHub loop holds does nothing
+  w.github();
+  assert.equal(await k.release(), false);
+  assert.equal(w.holder, 'github');
+});
+
+test('after each publish the data commit goes to the live mirror (queued, awaited before the next pass); without push, nothing', async () => {
+  const w = fakeWorker();
+  const seen = [], lines = [];
+  const push = async ({ ref, pushed }) => { seen.push(ref); pushed.set('live.json', ref); return { sent: 2, same: 1, older: 0, failed: 0, unread: false }; };
+  const line = (c) => `live mirror: ${c.sent} sent, ${c.same} unchanged, ${c.older} older, ${c.failed} failed`;
+  const { k } = w.keeper({ push, line, say: (s) => lines.push(s) });
+  await k.before({ passesDone: 0 });
+  k.mirror('a'.repeat(40));
+  await k.before({ passesDone: 1 });
+  assert.deepEqual(seen, ['a'.repeat(40)], 'pushed before the next pass');
+  k.mirror(null);
+  await k.end();
+  assert.ok(lines.includes('live mirror: 2 sent, 1 unchanged, 0 older, 0 failed') && lines.includes('live mirror this run: 1 pushes, 2 files sent, 0 failed'), lines.join('\n'));
+  // a push that throws counts as failed and never stops anything
+  const { k: kt } = fakeWorker().keeper({ push: async () => { throw new Error('made up'); }, line, say: (s) => lines.push(s) });
+  await kt.before({ passesDone: 0 });
+  kt.mirror('b'.repeat(40));
+  await kt.end();
+  assert.ok(lines.includes('live mirror: 0 sent, 0 unchanged, 0 older, 1 failed'));
+  // planted fault: no push given → nothing mirrored, no line
+  const n = [];
+  const { k: kn } = fakeWorker().keeper({ say: (s) => n.push(s) });
+  await kn.before({ passesDone: 0 });
+  kn.mirror('c'.repeat(40));
+  await kn.end();
+  assert.ok(!n.some((l) => l.startsWith('live mirror')));
 });
