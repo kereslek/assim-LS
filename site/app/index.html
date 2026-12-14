@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-u0J8pOz52yZ+a85WpsJv4Nx7xkAQn67xzDZOS3Q6Eu4=' 'sha256-5Ft/DDaGiUrTGaAVc79JcoqciY/ViNjFaGWlCagf6kM='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-TolahzGtrr7q8PvhEgfM4oiMzYUBpInz9tE92aprzHg='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -954,10 +954,12 @@ a.ext svg{width:10px;height:10px;flex:none}
 .mgc{display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:0 10px;border:0;background:transparent;color:var(--muted);font:600 11px/1.2 var(--mono);cursor:pointer;position:relative}
 .mgc::before{content:"";position:absolute;inset:7px 0;border:1px solid var(--line2);border-radius:999px;pointer-events:none}
 .mgc .sq{width:9px;height:9px;border-radius:2px;background:var(--c);opacity:.35;flex:none}
-.mgc[aria-pressed="true"],.mgc.self{color:var(--fg)}
-.mgc[aria-pressed="true"]::before,.mgc.self::before{border-color:var(--c)}
-.mgc[aria-pressed="true"] .sq,.mgc.self .sq{opacity:1}
-.mgc.self{cursor:default}
+.mgc[aria-pressed="true"]{color:var(--fg)}
+.mgc[aria-pressed="true"]::before{border-color:var(--c)}
+.mgc[aria-pressed="true"] .sq{opacity:1}
+.mgc,.hs-chip{touch-action:manipulation;-webkit-tap-highlight-color:transparent} /* v0.9.0: a double-tap keeps one alone, never zooms the page */
+.mgfoc{margin:0 0 4px;font:600 11px/1.35 var(--mono);color:var(--muted);letter-spacing:.02em}
+.mgfoc b{color:var(--fg);font-weight:700}
 .mgc .cg{margin-right:0}
 .mgline{margin:2px 0 0;font:500 11px/1.5 var(--mono);color:var(--fg2)}
 .mgline .sq{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:var(--c)}
@@ -2369,7 +2371,7 @@ html.m3d .slp-bf{color:#05261F}
 // v0.7.9: the 3D look's depth layer, run by the page (d3Load) only when 3D shows. It hands back start, stop and mark.
 window.__lps3d = (K) => {
 'use strict';
-const { $, $$, D3, D3_HOSTS, PZ, PZA, S, D, H, clamp, isNum, reduced } = K;
+const { $, $$, D3, D3_HOSTS, PZ, PZA, S, D, H, clamp, isNum, reduced } = K, pxInv = K.pxInv || (() => false); // v0.9.0: the pair's orientation
 // the depth layer: one canvas per bar chart, drawn after the chart's own drawing changes (a redraw, a drag, a new pool)
 const D3_COL = { '#16C784': '#5EE6C8', '#3A4452': '#2E6E6C', '#E8B84A': '#FFB547' }; // the 2D colours as 3D shows them
 const D3_RISE = 600; // ms: the towers rise with the bars (the same curve as the CSS)
@@ -2481,7 +2483,7 @@ function d3Trail(p) {
       const t = last[0] - k * D;
       while (j > 0 && Math.abs(rows[j - 1][0] - t) <= Math.abs(rows[j][0] - t)) j--;
       if (Math.abs(rows[j][0] - t) > 6 * H) break; // before the first row: the floor's rows end there
-      const o = Math.log(rows[j][1] / last[1]);
+      const o = (pxInv(p) ? -1 : 1) * Math.log(rows[j][1] / last[1]); // as the chart shows the price (mirrored when it reads the other way round)
       v.push(Math.abs(o) < 4 ? o : null);
     }
   }
@@ -2692,7 +2694,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.8.9';
+const BUILD = 'v0.9.0';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -3024,6 +3026,8 @@ const isGem = (p, wk = S.win) => p.verified !== false && (gemOf(p, wk) ?? -1) >=
 const poolById = (id) => (S.live && S.live.pools.find((p) => p.id === id)) || null;
 const ageDays = (p) => (isNum(p.createdAt) ? (S.live.t - p.createdAt) / D : null);
 const quoteSym = (p) => (p.t1 && p.t1.sym) || 'the quote token';
+// v0.9.0: a hook only where there is one: older passes (and their backups) wrote the zero address for an unhooked v4 pool
+const hasHook = (p) => !!(p && p.hooks && !/^0x0{40}$/i.test(String(p.hooks)));
 
 function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   const t = [], x = (k, h) => (explain ? termB(k, h) : h);
@@ -3035,7 +3039,7 @@ function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   if (gt.includes('unchecked') && !(slim && p.verified === null)) t.push(x('unchecked', '<span class="tag amber" title="A safety check didn’t run: the gem is capped at 40">UNCHECKED</span>'));
   if (gt.includes('unconfirmed') && !slim) t.push(x('unconfirmed', '<span class="tag amber">UNCONFIRMED</span>'));
   if (gt.includes('one-off') && !slim) t.push(x('oneoff', '<span class="tag amber">ONE-OFF</span>'));
-  if (p.hooks) t.push(x('hook', '<span class="tag amber">HOOK</span>'));
+  if (hasHook(p)) t.push(x('hook', '<span class="tag amber">HOOK</span>'));
   if (p.offMarket && !slim) t.push(x('offmarket', '<span class="tag amber">OFF MARKET</span>'));
   const w = W(p, wk);
   if (w && w.partial) t.push(x('partial', `<span class="tag info">${esc(Math.round(w.days * 10) / 10)} OF ${WIN_DAYS[wk]} D</span>`));
@@ -3153,7 +3157,7 @@ const tokUrl = (t) => { const L = t && t.links; if (!L || typeof L !== 'object')
   return null; };
 const tokLink = (sym, t) => { const u = tokUrl(t); return u ? `<a class="tkl" href="${esc(u[1])}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" data-act="ext" aria-label="${esc(sym + ' on ' + u[0] + ' (opens a new tab)')}" title="${esc(sym + ' on ' + u[0])}">${esc(sym)}</a>` : esc(sym); };
 // the pair's text with each symbol a link to its coin page; the text stays exactly `label` (default the pool's pair)
-const pairLinks = (p, label) => { const txt = String(label == null ? (p && p.pair) || '' : label), parts = txt.split('/'), tk = p ? [p.t0, p.t1] : [];
+const pairLinks = (p, label) => { const txt = String(label == null ? pairTxt(p) : label), parts = txt.split('/'), tk = p ? [p.t0, p.t1] : [];
   if (parts.length !== 2 || !tk[0] || !tk[1]) return esc(txt);
   const is = (s, t) => t && (s === t.sym || s === symN(t.sym));
   return parts.map((s, i) => tokLink(s, is(s, tk[i]) ? tk[i] : is(s, tk[1 - i]) ? tk[1 - i] : null)).join('/'); };
@@ -3161,13 +3165,102 @@ const pairLinks = (p, label) => { const txt = String(label == null ? (p && p.pai
 const setTitleLinks = (el, p, label) => { const h = p ? pairLinks(p, label) : esc(label); el.innerHTML = h;
   if (/<a /.test(h)) el.setAttribute('aria-label', el.textContent); else el.removeAttribute('aria-label'); };
 // the best find's title opens the pair view, so its coin pages sit in its meta line ("coin info" and the links only)
-const tokAbout = (p) => { const l = [p && p.t0, p && p.t1].filter((t) => t && tokUrl(t)).map((t) => tokLink(t.sym, t)); return l.length ? ` · <span class="best-tk">coin info ${l.join(' · ')}</span>` : ''; };
+const tokAbout = (p) => { const l = (p && p.t0 && p.t1 ? [pxBase(p), pxQuote(p)] : [p && p.t0, p && p.t1]).filter((t) => t && tokUrl(t)).map((t) => tokLink(t.sym, t)); return l.length ? ` · <span class="best-tk">coin info ${l.join(' · ')}</span>` : ''; };
 const symN = (s) => { const u = String(s || '').toUpperCase(); return u === 'ETH' ? 'WETH' : u; };
 const pairSyms = (p) => (p.t0 && p.t1 ? [p.t0.sym, p.t1.sym] : String(p.pair || '').split('/'));
 const PAIRS = () => (S.live && S.live.pairs && typeof S.live.pairs === 'object' ? S.live.pairs : null);
 const pairKey = (p) => (PAIRS() && p.pairKey && PAIRS()[p.pairKey] ? p.pairKey : pairSyms(p).map(symN).sort().join('/'));
 const pairPools = (key) => { const pr = PAIRS() && PAIRS()[key]; return pr && Array.isArray(pr.pools) ? pr.pools.map(poolById).filter(Boolean) : S.live.pools.filter((p) => pairKey(p) === key); };
-const pairName = (key) => { const pr = PAIRS() && PAIRS()[key]; if (pr && pr.label) return pr.label; const p = pairPools(key)[0]; return p ? pairSyms(p).map(symN).join('/') : key; };
+const pairName = (key) => { const p = pairPools(key)[0]; if (p && p.t0 && p.t1) { const s = pairSyms(p).map((x) => (String(x).toUpperCase() === 'ETH' ? 'WETH' : String(x))); return pxInv(p) ? s[1] + '/' + s[0] : s.join('/'); } const pr = PAIRS() && PAIRS()[key]; if (pr && pr.label) return pr.label; return p ? pairSyms(p).map(symN).join('/') : key; }; // v0.9.0: in the pair's own orientation
+
+// ---------- v0.9.0 · one price orientation per pair (the owner's "yes", 13 Dec 2026) ----------
+// Every pool of a pair shows its price the same way round, decided once a pass and shared by every pool of the pair (WETH and
+// native ETH are one coin): "QUOTE per BASE" with the number ≥ 1, so the cheaper token is the unit (54,621 LCX per ETH, never
+// 0.0000183 WETH per LCX). It is decided from the pair's reference price, its deepest pool's (by TVL) current price, never
+// pool by pool. Near parity (a reference between 0.5 and 2, or none read) a fixed ranking picks the quote, so it never flips
+// between passes: USD stablecoins first (USDC, USDT, DAI, then any other USD-pegged), then ETH/WETH, then BTC wrappers, then
+// the symbol first in A–Z order. Pool names follow it: BASE/QUOTE, each pool with its own symbols ("ETH/LCX", "WETH/LCX").
+// Display only: ids, stored keys, favourites, links and data keep the on-chain order (price = token1 per token0). A pool shown
+// the other way round reads 1/x, a range [a, b] reads [1/b, 1/a], a log offset o reads −o (its charts mirror, so left is
+// always the lower price shown) and "% from the price" is worked out again from the shown price; an unread price stays "—".
+const ORI = { live: undefined, by: new Map(), pair: new Map() };
+const ORI_USD = ['USDC', 'USDT', 'DAI'];
+const oriKey = (p) => pairSyms(p).map(symN).sort().join('/');
+function oriRank(t, chain) { // lower: more likely the quote (the unit)
+  const s = String((t && t.sym) || '').toUpperCase().replace(/[\s_-]/g, '');
+  if (isStableTok(t, chain) && !/EUR|CHF/.test(s)) { const i = ORI_USD.indexOf(s); return i >= 0 ? i / 10 : 0.5; }
+  if (symN(s) === 'WETH') return 1;
+  if (/BTC/.test(s)) return 2;
+  return 3;
+}
+const oriOk = (x) => isNum(x) && x > 0 && isFinite(x);
+// the quote of a group of pools of one pair (the normalized symbol of the token the price is counted in)
+function oriQuote(ps) {
+  const priced = ps.filter((p) => oriOk(p.price)), on = priced.filter((p) => !p.offMarket);
+  const ref = (on.length ? on : priced).slice().sort((a, b) => (isNum(b.tvlUsd) ? b.tvlUsd : -1) - (isNum(a.tvlUsd) ? a.tvlUsd : -1) || String(a.id).localeCompare(String(b.id)))[0] || null;
+  const q = ref || ps[0];
+  let r = ref ? ref.price : null;
+  if (r == null) { const u0 = q.t0 && q.t0.usd, u1 = q.t1 && q.t1.usd; if (oriOk(u0) && oriOk(u1)) r = u0 / u1; } // no pool price read: the tokens' dollar values
+  if (r != null && (r > 2 || r < 0.5)) return { quote: symN((r > 2 ? q.t1 : q.t0).sym), ref: ref ? ref.id : null, r };
+  const a = oriRank(q.t0, q.chain), b = oriRank(q.t1, q.chain), s0 = symN(q.t0.sym), s1 = symN(q.t1.sym);
+  return { quote: a < b ? s0 : b < a ? s1 : s0.localeCompare(s1) <= 0 ? s0 : s1, ref: ref ? ref.id : null, r, parity: true };
+}
+function oriBuild() { // once a pass (S.live is a new object each pass)
+  ORI.live = S.live; ORI.by = new Map(); ORI.pair = new Map();
+  const groups = new Map();
+  for (const p of (S.live && Array.isArray(S.live.pools) ? S.live.pools : [])) { if (!p || !p.t0 || !p.t1) continue; const k = oriKey(p); (groups.get(k) || groups.set(k, []).get(k)).push(p); }
+  for (const [k, ps] of groups) {
+    const o = oriQuote(ps);
+    ORI.pair.set(k, o);
+    for (const p of ps) { const a = symN(p.t0.sym); ORI.by.set(p.id, a !== symN(p.t1.sym) && a === o.quote); }
+  }
+}
+// true when this pool's price shows the other way round from its on-chain order (token0 per token1)
+const pxInv = (p) => { if (!p || !p.t0 || !p.t1) return false; if (ORI.live !== S.live) oriBuild(); const v = ORI.by.get(p.id); if (v !== undefined) return v; const o = oriQuote([p]); return symN(p.t0.sym) !== symN(p.t1.sym) && symN(p.t0.sym) === o.quote; };
+const dPx = (p, x) => (!isNum(x) || !(x > 0) || !isFinite(x) ? null : pxInv(p) ? 1 / x : x); // a price as shown: unread (or 0) stays null, never 1/0
+const dPrice = (p) => dPx(p, p && p.price);
+const pxBase = (p) => (pxInv(p) ? p.t1 : p.t0), pxQuote = (p) => (pxInv(p) ? p.t0 : p.t1);
+const pxUnit = (p) => (p && p.t0 && p.t1 ? `${pxQuote(p).sym} per ${pxBase(p).sym}` : ''); // plain text ("LCX per ETH"): esc() it into markup
+const pairTxt = (p) => { if (!p) return ''; const raw = String(p.pair || (p.t0 && p.t1 ? p.t0.sym + '/' + p.t1.sym : '')); if (!pxInv(p)) return raw; const s = raw.split('/'); return s.length === 2 ? s[1] + '/' + s[0] : `${p.t1.sym}/${p.t0.sym}`; };
+// the browser tests only: each pool as shown (made-up fixtures), and the rule alone over a list of pool-like objects
+if (window.__lpsHooks) window.__lpsHooks.oriShow = (p) => ({ inv: pxInv(p), name: pairTxt(p), unit: pxUnit(p), px: px(dPrice(p)) });
+if (window.__lpsHooks) window.__lpsHooks.ori = (list) => {
+  if (!list) return S.live ? Object.fromEntries(S.live.pools.map((p) => [p.id, { inv: pxInv(p), name: pairTxt(p), unit: pxUnit(p), px: dPrice(p) }])) : {};
+  const g = new Map(), out = {};
+  for (const p of list) { const k = oriKey(p); (g.get(k) || g.set(k, []).get(k)).push(p); }
+  for (const ps of g.values()) { const o = oriQuote(ps); for (const p of ps) out[p.id] = symN(p.t0.sym) !== symN(p.t1.sym) && symN(p.t0.sym) === o.quote; }
+  return out;
+};
+// a pool's liquidity map as shown: offsets mirrored (o → −o, edges reversed), below and above swapped (the data stays as read)
+const DSH = new WeakMap();
+function dShape(p) {
+  const sh = p && p.shape;
+  if (!sh || typeof sh !== 'object' || !pxInv(p)) return sh;
+  let m = DSH.get(sh);
+  if (m) return m;
+  const neg = (x) => (isNum(x) ? -x : x);
+  m = { ...sh };
+  if (Array.isArray(sh.depth)) m.depth = sh.depth.map((d) => (Array.isArray(d) ? [neg(d[0]), ...d.slice(1)] : d)).reverse();
+  if (Array.isArray(sh.depthEdges)) m.depthEdges = sh.depthEdges.map(neg).reverse();
+  if (Array.isArray(sh.depthSpan) && sh.depthSpan.length === 2) m.depthSpan = [neg(sh.depthSpan[1]), neg(sh.depthSpan[0])];
+  if (Array.isArray(sh.fullRangeSpan) && sh.fullRangeSpan.length === 2) m.fullRangeSpan = [neg(sh.fullRangeSpan[1]), neg(sh.fullRangeSpan[0])];
+  if (sh.beyond && typeof sh.beyond === 'object') m.beyond = { ...sh.beyond, below: sh.beyond.above, above: sh.beyond.below };
+  if (sh.walls && typeof sh.walls === 'object') m.walls = { ...sh.walls, below: neg(sh.walls.above), above: neg(sh.walls.below) };
+  if (isNum(sh.above)) m.above = 1 - sh.above; // the parked value above the price shown is what sat below it on-chain
+  DSH.set(sh, m);
+  return m;
+}
+// a backtest's price series as shown: the price 1/x, the range [1/hi, 1/lo]
+const DSR = new WeakMap();
+function dSeries(p, s) {
+  if (!s || !pxInv(p)) return s;
+  let m = DSR.get(s);
+  if (m) return m;
+  const inv = (a) => (Array.isArray(a) ? a.map((x) => dPx(p, x)) : a);
+  m = { ...s, px: inv(s.px), lo: inv(s.hi), hi: inv(s.lo) };
+  DSR.set(s, m);
+  return m;
+}
 
 // ---------- stablecoin pairs: the one list of USD and EUR stablecoins, and the switch that hides their pairs ----------
 // A token is a stablecoin by its contract address where this list knows it on that chain (checked against CoinGecko's
@@ -3616,7 +3709,7 @@ const APP_TEMPLATE = $('#app').innerHTML, SHEET_HEAD = $('#sheet .sheet-head').i
 // what names a pool (pair names, pool and token addresses): after a sign-out none of it may be left anywhere in the page
 function lockWords(L) {
   const w = new Set();
-  for (const p of (L && L.pools) || []) for (const x of [p.pair, p.id, p.t0 && p.t0.addr, p.t1 && p.t1.addr]) if (typeof x === 'string' && x.length >= 3) w.add(x.toLowerCase());
+  for (const p of (L && L.pools) || []) for (const x of [p.pair, String(p.pair || '').split('/').reverse().join('/'), p.id, p.t0 && p.t0.addr, p.t1 && p.t1.addr]) if (typeof x === 'string' && x.length >= 3) w.add(x.toLowerCase()); // v0.9.0: either order
   return [...w];
 }
 function wipeData(words) {
@@ -3777,7 +3870,7 @@ function renderGlance() {
   $('#ns-body').innerHTML = !fresh.length ? '<span class="big" style="font-size:16px">Nothing new</span><span class="line">No pool reached the gem bar since then.</span>'
     : fresh.slice(0, 3).map((p) => {
       const w = W(p);
-      return `<button type="button" class="ns-row" data-act="detail" data-id="${esc(p.id)}"><span class="ns-main"><span class="pn">${esc(p.pair)}</span><span class="lbl">${metaTxt(p)}${keptStable(p) ? ' · ★ STABLE' : ''} · <span class="nw">since ${dmhm(p.gemFirstAt)}</span></span></span>${gemPill(p)}<span class="apr${w && w.net < 0 ? ' neg' : ''}">${aprPd(w && w.net, { block: true })}</span></button>`;
+      return `<button type="button" class="ns-row" data-act="detail" data-id="${esc(p.id)}"><span class="ns-main"><span class="pn">${esc(pairTxt(p))}</span><span class="lbl">${metaTxt(p)}${keptStable(p) ? ' · ★ STABLE' : ''} · <span class="nw">since ${dmhm(p.gemFirstAt)}</span></span></span>${gemPill(p)}<span class="apr${w && w.net < 0 ? ' neg' : ''}">${aprPd(w && w.net, { block: true })}</span></button>`;
     }).join('') + (fresh.length > 3 ? `<span class="line">and ${fresh.length - 3} more in the table</span>` : '');
   if (nsHid) $('#ns-body').insertAdjacentHTML('beforeend', `<span class="line hidn">${hidTxt(nsHid)}</span>`);
   // scanner
@@ -3801,7 +3894,7 @@ function renderGlance() {
   const bench = $('#bench');
   bench.dataset.id = bp ? bp.id : '';
   bench.disabled = !bp;
-  bench.innerHTML = `<span class="lbl">BENCH ${bp ? esc(bp.pair) : DASH}</span><span class="big${bw && bw.net < 0 ? ' neg' : ''}">${aprPd(bw && bw.net, { sign: true })} net</span>`
+  bench.innerHTML = `<span class="lbl">BENCH ${bp ? esc(pairTxt(bp)) : DASH}</span><span class="big${bw && bw.net < 0 ? ' neg' : ''}">${aprPd(bw && bw.net, { sign: true })} net</span>`
     + `<span class="line">edge ${times(be)}${isNum(be) ? (be >= 1 ? ': fees cover LVR' : ': fees don’t cover LVR') : ''}</span>`
     + `<span class="line">${WIN_WORD[wk]} · fees ${aprPd(bw && bw.feeApr)} · LVR ${aprPd(bw && bw.lvr)}</span>`;
 }
@@ -3903,27 +3996,22 @@ function frLayer(sh) {
 }
 // ---------- the pair's other pools, stacked in the detail's liquidity chart (owner's pick 1A, v0.4.2) ----------
 // Every pool of the same pair (another fee tier, version or chain; the stablecoin switch doesn't hide them here) gets a chip;
-// a tap stacks its bars on this pool's, in its own colour. Each pool's bars are offsets from its own price, turned to this
-// pool's token order, then shared out onto this pool's bar edges by the log width each source bar overlaps (the edges follow
+// a tap stacks its bars on this pool's, in its own colour. Each pool's bars are offsets from its own price, as shown (v0.9.0: the
+// pair's one orientation, so no pool's bars need turning), then shared out onto this pool's bar edges by the log width each source bar overlaps (the edges follow
 // one ladder for every pool, so inside the map that is exact). A source bar that wasn't read makes the bar it touches null.
 const MG_COL = ['#6EA9FF', '#C084FC', '#F472B6', '#FB923C', '#A3E635', '#E8B84A', '#94A3B8'], MG_B9 = 0.09;
-const mgDepth = (q) => ((q.shape && q.shape.depth) || []).filter((d) => Array.isArray(d) && isNum(d[0]) && (isNum(d[1]) || d[1] === null));
+const mgDepth = (q) => (((dShape(q) || {}).depth) || []).filter((d) => Array.isArray(d) && isNum(d[0]) && (isNum(d[1]) || d[1] === null));
 function mgPeers(p) {
   if (!S.live) return [];
   const peers = S.live.pools.filter((q) => q.id !== p.id && samePair(p, q));
   return peers.sort((a, b) => ((a.chain !== p.chain) - (b.chain !== p.chain)) || String(a.chain).localeCompare(String(b.chain)) || ((a.feeTier || 0) - (b.feeTier || 0)) || ((a.v || 0) - (b.v || 0)) || String(a.id).localeCompare(String(b.id)));
 }
-const mgFlip = (p, q) => { const a = pairSyms(p).map(symN), b = pairSyms(q).map(symN); return a[0] !== a[1] && b[0] === a[1] && b[1] === a[0]; };
-function mgSrc(q, flip) { // q's bars and full-range layer, in this pool's token order
+function mgSrc(q) { // q's bars and full-range layer, as shown (the pair's orientation, which this pool shares)
   const all = mgDepth(q);
   if (!all.some((d) => isNum(d[1]))) return null;
-  const e = liqExtent(q.shape, all), by = (q.shape && q.shape.beyond) || {}, f0 = frLayer(q.shape);
-  let bars = e.bars.map((b) => ({ a: b.a, b: b.b, v: b.v })), below = by.below, above = by.above, fr = f0;
-  if (flip) {
-    bars = bars.map((b) => ({ a: -b.b, b: -b.a, v: b.v })).reverse(); [below, above] = [above, below];
-    if (f0) fr = { v: f0.v, a: -f0.b, b: -f0.a, at: (x) => f0.at(-x) };
-  }
-  return { bars, lo: bars[0].a, hi: bars[bars.length - 1].b, below, above, fr };
+  const sh = dShape(q), e = liqExtent(sh, all), by = (sh && sh.beyond) || {}, fr = frLayer(sh);
+  const bars = e.bars.map((b) => ({ a: b.a, b: b.b, v: b.v }));
+  return { bars, lo: bars[0].a, hi: bars[bars.length - 1].b, below: by.below, above: by.above, fr };
 }
 function mgOnto(src, tgt) { // src's value inside each target bar [a, b]; null where any of it wasn't read
   return tgt.map((t) => {
@@ -3951,20 +4039,69 @@ function mgBand(bars, fr) { // a pool's own value within ±9% of its price: its 
 }
 const MGOFF = window.__lpsMgOff === true; // browser tests of the one pool's bars start with the tiers switched off (made-up fixtures)
 const mgOn = (p) => (S.mg && S.mg.for === p.id ? S.mg.on : MGOFF ? [] : mgPeers(p).map((q) => q.id)); // v0.6.0 (the owner): every tier on unless switched off
-function mgToggle(qid, el) {
-  const inWs = !!(el && el.closest && el.closest('#ws')), inBest = !inWs && !!(el && el.closest && el.closest('#best'));
-  const cid = inWs ? 'liq-ws' : inBest ? 'liq-best' : 'liq-detail', p = poolById(flOwner(cid)); // v0.6.0: the workspace's and the best find's charts stack the same way
+// v0.9.0 (the owner's "yes", 13 Dec 2026): "this" pool is a chip like the others, on unless switched off, and at least one pool
+// always stays on (a tap on the last one on keeps it, and says so). Exactly one pool on: the chart is that pool's alone, at
+// its own price (its map, range, labels and hover cards), the view fitted to it afresh; more again: the stack. A double-tap
+// (or double-click) on a chip keeps that pool alone; a second one when it already is brings every pool back.
+const mgSelf = (p) => !(S.mg && S.mg.for === p.id && S.mg.self === false);
+function mgFocus(p, peers) { // the one pool on, or null (none of the pair's other pools, or two or more on)
+  if (!peers || !peers.length) return null;
+  const on = mgOn(p).filter((id) => peers.some((q) => q.id === id));
+  if (mgSelf(p)) return on.length ? null : p;
+  return on.length === 1 ? peers.find((q) => q.id === on[0]) : null;
+}
+const MG_DBL = 400; // ms: a second tap on the same chip within it is a double-tap
+let MGTAP = null; // the last tap on a chip: which, when, and the chips' state before it
+const mgCid = (el) => { const inWs = !!(el && el.closest && el.closest('#ws')), inBest = !inWs && !!(el && el.closest && el.closest('#best')); return inWs ? 'liq-ws' : inBest ? 'liq-best' : 'liq-detail'; };
+function mgRefit(cid) { pzStop(cid); if (S.zoom) delete S.zoom[cid]; if (S.pan) delete S.pan[cid]; } // the default view, at the pool's own price
+function mgRedraw(cid, sel) { // the chart's own view again (its chips, legend, lines), the focus back on the chip pressed
+  if (cid === 'liq-ws') { wsRender(); if (sel) refocus(`#ws ${sel}`); return; }
+  if (cid === 'liq-best') { const k = $('#best .tabs') ? $('#best .tabs').scrollLeft : 0; renderBest(); if ($('#best .tabs')) $('#best .tabs').scrollLeft = k; if (sel) refocus(`#best ${sel}`); return; }
+  renderDetail(); if (sel) refocus(`#sheet-body ${sel}`);
+}
+function mgSay(cid, qid, msg) { // a short note for a tap that changes nothing: read out, and the chip's own tip
+  const box = document.querySelector(`[data-chartbox="${cid}"]`), say = box && box.querySelector('.mgsay'), b = box && [...box.querySelectorAll('[data-act="merge"]')].find((x) => x.dataset.id === qid);
+  if (b) b.title = msg;
+  if (say) { say.textContent = ''; requestAnimationFrame(() => { say.textContent = msg; }); }
+}
+// dbl: null (a tap), 'alone' (a double-click with no taps before it: keep the pool alone), or the chips' state before a
+// double-tap's first tap (keep it alone, or every pool back when it already was alone)
+function mgToggle(qid, el, dbl = null) {
+  const cid = mgCid(el), p = poolById(flOwner(cid)); // v0.6.0: the workspace's and the best find's charts stack the same way
   if (!p) return;
   if (S.fl) flEnd();
-  if (!S.mg || S.mg.for !== p.id) S.mg = { for: p.id, on: mgOn(p).slice() };
-  const i = S.mg.on.indexOf(qid), was = i >= 0;
-  if (was) S.mg.on.splice(i, 1); else S.mg.on.push(qid);
-  mgTween(p.id, cid, qid, was ? 1 : 0, was ? 0 : 1); // the layer shrinks away or grows back in
-  if (inWs) { wsRender(); refocus(`#ws [data-act="merge"][data-id="${qid}"]`); return; }
-  if (inBest) { const k = $('#best .tabs') ? $('#best .tabs').scrollLeft : 0; renderBest(); if ($('#best .tabs')) $('#best .tabs').scrollLeft = k; refocus(`#best [data-act="merge"][data-id="${qid}"]`); return; }
-  renderDetail();
-  refocus(`#sheet-body [data-act="merge"][data-id="${qid}"]`);
+  const peers = mgPeers(p), ids = peers.map((q) => q.id), self = qid === p.id;
+  if (!self && !ids.includes(qid)) return;
+  if (!S.mg || S.mg.for !== p.id) S.mg = { for: p.id, on: mgOn(p).filter((id) => ids.includes(id)), self: mgSelf(p) };
+  const f0 = mgFocus(p, peers), pre = { on: S.mg.on.slice(), self: S.mg.self !== false }, now = performance.now(), last = MGTAP;
+  const same = !!(last && last.cid === cid && last.for === p.id && last.id === qid);
+  const sel = `[data-act="merge"][data-id="${qid}"]`;
+  MGTAP = null;
+  if (dbl === null && same && now - last.t < MG_DBL) dbl = last.pre;
+  if (dbl) {
+    const was = dbl === 'alone' ? null : dbl, alone = !!was && (self ? was.self && !was.on.length : !was.self && was.on.length === 1 && was.on[0] === qid);
+    S.mg = alone ? { for: p.id, on: ids.slice(), self: true } : { for: p.id, on: self ? [] : [qid], self };
+    MGTAP = { cid, for: p.id, id: qid, t: -Infinity, done: now }; // the dblclick that may follow is this double-tap's own
+    if (S.mgT) { cancelAnimationFrame(S.mgT.raf); S.mgT = null; }
+  } else {
+    const was = self ? pre.self : pre.on.includes(qid), n = (pre.self ? 1 : 0) + pre.on.length;
+    MGTAP = { cid, for: p.id, id: qid, t: now, pre, first: same && now - last.t < 2 * MG_DBL ? last.first || last.pre : pre };
+    if (was && n <= 1) { mgSay(cid, qid, 'At least one pool stays on · double-tap a chip to show every pool'); return; }
+    if (self) S.mg.self = !was; else if (was) S.mg.on.splice(S.mg.on.indexOf(qid), 1); else S.mg.on.push(qid);
+    if (!f0 && !mgFocus(p, peers)) mgTween(p.id, cid, qid, was ? 1 : 0, was ? 0 : 1); // in the stack the layer shrinks away or grows back in
+  }
+  const f1 = mgFocus(p, peers);
+  if ((f0 && f0.id) !== (f1 && f1.id)) mgRefit(cid); // into or out of one pool alone the chart jumps: the view fits it afresh
+  mgRedraw(cid, sel);
 }
+// a double-click: its two clicks were a double-tap already; with no clicks before it (or slower than a double-tap), it keeps the pool alone
+document.addEventListener('dblclick', (e) => {
+  const b = e.target.closest && e.target.closest('.mgchips [data-act="merge"]');
+  if (!b) return;
+  const t = MGTAP, cid = mgCid(b), now = performance.now();
+  if (t && t.done && t.cid === cid && t.id === b.dataset.id && now - t.done < 900) return;
+  mgToggle(b.dataset.id, b, t && !t.done && t.cid === cid && t.id === b.dataset.id && now - t.t < 900 ? t.first || t.pre : 'alone');
+});
 // a chip switched off or on: its layer shrinks to the bars under it, or grows back, in 280 ms (at once under reduced motion)
 function mgTween(pid, cid, id, from, to) {
   if (S.mgT) cancelAnimationFrame(S.mgT.raf);
@@ -3984,12 +4121,15 @@ function mgTween(pid, cid, id, from, to) {
 function LTALL(id) { return SOLO || id === 'liq-ws'; } // a map taller than the page's own: its labels follow the bars by percent
 const mgLabel = (q) => `${feeTxt(q.feeTier)} · v${esc(q.v)}`;
 function mgChips(p, peers) { // a row of chips over the chart: this pool, then the pair's other pools (fixed colours by place)
-  const on = mgOn(p);
-  return `<div class="mgchips" role="group" aria-label="The pair's tiers on the chart: tap one to switch it off or on">`
-    + `<span class="mgc self" style="--c:#16C784" title="This pool">${chainMark(p.chain)}<span class="sq"></span>${mgLabel(p)} · this</span>`
-    + peers.map((q, k) => `<button type="button" class="mgc${S.fl && S.fl.for === p.id && S.fl.st.lit[q.id] ? ' fl-on' : ''}" data-act="merge" data-id="${esc(q.id)}" style="--c:${MG_COL[k % MG_COL.length]}" aria-pressed="${on.includes(q.id)}" title="${esc(q.pair)} · ${esc(chainOf(q.chain).name)} · ${feeTxt(q.feeTier)} · v${esc(q.v)}${q.verified === false ? ' · unverified' : ''}: tap to ${on.includes(q.id) ? 'remove it from' : 'stack it on'} the chart">${chainMark(q.chain)}<span class="sq"></span>${mgLabel(q)}</button>`).join('')
+  const on = mgOn(p), self = mgSelf(p), n = (self ? 1 : 0) + peers.filter((q) => on.includes(q.id)).length, foc = mgFocus(p, peers);
+  const tip = (isOn, what) => `${what}: ${isOn && n <= 1 ? 'the only pool on (at least one pool stays on) · double-tap to show every pool' : `tap to ${isOn ? 'take it off' : 'stack it on'} the chart · double-tap to keep it alone`}`;
+  const fl = (id) => (S.fl && S.fl.for === p.id && S.fl.st.lit[id] ? ' fl-on' : '');
+  return `<div class="mgchips" role="group" aria-label="The pair's pools on the chart: tap one to switch it off or on, double-tap to keep it alone; at least one stays on">`
+    + `<button type="button" class="mgc self" data-act="merge" data-id="${esc(p.id)}" style="--c:#16C784" aria-pressed="${self}" title="${esc(tip(self, `This pool · ${chainOf(p.chain).name} · ${feeTxt(p.feeTier)} · v${p.v}`))}">${chainMark(p.chain)}<span class="sq"></span>${mgLabel(p)} · this</button>`
+    + peers.map((q, k) => `<button type="button" class="mgc${fl(q.id)}" data-act="merge" data-id="${esc(q.id)}" style="--c:${MG_COL[k % MG_COL.length]}" aria-pressed="${on.includes(q.id)}" title="${esc(tip(on.includes(q.id), `${pairTxt(q)} · ${chainOf(q.chain).name} · ${feeTxt(q.feeTier)} · v${q.v}${q.verified === false ? ' · unverified' : ''}`))}">${chainMark(q.chain)}<span class="sq"></span>${mgLabel(q)}</button>`).join('')
     + (reduced() ? '' : `<button type="button" class="mgc mgr" data-act="flash" data-id="${esc(p.id)}" aria-label="Replay how the pair's tiers build up on the chart" title="Replay the build-up">▶ replay</button>`)
-    + '</div>';
+    + '<span class="sr mgsay" role="status" aria-live="polite"></span></div>'
+    + (foc && foc !== p ? `<p class="mgfoc" data-mgfoc="${esc(foc.id)}">Showing <b>${mgLabel(foc)} · ${esc(chainOf(foc.chain).name)}</b> alone: its own price, map and range</p>` : '');
 }
 const frScale = (f, k) => (k === 1 ? f : { v: f.v * k, a: f.a, b: f.b, at: (x) => f.at(x) * k });
 const frJoin = (frs) => (!frs.length ? null : frs.length === 1 ? frs[0] : { v: sum(frs.map((f) => f.v)), a: Math.min(...frs.map((f) => f.a)), b: Math.max(...frs.map((f) => f.b)), at: (x) => sum(frs.map((f) => f.at(x))) });
@@ -4033,9 +4173,9 @@ function flAt(t, ids) { // the build-up at t ms: this pool's share of its height
 function cmpOf(p) { // the pair's other pools, and their liquidity near the price against this pool's
   const peers = mgPeers(p);
   if (!peers.length) return null;
-  const all = mgDepth(p), own = all.some((d) => isNum(d[1])) ? mgBand(liqExtent(p.shape, all).bars, frLayer(p.shape)) : null;
+  const all = mgDepth(p), own = all.some((d) => isNum(d[1])) ? mgBand(liqExtent(dShape(p), all).bars, frLayer(dShape(p))) : null;
   let oth = 0, unread = 0;
-  for (const q of peers) { const s = mgSrc(q, false), v = s ? mgBand(s.bars, s.fr) : null; if (isNum(v)) oth += v; else unread++; }
+  for (const q of peers) { const s = mgSrc(q), v = s ? mgBand(s.bars, s.fr) : null; if (isNum(v)) oth += v; else unread++; }
   return { n: peers.length, x: isNum(own) && own > 0 && unread < peers.length ? oth / own : null, ge: unread > 0 };
 }
 const xTxt = (c) => (isNum(c.x) ? (c.ge ? '≥' : '') + (c.x >= 9.95 ? int(Math.round(c.x)) : c.x >= 0.095 ? c.x.toFixed(1) : '<0.1') + '×' : null);
@@ -4059,7 +4199,7 @@ function flPaint() { // this frame: the chart, the chips' light, the banner
   if (!box) return;
   const st = S.fl && S.fl.st;
   pzRedraw(cid);
-  for (const b of box.querySelectorAll('[data-act="merge"]')) {
+  for (const b of box.querySelectorAll('[data-act="merge"]:not(.self)')) {
     const id = b.dataset.id, on = !!(st && st.lit[id] && st.a[id] < 1 - 1e-6), wait = !!(st && !st.lit[id]);
     if (b.classList.contains('fl-on') !== on) b.classList.toggle('fl-on', on);
     if (b.classList.contains('fl-wait') !== wait) b.classList.toggle('fl-wait', wait);
@@ -4071,7 +4211,7 @@ function flPaint() { // this frame: the chart, the chips' light, the banner
   const P = PZ[cid], ml = box.querySelector('.mgline');
   if (P && P.mgParts && ml) { // the ±9% line and the legend count the tiers that have landed (all that are on, at rest)
     const on = st ? new Set(st.landed) : new Set((P.mg || []).map((m) => m.id));
-    ml.innerHTML = mgLineInner(P.mgParts.filter((x) => (x.self ? !st || st.ownIn : on.has(x.id))));
+    ml.innerHTML = mgLineInner(P.mgParts.filter((x) => (x.self ? (st ? st.ownIn : !P.selfOff) : on.has(x.id))));
     for (const s of box.querySelectorAll('[data-mgleg]')) s.hidden = !on.has(s.dataset.mgleg);
   }
   const c = box.querySelector('.cmp[data-ph]');
@@ -4086,11 +4226,17 @@ function flEnd() { // straight to the end state: the chips' own stack, the ghost
 }
 function flStart(id, auto, cid = 'liq-detail') {
   if (auto) { if (FL_SEEN.has(id)) return; FL_SEEN.add(id); }
-  const P = PZ[cid];
-  if (flOwner(cid) !== id || !P || !P.p || P.p.id !== id || !P.every || !P.every.length || reduced() || (auto && NOFLASH)) return;
+  let P = PZ[cid];
+  if (flOwner(cid) !== id || !P || !P.own || P.own.id !== id || reduced() || (auto && NOFLASH)) return;
+  if (P.foc || P.selfOff) { // v0.9.0: one pool alone, or "this" off: the build-up starts from the whole pair, on its stacked view
+    flEnd(); S.mg = { for: id, on: mgPeers(P.own).map((q) => q.id), self: true }; mgRefit(cid); mgRedraw(cid);
+    P = PZ[cid];
+    if (!P || !P.own || P.own.id !== id) return;
+  }
+  if (!P.every || !P.every.length) return;
   flEnd();
   const ids = P.every.slice().sort((x, y) => (isNum(y.v9) ? y.v9 : -1) - (isNum(x.v9) ? x.v9 : -1)).map((m) => m.id), clock = fbClock(), ms = fbMs(ids.length);
-  S.mg = { for: id, on: P.every.map((m) => m.id) }; // it ends with every tier on
+  S.mg = { for: id, on: P.every.map((m) => m.id), self: true }; // it ends with every tier on
   S.fl = { for: id, cid, ids, st: flAt(0, ids), raf: 0 };
   const step = () => {
     const f = S.fl;
@@ -4109,28 +4255,32 @@ function mgLineInner(parts) { // "Within ±9%:" each tier's share of the stack's
   return `Within ±9%: ${parts.map((x) => `<span><i class="sq" style="--c:${x.col}"></i>${chainMark(x.p.chain)}${feeTxt(x.p.feeTier)} v${esc(x.p.v)}${x.self ? ' this' : ''} ${parts.length > 1 ? (known && tot9 > 0 ? pct(x.v9 / tot9) : DASH) : usd(x.v9)}</span>`).join(' · ')}${parts.length > 1 ? ` · <span>total ${usd(tot9)}</span>` : ' · <span>tap a chip to stack another pool</span>'}`;
 }
 function liqChart(p, w, id) {
+  // v0.9.0: the pair's other pools (their chips), and the one pool on when only one is: drawn as itself, at its own price
+  const peers = id === 'liq-detail' || id === 'liq-ws' ? mgPeers(p) : [], foc = mgFocus(p, peers), fp = foc || p, fw = fp === p ? w : W(fp);
+  const selfOn = !!foc || mgSelf(p), sh = dShape(fp), chips = peers.length ? mgChips(p, peers) : '';
   // a null bar is a stretch of the map that wasn't read: hatched, never drawn as 0
-  const all = ((p.shape && p.shape.depth) || []).filter((d) => Array.isArray(d) && isNum(d[0]) && (isNum(d[1]) || d[1] === null));
-  if (!all.some((d) => isNum(d[1]))) { delete PZ[id]; return `<p class="empty" style="margin-top:8px">Liquidity map not read this pass (${DASH}).</p>`; }
-  const ext = liqExtent(p.shape, all), depth = ext.bars.filter((b) => isNum(b.v)), unread = ext.bars.filter((b) => b.v === null);
-  const key = p.id, sp = liqSpans(ext), L = () => liqHalf(sp, zget(id));
-  const fr0 = frLayer(p.shape), peers = id === 'liq-detail' || id === 'liq-ws' ? mgPeers(p) : [], on = mgOn(p);
-  const mg = [], parts = [{ p, col: '#16C784', v9: mgBand(ext.bars, fr0), self: true }], every = [];
-  peers.forEach((q, k) => { // every other pool of the pair onto this pool's bars: the stack (its chip on), the flash, the ghost
-    const src = mgSrc(q, mgFlip(p, q)), col = MG_COL[k % MG_COL.length], m = src ? { id: q.id, col, v: mgOnto(src, ext.bars), fr: src.fr, v9: mgBand(src.bars, src.fr) } : null;
+  const all = ((sh && sh.depth) || []).filter((d) => Array.isArray(d) && isNum(d[0]) && (isNum(d[1]) || d[1] === null));
+  if (!all.some((d) => isNum(d[1]))) { delete PZ[id]; return chips + `<p class="empty" style="margin-top:8px">Liquidity map not read this pass (${DASH}).</p>`; }
+  const ext = liqExtent(sh, all), depth = ext.bars.filter((b) => isNum(b.v)), unread = ext.bars.filter((b) => b.v === null);
+  const key = fp.id, sp = liqSpans(ext), L = () => liqHalf(sp, zget(id));
+  const fr0 = frLayer(sh), on = mgOn(p), ownCol = fp === p ? '#16C784' : MG_COL[peers.indexOf(fp) % MG_COL.length];
+  const mg = [], parts = selfOn ? [{ p: fp, col: ownCol, v9: mgBand(ext.bars, fr0), self: fp === p }] : [], every = [];
+  if (fp === p) peers.forEach((q, k) => { // every other pool of the pair onto this pool's bars: the stack (its chip on), the flash, the ghost
+    const src = mgSrc(q), col = MG_COL[k % MG_COL.length], m = src ? { id: q.id, col, v: mgOnto(src, ext.bars), fr: src.fr, v9: mgBand(src.bars, src.fr) } : null;
     if (m) every.push(m);
-    if (!on.includes(q.id)) return;
+    if (foc || !on.includes(q.id)) return;
     parts.push({ p: q, col, v9: src ? mgBand(src.bars, src.fr) : null });
     if (m) mg.push(m);
   });
-  // the ghost (v0.4.5): the whole pair stacked, bar by bar; unknown (not drawn) where this pool's bar or another's wasn't read
-  const ghost = every.length ? ext.bars.map((b, i) => (isNum(b.v) && every.every((m) => isNum(m.v[i])) ? b.v + sum(every.map((m) => m.v[i])) : null)) : null;
-  const frs = [fr0, ...mg.map((m) => m.fr)].filter(Boolean); // the layers add up: one flat band under the stack
+  // the ghost (v0.4.5): the whole pair stacked, bar by bar; unknown (not drawn) where this pool's bar or another's wasn't read;
+  // v0.9.0: none while one pool shows alone (the chart, its scale included, is that pool's)
+  const ghost = every.length && !foc ? ext.bars.map((b, i) => (isNum(b.v) && every.every((m) => isNum(m.v[i])) ? b.v + sum(every.map((m) => m.v[i])) : null)) : null;
+  const frs = [selfOn ? fr0 : null, ...mg.map((m) => m.fr)].filter(Boolean); // the layers add up: one flat band under the stack
   const fr = frJoin(frs);
   // the centre may move inside the data; the widest view is the whole map, centred on it
   const lim = () => { const l = L(); if (2 * l < ext.hi - ext.lo - 1e-9) return [ext.lo + l, ext.hi - l]; const c = clamp(0, ext.hi - l, ext.lo + l); return [c, c]; };
   const P = PZ[id] = {
-    key, p, w, depth, unread, fr, fr0, mg, every, ghost, ex: ext, sp, kind: 'liq', aria: ['Show lower prices', 'Show higher prices'], hint: '◂ drag ▸ · pinch to zoom',
+    key, p: fp, own: p, foc, selfOff: !selfOn, w: fw, depth, unread, fr, fr0, mg, every, ghost, ex: ext, sp, kind: 'liq', aria: ['Show lower prices', 'Show higher prices'], hint: '◂ drag ▸ · pinch to zoom',
     x: () => panGet(id, key, clamp(0, ...lim())), setX: (v) => panPut(id, key, v), lim, half: L,
     span: () => 2 * L(), unit: (h) => (2 * L()) / Math.max(40, h.clientWidth),
     vw: () => [P.x() - L(), P.x() + L()], ext: () => [ext.lo, ext.hi],
@@ -4142,19 +4292,20 @@ function liqChart(p, w, id) {
     inner: () => liqInner(id),
   };
   pzKeep(id);
-  const r = w && isNum(w.range) ? w.range : null, walls = (p.shape && p.shape.walls) || {};
+  const r = fw && isNum(fw.range) ? fw.range : null, walls = (sh && sh.walls) || {};
   const tot = sum(depth.map((d) => d.v));
-  P.label = `Liquidity by price: ${pct(r != null ? sum(depth.filter((d) => Math.abs(d.o) <= r + 1e-9).map((d) => d.v)) / (p.tvlUsd || tot) : null)} of the pool sits inside the suggested range`;
-  const by = (p.shape && p.shape.beyond) || {}, byTxt = [['below', 'further down'], ['above', 'further up']].filter(([k]) => by[k] !== 0 && by[k] !== undefined).map(([k, t]) => `${usd(by[k])} ${t}`);
+  P.label = `Liquidity by price${fp !== p ? `, ${mgLabel(fp)} alone` : ''}: ${pct(r != null ? sum(depth.filter((d) => Math.abs(d.o) <= r + 1e-9).map((d) => d.v)) / (fp.tvlUsd || tot) : null)} of the pool sits inside the suggested range`;
+  const by = selfOn ? (sh && sh.beyond) || {} : {}, byTxt = [['below', 'further down'], ['above', 'further up']].filter(([k]) => by[k] !== 0 && by[k] !== undefined).map(([k, t]) => `${usd(by[k])} ${t}`);
   let mgl = '';
-  if (peers.length) { // each pool's share of the stack's value within ±9% of the price, and the total
-    P.mgParts = [{ ...parts[0], id: p.id }, ...peers.map((q, k) => { const m = every.find((x) => x.id === q.id); return { p: q, id: q.id, col: MG_COL[k % MG_COL.length], v9: m ? m.v9 : null }; })];
+  if (peers.length) { // each pool's share of the stack's value within ±9% of the price, and the total (one pool alone: its own value)
+    if (fp === p) P.mgParts = [{ p, id: p.id, col: '#16C784', v9: mgBand(ext.bars, fr0), self: true }, ...peers.map((q, k) => { const m = every.find((x) => x.id === q.id); return { p: q, id: q.id, col: MG_COL[k % MG_COL.length], v9: m ? m.v9 : null }; })];
     mgl = `<p class="mgline" data-mgline="${parts.length}">${mgLineInner(parts)}</p>`;
   }
   const mgUnread = mg.some((m) => m.v.some((v) => v === null));
-  return (peers.length ? mgChips(p, peers) : '') + (id === 'liq-detail' || id === 'liq-best' || id === 'liq-ws' ? cmpHtml(p, id, cmpOf(p)) : '') + pzShell(id, 'liq') + mgl
-    + `<div class="legend" style="margin-top:8px">${termB('range', `<span><i class="sw" style="background:#16C784"></i>In the suggested range ${rangeTxt(r)}</span>`)}${w && isNum(w.feeApr) ? `<span class="liq-apr" data-liqapr="${w.feeApr}">In the suggested ${rangeTxt(r)} range: fee APR <b>${pct(w.feeApr)}</b></span>` : ''}${termB('parked', '<span><i class="sw" style="background:#4B5563"></i>Parked, outside it</span>')}`
-    + `${termB('price', '<span><i class="sw" style="background:#E6EDF3;width:2px;height:12px"></i>Price now</span>')}${isNum(walls.below) || isNum(walls.above) ? termB('walls', '<span><i class="sw" style="background:#FAB219;width:2px;height:12px"></i>Wall</span>') : ''}`
+  const wr = selfOn && (isNum(walls.below) || isNum(walls.above));
+  return chips + ((id === 'liq-detail' || id === 'liq-best' || id === 'liq-ws') && !foc ? cmpHtml(p, id, cmpOf(p)) : '') + pzShell(id, 'liq') + mgl // v0.9.0: one pool alone: no competition claimed
+    + `<div class="legend" style="margin-top:8px">${termB('range', `<span><i class="sw" style="background:#16C784"></i>In the suggested range ${rangeTxt(r)}${fp !== p ? ` · ${mgLabel(fp)}` : ''}</span>`)}${fw && isNum(fw.feeApr) ? `<span class="liq-apr" data-liqapr="${fw.feeApr}">In the suggested ${rangeTxt(r)} range: fee APR <b>${pct(fw.feeApr)}</b></span>` : ''}${termB('parked', '<span><i class="sw" style="background:#4B5563"></i>Parked, outside it</span>')}`
+    + `${termB('price', `<span><i class="sw" style="background:#E6EDF3;width:2px;height:12px"></i>Price now${fp !== p ? ` · ${mgLabel(fp)}` : ''}</span>`)}${wr ? termB('walls', '<span><i class="sw" style="background:#FAB219;width:2px;height:12px"></i>Wall</span>') : ''}`
     + (fr ? termB('fullrange', `<span><i class="sw fr"></i>Full range ${usd(fr.v)}</span>`) : '')
     + (ghost ? termB('ghost', `<span><i class="sw gh"></i>Whole pair · ${every.length + 1} pools</span>`) : '')
     + (mg.length ? mg.map((m) => `<span data-mgleg="${esc(m.id)}"><i class="sw" style="background:${m.col}"></i>${mgLabel(poolById(m.id))}</span>`).join('') : '')
@@ -4173,7 +4324,7 @@ function liqInner(id) {
   // coast is running the scale eases towards it, so bars glide instead of jumping as taller ones come into view
   // the stack: chips that are on at full height; while the competition flash plays, the others at its share (0..1)
   const fx = S.fl && S.fl.for === p.id && (S.fl.cid || 'liq-detail') === id ? S.fl.st : null, onIds = new Set((P.mg || []).map((m) => m.id));
-  const tw = S.mgT && S.mgT.for === p.id && S.mgT.cid === id ? S.mgT : null, ownK = fx ? fx.own : 1;
+  const tw = S.mgT && S.mgT.for === p.id && S.mgT.cid === id ? S.mgT : null, ownK = fx ? fx.own : tw && tw.id === p.id ? tw.f : P.selfOff ? 0 : 1; // v0.9.0: "this" off: its bars gone (shrinking away first)
   const mg = (P.every || P.mg || []).map((m) => ({ ...m, f: fx ? fx.a[m.id] || 0 : tw && tw.id === m.id ? tw.f : onIds.has(m.id) ? 1 : 0 })).filter((m) => m.f > 1e-3);
   const fr = frJoin([P.fr0 && ownK > 1e-3 && frScale(P.fr0, ownK), ...mg.map((m) => m.fr && frScale(m.fr, m.f))].filter(Boolean));
   const bars = ext.bars, stk = (i) => (isNum(bars[i].v) ? bars[i].v : 0) + sum(mg.map((m) => (isNum(m.v[i]) ? m.v[i] * m.f : 0)));
@@ -4241,13 +4392,13 @@ function liqInner(id) {
   }
   s += `<path fill="#3A4452" d="${pout}"/><path fill="#16C784" stroke="rgba(22,199,132,.45)" stroke-width="3" vector-effect="non-scaling-stroke" d="${pin}"/>${mgs}`;
   const frTop = band ? base : null;
-  const walls = (p.shape && p.shape.walls) || {};
+  const dsh = dShape(p) || {}, walls = (!P.selfOff && dsh.walls) || {}; // v0.9.0: as shown; "this" off: its own marks go too
   for (const k of ['below', 'above']) if (isNum(walls[k]) && walls[k] >= v0 && walls[k] <= v1) s += `<rect x="${(X(walls[k]) - 0.6).toFixed(1)}" y="0" width="1.2" height="${VH}" fill="#FAB219" opacity="0.7"/>`;
   if (0 >= v0 && 0 <= v1) s += `<rect x="${(X(0) - 0.7).toFixed(1)}" y="0" width="1.4" height="${VH}" fill="#E6EDF3"/>`;
   s += `<rect x="0" y="${VH - 0.6}" width="${VW}" height="0.6" fill="#2B3542"/></svg>`;
   const pctX = (o) => ((X(o) / VW) * 100).toFixed(1) + '%';
   const tot = sum(depth.filter((d) => Math.abs(d.o) <= ext.edge + 1e-9).map((d) => d.v));
-  for (const side of [-1, 1]) { // each side's parked value on the fine bars (±45%), labelled near its middle (held inside the chart)
+  for (const side of P.selfOff ? [] : [-1, 1]) { // each side's parked value on the fine bars (±45%), labelled near its middle (held inside the chart)
     const part = depth.filter((d) => !inR(d.o) && Math.sign(d.o) === side && d.o !== 0 && Math.abs(d.o) <= ext.edge + 1e-9);
     const v = sum(part.map((d) => d.v));
     if (v < tot * 0.05) continue;
@@ -4255,21 +4406,22 @@ function liqInner(id) {
     if (cen < v0 || cen > v1) continue; // that side's middle is off-screen (panned or zoomed in): no label pinned to an edge
     s += `<span class="mlab" style="left:clamp(48px, ${pctX(cen)}, calc(100% - 48px));top:${side < 0 ? 0 : 11}px">${usd(v)} parked</span>`;
   }
-  const lps = p.shape && p.shape.lpsAtPrice, room = w && w.inRangeUsd, px0 = X(0) / VW;
+  const lps = dsh.lpsAtPrice, room = w && w.inRangeUsd, px0 = X(0) / VW;
   // near an edge the pill hangs off the price line towards the middle, so it never leaves the chart
   // v0.5.1: in a window of its own the map is taller (its plot is the box less 40 px, not 116 px): the pill and the
   // full-range label follow the bars there (they floated far above them)
   const yAt = (f, c) => `calc(20px + (100% - 40px) * ${f.toFixed(4)} - ${c}px)`;
-  if (px0 >= 0.04 && px0 <= 0.96) s += `<span class="cpill" style="left:${pctX(0)};top:${LTALL(id) ? `clamp(22px, ${yAt(1 - hin / VH, 24)}, calc(100% - 60px))` : Math.min(96, Math.max(22, Math.round(20 + (1 - hin / VH) * 116 - 24))) + 'px'}${px0 < 0.3 ? ';transform:translateX(-6px)' : px0 > 0.7 ? ';transform:translateX(calc(6px - 100%))' : ''}">${isNum(lps) ? int(lps) + ' LP' + (lps === 1 ? '' : 's') + ' · ' : ''}${usd(room)}</span>`;
+  if (px0 >= 0.04 && px0 <= 0.96 && !P.selfOff) s += `<span class="cpill" style="left:${pctX(0)};top:${LTALL(id) ? `clamp(22px, ${yAt(1 - hin / VH, 24)}, calc(100% - 60px))` : Math.min(96, Math.max(22, Math.round(20 + (1 - hin / VH) * 116 - 24))) + 'px'}${px0 < 0.3 ? ';transform:translateX(-6px)' : px0 > 0.7 ? ';transform:translateX(calc(6px - 100%))' : ''}">${isNum(lps) ? int(lps) + ' LP' + (lps === 1 ? '' : 's') + ' · ' : ''}${usd(room)}</span>`;
   const off = px0 < 0.04 ? -1 : px0 > 0.96 ? 1 : 0;
   for (const t of liqTicks(v0, v1, off)) s += `<span class="tick${t === 0 ? ' now' : ''}" style="left:${pctX(Math.log(1 + t))}">${moveTxt(t)}</span>`;
   if (off) s += `<span class="tick now off ${off < 0 ? 'l">◂ PRICE' : 'r">PRICE ▸'}</span>`;
   // the full-range layer's label sits just above it (liqDeclutter moves or hides it)
   if (frTop != null) s += `<span class="frlab" style="top:${LTALL(id) ? `max(24px, ${yAt(frTop / VH, 15)})` : Math.max(24, Math.round(20 + (frTop / VH) * 116 - 15)) + 'px'}"${LTALL(id) ? ` data-y="max(24px, ${yAt(frTop / VH, 15)})"` : ''}>full range ${usd(fr.v)}</span>`;
   // the beyond buckets: what sits past the last bars, a label at the map's edge (never a bar); a real 0 draws nothing
-  const by = (p.shape && p.shape.beyond) || {};
+  const by = dsh.beyond || {};
   for (const [k, e, dir] of [['below', ext.lo, -1], ['above', ext.hi, 1]]) {
     const v = by[k];
+    if (P.selfOff) continue;
     if (v === 0 || v === undefined || !isFinite(e) || e < v0 || e > v1) continue;
     const f = (e - v0) / (2 * L), out = dir > 0 ? f <= 0.7 : f >= 0.3; // past the edge when there is room, else just inside it
     const pos = (dir > 0) === out ? `left:${(f * 100).toFixed(1)}%` : `right:${((1 - f) * 100).toFixed(1)}%`;
@@ -4359,7 +4511,7 @@ function topTen(wk, raw = false) {
 }
 function tabTags(p) {
   return keptTag(p) + (p.verified === false ? '<span class="tag bad">UNVERIFIED</span>' : p.verified === null ? '<span class="tag amber">NOT CHECKED</span>' : '')
-    + (p.hooks ? '<span class="tag amber">HOOK</span>' : '') + (p.young ? '<span class="tag amber">YOUNG</span>' : '');
+    + (hasHook(p) ? '<span class="tag amber">HOOK</span>' : '') + (p.young ? '<span class="tag amber">YOUNG</span>' : '');
 }
 function xfade(...els) { if (reduced()) return; for (const el of els) if (el) { el.classList.remove('xfade'); void el.offsetWidth; el.classList.add('xfade'); } }
 function setBestSel(id, focus) {
@@ -4388,7 +4540,7 @@ function renderBest() {
   if (!p) p = best;
   if (p && !list.includes(p)) list.unshift(p); // opened from the pair view: it gets a tab of its own
   const tabs = list.length ? `<div class="tabs" role="tablist" aria-label="Top ${list.length} pools, ${WIN_LABEL[wk]}">`
-    + list.map((x, i) => `<button type="button" role="tab" class="tab" data-act="tab" data-id="${esc(x.id)}" aria-selected="${x === p}" tabindex="${x === p || (!p && i === 0) ? 0 : -1}"><span class="tp">${chainMark(x.chain)}<span class="tn">${esc(x.pair)}</span>${tabTags(x)}${aprMini(x, wk)}</span></button>`).join('')
+    + list.map((x, i) => `<button type="button" role="tab" class="tab" data-act="tab" data-id="${esc(x.id)}" aria-selected="${x === p}" tabindex="${x === p || (!p && i === 0) ? 0 : -1}"><span class="tp">${chainMark(x.chain)}<span class="tn">${esc(pairTxt(x))}</span>${tabTags(x)}${aprMini(x, wk)}</span></button>`).join('')
     + '</div>' : '';
   el.classList.toggle('chs', !!p);
   if (p) el.style.setProperty('--cc', chainOf(p.chain).c); else el.style.removeProperty('--cc');
@@ -4409,7 +4561,7 @@ function renderBest() {
   const hidTop = topTen(wk, true).filter(hideStable).length;
   el.innerHTML = `<div class="lbl acc">TOP ${list.length} · ${WIN_LABEL[wk]} · TAP A POOL${hidTop ? `<span class="hidn"> · ${hidTxt(hidTop, true)}</span>` : ''}</div>${tabs}<div class="best-head"><div class="grow">`
     + `<div class="lbl acc">${kick} · ${esc(SHAPE_KICK[p.shape && p.shape.tag] || 'POOL')}</div>`
-    + `<div class="ttl">${chainMark(p.chain)}<h2 id="best-h"><button type="button" class="best-h-btn" data-act="pair" data-key="${esc(pairKey(p))}" title="Every pool of this pair">${esc(p.pair)}</button></h2>${starBtn(p)}</div>`
+    + `<div class="ttl">${chainMark(p.chain)}<h2 id="best-h"><button type="button" class="best-h-btn" data-act="pair" data-key="${esc(pairKey(p))}" title="Every pool of this pair">${esc(pairTxt(p))}</button></h2>${starBtn(p)}</div>`
     + `<div class="lbl best-meta">${metaTerms(p)} · ${term('range', rangeTxt(w.range))}${tokAbout(p)}</div>`
     + `<div class="tags" style="margin-top:6px">${tagsHtml(p, wk, false, true)}</div>${fmLink(p, 'best')}</div>${gwRing(p, wk, ring(p.verified === false ? null : gemOf(p, wk), !isGem(p, wk)))}</div>`
     + `<div class="best-body"><div class="best-l">`
@@ -4608,7 +4760,7 @@ function fullOpen(src, id, pool, btn) {
   fullClose(true);
   const box = document.querySelector(`[data-chartbox="${id}"]`), h = box && (box.querySelector('h3') || box.querySelector('.pane-title .lbl, .lbl'));
   const pp = pool && poolById(pool), name = ((h && h.textContent) || 'Chart').replace(/\s+/g, ' ').trim().split(' · ')[0];
-  const title = (pp ? pp.pair + ' · ' : '') + name;
+  const title = (pp ? pairTxt(pp) + ' · ' : '') + name;
   const ov = document.createElement('div');
   ov.className = 'fullv'; ov.id = 'fullv'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', title + ', full view');
   ov.innerHTML = `<div class="fullv-h"><span class="fullv-t">${esc(title)} · full view</span><button type="button" class="fullv-x" data-act="fullclose" aria-label="Close the full view" title="Close (Esc)">Close</button></div>`
@@ -5229,12 +5381,13 @@ const mvTxt = (o) => { const e = Math.exp(o) - 1, a = Math.abs(e * 100); return 
 function liqTip(id, o) {
   const P = PZ[id], p = P.p, b = P.ex.bars.find((x) => o >= x.a && o < x.b);
   if (!b) return null;
-  const r = P.w && isNum(P.w.range) ? P.w.range : null, tot = p.tvlUsd || sum(P.depth.map((x) => x.v)), u = p.t0 && p.t1 ? ` ${esc(p.t1.sym)} per ${esc(p.t0.sym)}` : '';
-  return { u: (b.a + b.b) / 2, h: `<span class="tt">${px(p.price * Math.exp(b.a))} – ${px(p.price * Math.exp(b.b))}${u}</span>${mvTxt(b.a)} to ${mvTxt(b.b)} from the price`
+  const r = P.w && isNum(P.w.range) ? P.w.range : null, tot = p.tvlUsd || sum(P.depth.map((x) => x.v)), u = pxUnit(p) ? ' ' + esc(pxUnit(p)) : '', p0 = dPrice(p); // v0.9.0: the price as shown (the bars are too)
+  const who = P.own && P.own !== p ? `${mgLabel(p)} · ` : ''; // one other pool alone: named
+  return { u: (b.a + b.b) / 2, h: `<span class="tt">${who}${isNum(p0) ? px(p0 * Math.exp(b.a)) : DASH} – ${isNum(p0) ? px(p0 * Math.exp(b.b)) : DASH}${u}</span>${mvTxt(b.a)} to ${mvTxt(b.b)} from the price`
     + (isNum(b.v) ? `<br>liquidity <b>${usd(b.v)}</b> · <b>${pct(tot > 0 ? b.v / tot : null)}</b> of the pool · ${r != null && Math.abs(b.o) <= r + 1e-9 ? 'in the suggested range' : 'parked outside the range'}` : `<br>liquidity ${DASH} (not read)`) };
 }
 function rpTip(row, u, cut, kind) {
-  const s = row.b.series, n = s.t.length - 1, i = clamp(Math.round(u), 0, n), when = `${dayHM(s.t[i])} · day ${((s.t[i] - s.t[0]) / D).toFixed(1)}`;
+  const s = dSeries(row.p, row.b.series), n = s.t.length - 1, i = clamp(Math.round(u), 0, n), when = `${dayHM(s.t[i])} · day ${((s.t[i] - s.t[0]) / D).toFixed(1)}`;
   if (i > cut) return { u: i, h: `<span class="tt">${when}</span><span class="q">not played yet: drag the scrubber or press play</span>` };
   if (kind === 'px') {
     const k = Math.max(0, i - 1), lo = s.lo[k], hi = s.hi[k], x = s.px[i], inr = isNum(x) && isNum(lo) && isNum(hi) ? x >= lo && x <= hi : null;
@@ -5278,8 +5431,8 @@ function isolate() {
   if (PZ[SOLO] && PZ[SOLO].kind === 'liq') liqDeclutter(SOLO); // its labels, for the taller map
   if (FULL && parent !== window) parent.postMessage('lps-full-ready', location.origin); // the full view shows it now
   const pool = SOLO_POOL && poolById(SOLO_POOL);
-  if (!box.querySelector('.solo-cap')) box.insertAdjacentHTML('afterbegin', `<div class="solo-cap"><span class="lbl">${pool ? esc(pool.pair) + ' · ' : ''}${WIN_LABEL[S.win]} · opened from the dashboard</span><button type="button" class="btn solo-x" data-act="soloclose" aria-label="Close this chart and go to the dashboard" title="Close">Close</button></div>`);
-  document.title = (pool ? pool.pair + ' · ' : '') + 'chart · LP Shape Scanner';
+  if (!box.querySelector('.solo-cap')) box.insertAdjacentHTML('afterbegin', `<div class="solo-cap"><span class="lbl">${pool ? esc(pairTxt(pool)) + ' · ' : ''}${WIN_LABEL[S.win]} · opened from the dashboard</span><button type="button" class="btn solo-x" data-act="soloclose" aria-label="Close this chart and go to the dashboard" title="Close">Close</button></div>`);
+  document.title = (pool ? pairTxt(pool) + ' · ' : '') + 'chart · LP Shape Scanner';
 }
 
 // a link to a chart that is no longer in the data (the pool left the scan): it says so, with a way to the dashboard
@@ -5301,10 +5454,10 @@ function soloClose() {
 
 // ---------- next best ----------
 function shapeSpark(p, w) {
-  const depth = ((p.shape && p.shape.depth) || []).filter((d) => isNum(d[0]) && isNum(d[1]) && Math.abs(d[0]) <= LIQ_L + 1e-9);
+  const sh = dShape(p) || {}, depth = (sh.depth || []).filter((d) => isNum(d[0]) && isNum(d[1]) && Math.abs(d[0]) <= LIQ_L + 1e-9);
   if (!depth.length) return '<svg width="72" height="22" viewBox="0 0 96 24" aria-hidden="true"><rect x="0" y="23" width="96" height="1" fill="#2B3542"/></svg>';
   const r = w && isNum(w.range) ? w.range : null, max = Math.max(1, ...depth.map((d) => d[1]));
-  const st = p.shape.depthStep && isNum(p.shape.depthStep.fine) ? p.shape.depthStep.fine : 0.02, bw = Math.max(1, (93 * st) / (2 * LIQ_L) - 0.4);
+  const st = sh.depthStep && isNum(sh.depthStep.fine) ? sh.depthStep.fine : 0.02, bw = Math.max(1, (93 * st) / (2 * LIQ_L) - 0.4);
   let pin = '', pout = '';
   for (const [o, v] of depth) {
     const h = Math.max(1, (v / max) * 22), x = 1.5 + ((o + LIQ_L) / (2 * LIQ_L)) * 93 - bw / 2;
@@ -5321,7 +5474,7 @@ function renderNext() {
   const watch = ranked.filter((p) => !isGem(p, wk)).length;
   const rows = ranked.map((p) => {
     const w = W(p, wk);
-    return `<div class="nb-row chs" style="${chainCol(p.chain)}" role="button" tabindex="0" data-act="detail" data-id="${esc(p.id)}">${shapeSpark(p, w)}<span class="nb-main"><span class="pn">${esc(p.pair)}</span>`
+    return `<div class="nb-row chs" style="${chainCol(p.chain)}" role="button" tabindex="0" data-act="detail" data-id="${esc(p.id)}">${shapeSpark(p, w)}<span class="nb-main"><span class="pn">${esc(pairTxt(p))}</span>`
       + `<span class="nb-meta"><span class="lbl">${chainMark(p.chain)}${metaTxt(p)}</span>${tagsHtml(p, wk)}</span></span>${feeMini(p)}${gemPill(p, wk)}<span class="apr${w && w.net < 0 ? ' neg' : ''}">${aprBadge(p, wk, aprPd(w && w.net, { block: true }))}</span></div>`;
   }).join('');
   $('#next').innerHTML = `<div class="sec-head"><h2 id="next-h">Next best</h2><span class="sub" style="margin:0">${int(gems)} gem${gems === 1 ? '' : 's'} ≥ ${gemAt()} · ${int(watch)} on watch · ${WIN_WORD[wk]} net at ${usdFull(ticketUsd())}${hid ? `<span class="hidn"> · ${hidTxt(hid)}</span>` : ''}</span></div>`
@@ -5362,8 +5515,8 @@ function dlLines(k, p, L) {
 function dlCard(k, p, L, i) {
   const [extra, ...rest] = dlLines(k, p, L), w = W(p), net = w ? w.net : null;
   const meta = `${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}${extra ? ' · ' + extra : ''}${keptStable(p) ? ` · <b class="stkm" title="${KEPT_T}">★ STABLE</b>` : ''}`;
-  return `<div class="dcw chs${p.verified === false ? ' uv' : ''}" style="--i:${i};${chainCol(p.chain)}"><button type="button" class="mc dc chs${p.verified === false ? ' uv' : ''}" data-act="detail" data-id="${esc(p.id)}" style="${chainCol(p.chain)}" aria-label="Open ${esc(p.pair)}">`
-    + `<span class="n">${esc(p.pair)}</span><span class="m">${meta}</span>${rest.join('')}`
+  return `<div class="dcw chs${p.verified === false ? ' uv' : ''}" style="--i:${i};${chainCol(p.chain)}"><button type="button" class="mc dc chs${p.verified === false ? ' uv' : ''}" data-act="detail" data-id="${esc(p.id)}" style="${chainCol(p.chain)}" aria-label="Open ${esc(pairTxt(p))}">`
+    + `<span class="n">${esc(pairTxt(p))}</span><span class="m">${meta}</span>${rest.join('')}`
     + `<span class="nt${isNum(net) && net < 0 ? ' neg' : ''}"><span class="ntk">${WIN_LABEL[S.win] || ''} net </span>${aprBadge(p, S.win)}</span></button>${histBtn(p, { list: 'disc-' + k })}</div>`; // v0.6.0: its History under it, in the same frame
 }
 function renderDisc() {
@@ -5393,7 +5546,7 @@ function renderDisc() {
 // ---------- all pools ----------
 // fewer, better columns: on a phone the pool, its gem, its net APR and why it stands out show without a sideways scroll
 const COLS = [
-  { k: 'pair', h: 'Pool', v: (p) => String(p.pair || '').toLowerCase() },
+  { k: 'pair', h: 'Pool', v: (p) => String(pairTxt(p) || '').toLowerCase() },
   { k: 'gem', h: 'Gem', t: 'Gem now, 0–100: 60 or more is a gem', v: (p, w) => (p.verified === false ? null : w && w.gem ? w.gem.total : null) },
   { k: 'net', h: 'Net APR', t: 'Yearly return at the ticket after LVR, re-centre swaps and gas', v: (p, w) => w && w.net, f: (x) => aprPd(x, { block: true }) },
   { k: 'why', h: 'Why', t: 'Why it stands out: tap the icons', v: (p, w) => whyKeys(p, w).length || null },
@@ -5408,7 +5561,7 @@ const COLS = [
 ];
 // a search matches the pair as shown, the pair with native ETH read as WETH, or the start of a pool id
 function qMatch(p, q) {
-  if (String(p.pair || '').toLowerCase().includes(q) || symsN(p).join('/').toLowerCase().includes(q)) return true;
+  if (String(p.pair || '').toLowerCase().includes(q) || symsN(p).join('/').toLowerCase().includes(q) || String(p.pair || '').split('/').reverse().join('/').toLowerCase().includes(q) || symsN(p).slice().reverse().join('/').toLowerCase().includes(q)) return true; // v0.9.0: either order (the name as shown is one of them)
   return q.length >= 5 && /^0x[0-9a-f]+$/.test(q) && String(p.id).toLowerCase().startsWith(q);
 }
 function filtered() {
@@ -5449,7 +5602,7 @@ function renderTable() {
   }).join('') + '</tr>';
   const fresh = vis.filter(isNew).length;
   $('#all-tbl tbody').innerHTML = shown.map(({ p, w }) => `<tr class="row" data-act="detail" data-id="${esc(p.id)}" tabindex="0">`
-    + `<td class="pool chs" style="${chainCol(p.chain)}"><div class="pcell">${starBtn(p)}<div class="pcm"><span class="pn2" title="${esc(p.pair)}">${isNew(p) ? '<i class="newdot" role="img" aria-label="New since your last visit" title="New since your last visit"></i>' : ''}${qHi(p.pair)}</span><span class="pm">${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}</span><span class="tags">${tagsHtml(p, wk, true)}</span>${histBtn(p, { list: 'all', cls: 'sm pch' })}</div></div></td>`
+    + `<td class="pool chs" style="${chainCol(p.chain)}"><div class="pcell">${starBtn(p)}<div class="pcm"><span class="pn2" title="${esc(pairTxt(p))}">${isNew(p) ? '<i class="newdot" role="img" aria-label="New since your last visit" title="New since your last visit"></i>' : ''}${qHi(pairTxt(p))}</span><span class="pm">${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}</span><span class="tags">${tagsHtml(p, wk, true)}</span>${histBtn(p, { list: 'all', cls: 'sm pch' })}</div></div></td>`
     + `<td>${gemPill(p, wk)}</td>`
     + COLS.slice(2).map((c) => { if (c.k === 'why') return `<td class="why">${whyCell(p, w)}</td>`; if (c.k === 'fees') return `<td class="fees">${feeMini(p)}</td>`; const v = c.v(p, w); return `<td${c.k === 'net' && isNum(v) && v < 0 ? ' class="neg"' : ''}>${c.k === 'net' ? aprBadge(p, S.win, c.f(v), v) : c.f(v)}</td>`; }).join('') + '</tr>').join('')
     || `<tr><td colspan="${COLS.length}" style="position:static;white-space:normal;padding:14px">No pool matches these filters.</td></tr>`;
@@ -5539,7 +5692,7 @@ function verdict(b) {
   if (a <= 10) return '<span class="verdict ok">✓ matches forecast</span>';
   return `<span class="verdict ${a > 20 ? 'bad' : 'off'}">${d < 0 ? '▼' : '▲'} off by ${a.toFixed(0)} pts</span>`;
 }
-const base = (p, id) => (p ? String(p.pair).split('/')[0] : String(id).slice(0, 8));
+const base = (p, id) => (p && p.t0 && p.t1 ? (oriRank(p.t1, p.chain) > oriRank(p.t0, p.chain) ? p.t1 : p.t0).sym : p ? String(p.pair).split('/')[0] : String(id).slice(0, 8)); // v0.9.0: the pool's own token (not its ETH or stablecoin), whichever way round it is shown
 const short = (s) => (s.length > 10 ? s.slice(0, 9) + '…' : s);
 const tkTxt = (v) => (Math.abs(v) >= 1000 ? +(v / 1000).toPrecision(3) + 'k' : String(v)); // a scatter tick: 1.5k, -10k
 function renderBt() {
@@ -5572,10 +5725,10 @@ function renderBt() {
     + `<div class="kpi"><span class="v acc">${within} / ${withF.length}</span><span class="d">pools within ±10 pts of the forecast</span></div>`
     + `<div class="kpi"><span class="v">${pts(med).replace('+', '')}</span><span class="d">median miss</span></div>`
     + `<div class="kpi"><span class="v">${pts(bias)}</span><span class="d">average bias (backtest − forecast)${isNum(bias) ? (bias < -0.02 ? ': the scanner runs optimistic' : bias > 0.02 ? ': the scanner runs cautious' : '') : ''}</span></div>`
-    + `<div class="kpi"><span class="v${worst ? ' neg' : ''}">${worst ? pts(Math.abs(worst.b.net - worst.b.forecastNet)).replace('+', '') : DASH}</span><span class="d">biggest miss${worst ? ': ' + esc(worst.p ? worst.p.pair : worst.id) : ''}</span></div></div></div>`
+    + `<div class="kpi"><span class="v${worst ? ' neg' : ''}">${worst ? pts(Math.abs(worst.b.net - worst.b.forecastNet)).replace('+', '') : DASH}</span><span class="d">biggest miss${worst ? ': ' + esc(worst.p ? pairTxt(worst.p) : worst.id) : ''}</span></div></div></div>`
     + `<div class="tbl-box"><table><thead><tr><th><span class="lbl" style="display:block;padding:6px 8px">Pool</span></th><th><span class="lbl" style="display:block;padding:6px 8px">Net APR<br>forecast → test</span></th><th style="text-align:left"><span class="lbl" style="display:block;padding:6px 8px">Verdict</span></th>`
     + `<th style="text-align:center"><span class="lbl" style="display:block;padding:6px 8px">Cum. net<br>${WIN_LABEL[S.win]}</span></th><th><span class="lbl" style="display:block;padding:6px 8px">Re-<br>ranges</span></th><th><span class="lbl" style="display:block;padding:6px 8px">In<br>range</span></th><th><span class="lbl" style="display:block;padding:6px 8px">Gem</span></th></tr></thead><tbody>`
-    + rows.map((r) => `<tr class="row${r.bench ? ' bench' : ''}${r.id === S.replay ? ' sel' : ''}" data-act="bt-row" data-id="${esc(r.id)}" tabindex="0"><td><span class="pn2">${esc(r.p ? r.p.pair : r.id)}</span><span class="pm">${r.p ? metaTxt(r.p) : DASH}${r.bench ? ' · benchmark' : ''}${keptStable(r.p) ? ' · ★ STABLE' : ''}${r.b.partial ? ' · ' + (+r.b.days.toFixed(1)) + ' d' : ''}</span></td>`
+    + rows.map((r) => `<tr class="row${r.bench ? ' bench' : ''}${r.id === S.replay ? ' sel' : ''}" data-act="bt-row" data-id="${esc(r.id)}" tabindex="0"><td><span class="pn2">${esc(r.p ? pairTxt(r.p) : r.id)}</span><span class="pm">${r.p ? metaTxt(r.p) : DASH}${r.bench ? ' · benchmark' : ''}${keptStable(r.p) ? ' · ★ STABLE' : ''}${r.b.partial ? ' · ' + (+r.b.days.toFixed(1)) + ' d' : ''}</span></td>`
       + `<td><span class="muted">${aprPd(r.b.forecastNet)}</span> → <b class="${r.b.net < 0 ? 'neg' : ''}">${aprPd(r.b.net, { block: true })}</b></td><td style="text-align:left">${verdict(r.b)}</td>`
       + `<td>${spark(r.b.series.net, 74, 22, r.b.series.t, r.id)}</td><td>${int(r.b.reranges)}</td><td>${pct(r.b.tir, { dp: 0 })}</td><td>${r.p ? gemPill(r.p) : DASH}</td></tr>`).join('')
     + `</tbody></table></div><p class="caption">Tap a row to open its replay. Sorted by backtest; the benchmark stays last.<span class="swipe"> Swipe the table for more columns.</span></p></div>`;
@@ -5634,9 +5787,9 @@ function drawScatter(rows) {
       const o = best.o, q = o.r.p;
       // v0.7.5: dots on (almost) the same spot carry one label at most: the note names the others too
       const gap = (e) => Math.hypot((m.X(e.x) - m.X(o.x)) * k, (m.Y(e.y) - m.Y(o.y)) * k);
-      const also = pts2.filter((e) => e !== o && gap(e) <= 6).sort((a, b) => gap(a) - gap(b)).map((e) => esc(e.r.p ? e.r.p.pair : e.r.id));
+      const also = pts2.filter((e) => e !== o && gap(e) <= 6).sort((a, b) => gap(a) - gap(b)).map((e) => esc(e.r.p ? pairTxt(e.r.p) : e.r.id));
       const alsoH = also.length ? `<span class="also">also here: ${also.slice(0, 8).join(', ')}${also.length > 8 ? ' +' + (also.length - 8) + ' more' : ''}</span>` : '';
-      return { x: best.x, y: best.y, h: `<span class="tt">${esc(q ? q.pair : o.r.id)}${q ? ' · ' + feeTxt(q.feeTier) + ' · ' + chainShort(q.chain) : ''}${o.r.bench ? ' · benchmark' : ''}</span>forecast <b>${aprPd(o.r.b.forecastNet)}</b> · backtest <b>${aprPd(o.r.b.net)}</b> · miss <b>${pts(o.r.b.net - o.r.b.forecastNet)}</b>${alsoH}` };
+      return { x: best.x, y: best.y, h: `<span class="tt">${esc(q ? pairTxt(q) : o.r.id)}${q ? ' · ' + feeTxt(q.feeTier) + ' · ' + chainShort(q.chain) : ''}${o.r.bench ? ' · benchmark' : ''}</span>forecast <b>${aprPd(o.r.b.forecastNet)}</b> · backtest <b>${aprPd(o.r.b.net)}</b> · miss <b>${pts(o.r.b.net - o.r.b.forecastNet)}</b>${alsoH}` };
     },
     inner: () => {
       const zoomed = zget('scatter') > 1e-6;
@@ -5730,14 +5883,14 @@ function putHtml(id, html, outer) {
 function recentres(s) { const out = []; for (let i = 1; i < s.lo.length; i++) if (isNum(s.lo[i]) && isNum(s.lo[i - 1]) && s.lo[i] !== s.lo[i - 1]) out.push(i); return out; }
 function renderReplay(row) {
   hlFor(row);
-  const b = row.b, s = b.series, n = s.t.length - 1, p = row.p;
+  const b = row.b, p = row.p, s = dSeries(p, b.series), n = s.t.length - 1; // v0.9.0: the price as shown
   const cut = Math.max(1, Math.min(n, S.cut == null ? n : S.cut));
   const sc = $('#rp-scrub');
   sc.max = String(n); sc.min = '1';
   if (+sc.value !== cut) sc.value = String(cut);
-  $('#rp-h').textContent = 'Replay · ' + (p ? p.pair : row.id);
+  $('#rp-h').textContent = 'Replay · ' + (p ? pairTxt(p) : row.id);
   $('#rp-ctx').textContent = `${p ? metaTxt(p).replace(/<[^>]*>/g, '') : DASH} · ${dm(s.t[0])} → ${dm(s.t[n])} · range ${rangeTxt(b.range)} · re-centre ${TRIG[b.trigger] ? TRIG[b.trigger].toLowerCase() : esc(b.trigger || DASH)}`;
-  $('#rp-pl').textContent = `Price · ${p ? p.t1.sym + ' per ' + p.t0.sym : 'token1 per token0'} · log scale`;
+  $('#rp-pl').textContent = `Price · ${p ? pxUnit(p) : 'token1 per token0'} · log scale`;
   const span = s.t[n] - s.t[0], days = (s.t[cut] - s.t[0]) / D;
   const ticket = btTicket(b);
   const net = s.net[cut];
@@ -5797,7 +5950,7 @@ function svgEnds(X, a, b, n, top, bottom) {
   return g;
 }
 function rpPrice(row, P, Wd, ML, MR, cut, re, span) {
-  const s = row.b.series, n = s.t.length - 1, pw = Wd - ML - MR, [a, b] = P.vw(), X = (i) => ML + ((i - a) / (b - a)) * pw;
+  const s = dSeries(row.p, row.b.series), n = s.t.length - 1, pw = Wd - ML - MR, [a, b] = P.vw(), X = (i) => ML + ((i - a) / (b - a)) * pw;
   const H1 = Math.round(180 * TALL), T1 = 20, B1 = 20, ph = H1 - T1 - B1;
   const [j0, j1] = inView(a, b, n), k1 = Math.min(cut, j1); // in view, drawn up to the scrubber
   const pos = (v) => isNum(v) && v > 0;
@@ -5876,7 +6029,7 @@ function renderLab(row) {
   S.labRow = row;
   const strats = (Array.isArray(b.strategies) ? b.strategies : []).filter((x) => x && Array.isArray(x.series));
   const order = strats.slice().sort((a, c) => (c.netUsd ?? -Infinity) - (a.netUsd ?? -Infinity));
-  const name = p ? p.pair : row.id;
+  const name = p ? pairTxt(p) : row.id;
   let h = `<div class="sub-head"><div><h3 id="lab-h">Strategy lab · ${esc(name)}</h3><div class="lbl" style="margin-top:3px">${p ? metaTxt(p) : DASH} · ${dm(b.series.t[0])} → ${dm(b.series.t[n])}${notOwner() ? '' : ' · ' + usdFull(btTicket()) + ' each'}${row.id === S.replay ? '' : ' · tap a row above for another pool'}</div></div></div>`;
   h += `<div class="lab"><div class="pane lab-chart chartbox" data-chartbox="lab"><div class="pane-title"><span class="lbl">Cumulative net $ vs holding, by strategy</span>${ztools('lab', row.id)}</div><div class="chart" id="lab-lines"></div></div>`;
   if (hl.lab && !strats.some((x) => x.id === hl.lab)) hl.lab = null;
@@ -6065,7 +6218,7 @@ function renderPair() {
   const name = pairName(S.pair);
   $('#sheet-kicker').textContent = `PAIR VIEW · ${WIN_LABEL[wk]}`;
   { const b = $('#sheet-pair'), bp = S.backTo && poolById(S.backTo);
-    if (bp) { b.hidden = false; b.dataset.act = 'pair-back'; b.textContent = `‹ Back to ${bp.pair} ${feeTxt(bp.feeTier)}`; } else b.hidden = true; }
+    if (bp) { b.hidden = false; b.dataset.act = 'pair-back'; b.textContent = `‹ Back to ${pairTxt(bp)} ${feeTxt(bp.feeTier)}`; } else b.hidden = true; }
   $('#sheet-star').innerHTML = ''; renderSim(null);
   $('#sheet-ws').hidden = true; // v0.6.0: the pair's History (every tier combined) in the header, and each pool's in its row
   { const b = $('#sheet-hist'), q = pools[0] || every[0]; b.hidden = !q; if (q) { b.dataset.id = q.id; b.setAttribute('aria-label', `History of ${name}: every tier combined`); } }
@@ -6355,7 +6508,7 @@ function feeChart(p, id) {
   }
   const tot = (sl) => { let v = 0, k = 0, un = 0; for (const x of sl.x) { if (!x) continue; if (isNum(x.v)) { v += x.v; k++; } else un++; } return { v: un ? null : v, part: v, k, un }; };
   const valOf = (sl) => (mode === 'pair' ? tot(sl).v : sl.x[0] ? sl.x[0].v : null); // what the median and the ×median read
-  const ttl = `${esc(p.pair)} · ${fcName(p)} · ${mode === 'this' ? 'this pool' : mode === 'tiers' ? `each tier (${pools.length} pools)` : `whole pair (${pools.length} pools combined)`}`;
+  const ttl = `${esc(pairTxt(p))} · ${fcName(p)} · ${mode === 'this' ? 'this pool' : mode === 'tiers' ? `each tier (${pools.length} pools)` : `whole pair (${pools.length} pools combined)`}`;
   const yp = !hr && pools[0] && pools[0].q.id === p.id ? pools[0].f.yp : null;
   const head = `LP fees per ${word}`;
   if (!slots.length || !slots.some((sl) => sl.x.some((x) => x && isNum(x.v)))) { delete PZ[id]; return `<div class="dsec fc" data-fc="${id}"><span class="lbl">${head} · ${ttl}</span><p class="sub">${DASH} not read</p></div>`; }
@@ -6489,16 +6642,16 @@ function renderDetail() {
   const parts = gem && p.verified !== false ? gemPartsList(gem)
     .map(([n2, v, mx]) => `<span>${n2}</span><span class="track"><i style="width:${isNum(v) ? Math.max(0, Math.min(100, (v / mx) * 100)).toFixed(0) : 0}%"></i></span><span class="mono">${isNum(v) ? v : DASH}/${mx}</span>`).join('') : '';
   const hist = S.hist && S.hist.pools && S.hist.pools[p.id];
-  const s2 = p.shape || {};
+  const s2 = dShape(p) || {}; // v0.9.0: as shown (above and below follow the price shown)
   const tok = (t) => (t ? `${esc(t.sym)} · ${isNum(t.usd) ? '$' + px(t.usd) : DASH} · ${addrLink(p.chain, t.addr, 'token', 'Token ' + t.sym)}` : DASH);
   const FACT_TERM = { 'Fee check': 'feecheck', 'Fee tier': 'fee', 'LPs keep': 'lpkeeps', Hook: 'hook', 'TVL · map · aggregator': 'tvl', 'Vs market': 'vsmarket', Shape: 'shape', 'LPs at the price': 'lpsat', Walls: 'walls' };
   const facts = [
     ['Pool id', poolLinks(p)], ['Fee check', p.verified === true ? 'swaps match the fee counters' : p.verified === false ? 'unverified: never a gem' : 'not checked yet'],
-    ['Fee tier', feeTxt(p.feeTier) + (p.dynamicFee ? ' · dynamic' : '')], ['LPs keep', pct(p.lpKeeps)], ['Hook', p.hooks ? addrLink(p.chain, p.hooks, 'address', 'Hook contract') : 'none'],
+    ['Fee tier', feeTxt(p.feeTier) + (p.dynamicFee ? ' · dynamic' : '')], ['LPs keep', pct(p.lpKeeps)], ['Hook', hasHook(p) ? addrLink(p.chain, p.hooks, 'address', 'Hook contract') : 'none'],
     ['Created', isNum(p.createdAt) ? dm(p.createdAt) + ' ' + new Date(p.createdAt).getUTCFullYear() + ' · ' + Math.round(ageDays(p)) + ' d old' : DASH],
     ['Pair age', isNum(p.pairAgeDays) ? int(p.pairAgeDays) + ' d' : DASH], ['First seen', full(p.firstSeen)],
     ['TVL · map · aggregator', `${usd(p.tvlUsd)} · ${usd(p.mapUsd)} · ${usd(p.aggUsd)}`],
-    ['Price', `${px(p.price)} ${esc(p.t1 && p.t1.sym)} per ${esc(p.t0 && p.t0.sym)}`], ['Vs market', isNum(p.marketRatio) ? p.marketRatio.toFixed(3) + '×' + (p.offMarket ? ' · off market' : '') : DASH],
+    ['Price', `${px(dPrice(p))}${pxUnit(p) ? ' ' + esc(pxUnit(p)) : ''}`], ['Vs market', isNum(p.marketRatio) ? p.marketRatio.toFixed(3) + '×' + (p.offMarket ? ' · off market' : '') : DASH],
     ['Shape', `${esc(s2.tag || DASH)} · parked ${pct(s2.parked)} · ${pct(s2.above)} of it above · ${pct(s2.band9)} within ±9%`],
     ['LPs at the price', int(s2.lpsAtPrice)], ['Walls', `below ${s2.walls && isNum(s2.walls.below) ? rangeTxt(Math.abs(s2.walls.below)).replace('±', MINUS) : DASH} · above ${s2.walls && isNum(s2.walls.above) ? rangeTxt(s2.walls.above).replace('±', '+') : DASH}`],
     ['Token 0', tok(p.t0)], ['Token 1', tok(p.t1)],
@@ -6514,7 +6667,7 @@ function renderDetail() {
     + (parts ? `<div class="dsec"><span class="lbl">Gem now parts · ${WIN_LABEL[wk]}</span><div class="parts">${parts}</div></div>` : '')
     + (gem && ((gem.warnings || []).length || (gem.missing || []).length) ? `<div class="dsec"><span class="lbl">Warnings and missing inputs</span><ul class="plain">${(gem.warnings || []).map((x) => `<li>${esc(x)}</li>`).join('')}${(gem.missing || []).map((x) => `<li>${esc(x)} not read</li>`).join('')}</ul></div>` : '')
     + (w && Array.isArray(w.lenses) && w.lenses.length ? `<div class="dsec"><span class="lbl">Lenses</span><div class="tags">${w.lenses.map((l) => `<span class="tag">${esc(LENS_NAME[l] || l)}</span>`).join('')}</div></div>` : '')
-    + `<div class="minis">${miniLine(w && w.spark && w.spark.px, `Price · ${WIN_LABEL[wk]} · log`, true, 'd-px', p.id, w && { t1: L.t, span: w.days * D, r: w.range, unit: p.t0 && p.t1 ? p.t1.sym + ' per ' + p.t0.sym : '' })}${miniBars(w && w.spark && w.spark.fees, `LP fees · ${WIN_LABEL[wk]}`, 'd-fees', p.id, w && { t1: L.t, span: w.days * D })}`
+    + `<div class="minis">${miniLine(w && w.spark && Array.isArray(w.spark.px) ? w.spark.px.map((x) => dPx(p, x)) : null, `Price · ${WIN_LABEL[wk]} · log${pxUnit(p) ? ' · ' + pxUnit(p) : ''}`, true, 'd-px', p.id, w && { t1: L.t, span: w.days * D, r: w.range, unit: pxUnit(p) })}${miniBars(w && w.spark && w.spark.fees, `LP fees · ${WIN_LABEL[wk]}`, 'd-fees', p.id, w && { t1: L.t, span: w.days * D })}`
     + '</div>' + (hist && Array.isArray(hist.h) ? feeChart(p, 'd-hr') : '')
     + (hist && (Array.isArray(hist.y) || Array.isArray(hist.d)) ? feeChart(p, 'd-day') : '')
     + `<div class="dsec"><span class="lbl">Checks</span>${checksLine(p).replace('class="checks"', 'class="checks" style="margin:0;border:0;padding:0"')}</div>`
@@ -6543,7 +6696,7 @@ const WS = { open: false, id: null, tab: 'overview', list: [], opener: null, osi
 const HIST_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="6.5" width="2.4" height="4.5" rx=".6" fill="currentColor"/><rect x="4.8" y="3.5" width="2.4" height="7.5" rx=".6" fill="currentColor"/><rect x="8.6" y="1" width="2.4" height="10" rx=".6" fill="currentColor"/></svg>';
 const FS_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const wsSelf = () => (document.documentElement.classList.contains('m3d') ? '#5EE6C8' : '#16C784');
-const poolWord = (p) => `${p.pair} ${feeTxt(p.feeTier)} on ${chainOf(p.chain).name}`;
+const poolWord = (p) => `${pairTxt(p)} ${feeTxt(p.feeTier)} on ${chainOf(p.chain).name}`;
 // the History button: the same everywhere; list names the list ‹ › walks through in the workspace
 function histBtn(p, { list = '', cls = '', word = 'History', src = '' } = {}) {
   return `<button type="button" class="hbtn${cls ? ' ' + cls : ''}" data-act="ws-hist" data-id="${esc(p.id)}"${list ? ` data-wsl="${list}"` : ''}${src ? ` data-src="${src}"` : ''} aria-label="${esc('History of ' + poolWord(p))}" title="History: fees, volume and TVL a day"><span>${HIST_SVG}${word}</span></button>`;
@@ -6791,7 +6944,7 @@ function wsDeadHtml() {
 // idea 4: one line that says what the pool is doing
 function wsSummary(p, w) {
   const L = S.live, wk = S.win, g = gemOf(p, wk), fh = feeHist(p), s = p.shape || {};
-  const bits = [`<b>${esc(p.pair)}</b> ${feeTxt(p.feeTier)} on ${esc(chainOf(p.chain).name)}`];
+  const bits = [`<b>${esc(pairTxt(p))}</b> ${feeTxt(p.feeTier)} on ${esc(chainOf(p.chain).name)}`];
   bits.push(p.verified === false ? 'unverified: never a gem' : isNum(g) ? `gem <b>${g}</b>${isGem(p, wk) ? ' (a gem)' : ''}` : `gem ${DASH}`);
   if (w) bits.push(`net APR <b class="${w.net < 0 ? 'neg' : ''}">${pct(w.net)}</b> ${WIN_LABEL[wk]} at ${usdFull(ticketUsd())}`);
   if (fh && isNum(fh.day)) bits.push(`fees ${usd(fh.day)} a day${isNum(fh.ch) ? ` (${fh.ch >= 0 ? '▲' : '▼'} ${Math.round(Math.abs(fh.ch) * 100)}% on the week before)` : ''}`);
@@ -7072,7 +7225,7 @@ function arFindHtml() {
   const mul = (r) => (!isNum(r.multiple) ? DASH : q === 'quietest' ? `${sdX(r.multiple)}× median` : `${sdX(r.multiple)}×`);
   const li = rows.slice(0, 60).map((r) => {
     const id = String(r.pool || '').toLowerCase(), t = arDay(r.day), pm = pools[r.pool] || pools[id] || {}, p = poolById(id), in1 = !!p && isNum(t);
-    const nm = p ? `${p.pair} ${feeTxt(p.feeTier)}` : `${esc(pm.symbol0 || '?')}/${esc(pm.symbol1 || '?')} ${feeTxt(pm.fee_tier)}`;
+    const nm = p ? `${pairTxt(p)} ${feeTxt(p.feeTier)}` : `${esc(pm.symbol0 || '?')}/${esc(pm.symbol1 || '?')} ${feeTxt(pm.fee_tier)}`;
     const mk = r.mark === 'o' ? '<span class="sdc o">⚠</span>' : r.mark === 'h' ? '<span class="sdc h">★</span>' : r.mark === 'p' ? '<span class="ar-p" title="fewer days than the window">part</span>' : '';
     return `<li><button type="button" class="ar-row" data-act="ar-open" data-id="${esc(id)}" data-t="${isNum(t) ? t : ''}"${in1 ? '' : ' disabled'} aria-label="${esc(`${p ? poolWord(p) : nm}, ${isNum(t) ? hsDayTxt(t) : DASH}: ${val(r)}, ${mul(r)}${in1 ? ' · open in History' : ' · not in this scan'}`)}">`
       + `<span class="ar-n">${p ? esc(nm) : nm}${pm.chain ? ` <small>${esc(chainOf(pm.chain).name)}</small>` : ''}</span><span class="ar-d">${isNum(t) ? dm(t) : DASH}</span><span class="ar-v">${val(r)}</span><span class="ar-x">${mk}${mul(r)}</span>${in1 ? '' : '<span class="ar-off">not in this scan</span>'}</button></li>`;
@@ -7460,7 +7613,7 @@ function hsAprHead(m) { // the range header: "<range> avg fee APR x% · now y% �
   const agg = (rs) => { let f = 0, tv = 0, k = 0; for (const r of rs) for (const x of r.xs) if (x && isNum(x.f) && isNum(x.tv) && x.tv > 0 && !hsUf(x)) { f += x.f; tv += x.tv; k++; } return k ? hsAprOf(f, tv) : null; };
   const last = m.rows.length ? m.rows[m.rows.length - 1].t : 0, rs = m.rows.filter((r) => !r.pre), avg = agg(rs), now = agg(rs.filter((r) => r.t > last - 7 * D)), tr = isNum(avg) && isNum(now) ? now - avg : null;
   const lab = WS.zoom ? `${m.rows.length}D zoom` : (WS_RANGES.find(([d]) => d === m.R) || [0, 'All'])[1];
-  return `<span class="hs-aprh" data-aprh title="avg: Σ fees ÷ Σ TVL × 365 over the days in view, each tier’s days with both read, unconfirmed fees left out; now: the last 7 days">${lab} avg fee APR <b>${pct(avg)}</b> · now <b>${pct(now)}</b>${isNum(tr) && Math.abs(tr) >= 0.005 ? ` <i class="atr ${tr > 0 ? 'up' : 'dn'}">${tr > 0 ? '▲' : '▼'}</i>` : ''}</span>`;
+  return `<span class="hs-aprh" data-aprh title="avg: Σ fees ÷ Σ TVL × 365 over the days in view, ${m.comb ? 'each tier’s days' : 'the days'} with both read, unconfirmed fees left out; now: the last 7 days">${lab} avg fee APR <b>${pct(avg)}</b> · now <b>${pct(now)}</b>${isNum(tr) && Math.abs(tr) >= 0.005 ? ` <i class="atr ${tr > 0 ? 'up' : 'dn'}">${tr > 0 ? '▲' : '▼'}</i>` : ''}</span>`;
 }
 function hsAprDv(m, r) { // the day card's Fee APR
   const pt = hsPart(r, 'a'), u = hsUa(r); // v0.7.4: it reads unconfirmed fees: said so
@@ -7533,8 +7686,8 @@ function hsHtml(p) {
   if (!S.hist) return `<div class="hs-empty" role="status"><b>History isn’t read yet.</b> ${S.missing && S.missing.hist ? 'The history file isn’t published yet.' : 'The history file hasn’t loaded; it is read again every minute.'} <button type="button" class="linkbtn" data-act="ws-tab" data-v="overview">Overview</button></div>`;
   const m = hsModel(p);
   if (!m.tiers.length) return `<div class="hs-empty" role="status"><b>No history read for this pool yet.</b> The scanner hasn’t recorded a day of it. <button type="button" class="linkbtn" data-act="ws-tab" data-v="overview">Overview</button> · <button type="button" class="linkbtn" data-act="ws-close">Go to the dashboard</button></div>`;
-  const chips = m.all.length > 1 ? `<div class="hs-tiers" role="group" aria-label="The pair's tiers: tap one to switch it off or on, double-click to keep it alone">${m.all.map((e) => `<button type="button" class="hs-chip" data-act="ws-tier" data-v="${esc(e.q.id)}" style="--c:${e.col}" aria-pressed="${m.tiers.includes(e)}" aria-label="${esc(poolWord(e.q))}${e.q.id === p.id ? ' (this pool)' : ''}: ${m.tiers.includes(e) ? 'on, tap to switch off' : 'off, tap to switch on'}"><span><i class="sq"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}${e.q.id === p.id ? ' · this' : ''}<span class="hs-ca" data-ca="${isNum(hsTierApr(m).v.get(e.q.id)) ? hsTierApr(m).v.get(e.q.id) : ''}" title="fee APR over the days in view">${pct(hsTierApr(m).v.get(e.q.id))}</span>${hsTierApr(m).best === e.q.id ? '<span class="hs-best">BEST</span>' : ''}</span></button>`).join('')}`
-    + `<button type="button" class="hs-chip" data-act="ws-tier" data-v="all" style="--c:#E6EDF3" aria-pressed="${m.tiers.length === m.all.length}" aria-label="${m.tiers.length === m.all.length ? 'All tiers combined, on: tap to show only this pool' : 'All tiers combined, off: tap to show every tier stacked'}" title="${m.tiers.length === m.all.length ? 'Show only this pool' : 'Show all tiers combined'}"><span><i class="sq" style="background:linear-gradient(90deg,${m.all.map((e) => e.col).join(',')})"></i>All combined${m.tiers.length === m.all.length ? ' ✓' : ''}</span></button></div>` : '';
+  const chips = m.all.length > 1 ? `<div class="hs-tiers" role="group" aria-label="The pair's tiers: tap one to switch it off or on, double-tap to keep it alone; at least one stays on">${m.all.map((e) => `<button type="button" class="hs-chip" data-act="ws-tier" data-v="${esc(e.q.id)}" style="--c:${e.col}" aria-pressed="${m.tiers.includes(e)}" aria-label="${esc(poolWord(e.q))} v${esc(e.q.v)}${e.q.id === p.id ? ' (this pool)' : ''}: ${m.tiers.includes(e) ? (m.comb ? 'on, tap to switch off' : 'the only tier on (at least one stays on)') : 'off, tap to switch on'} · double-tap to keep it alone${m.tiers.includes(e) && !m.comb ? ', or every tier back' : ''}"><span><i class="sq"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}${e.q.id === p.id ? ' · this' : ''}<span class="hs-ca" data-ca="${isNum(hsTierApr(m).v.get(e.q.id)) ? hsTierApr(m).v.get(e.q.id) : ''}" title="fee APR over the days in view">${pct(hsTierApr(m).v.get(e.q.id))}</span>${hsTierApr(m).best === e.q.id ? '<span class="hs-best">BEST</span>' : ''}</span></button>`).join('')}`
+    + `<button type="button" class="hs-chip" data-act="ws-tier" data-v="all" style="--c:#E6EDF3" aria-pressed="${m.tiers.length === m.all.length}" aria-label="${m.tiers.length === m.all.length ? 'All tiers combined, on: tap to show only this pool' : 'All tiers combined, off: tap to show every tier stacked'}" title="${m.tiers.length === m.all.length ? 'Show only this pool' : 'Show all tiers combined'}"><span><i class="sq" style="background:linear-gradient(90deg,${m.all.map((e) => e.col).join(',')})"></i>All combined${m.tiers.length === m.all.length ? ' ✓' : ''}</span></button><span class="sr hssay" role="status" aria-live="polite"></span></div>` : '';
   const one = m.comb ? null : m.tiers[0], dd = m.tiers.map((e) => e.d);
   const notes = [];
   for (const e of m.tiers) {
@@ -7548,12 +7701,12 @@ function hsHtml(p) {
     }
   }
   const prog = one && one.d.yp ? (() => { const yp = one.d.yp, vp = one.d.yvp, tp = one.d.ytp; return `exact fees <b>${int(yp.exact)}</b>${isNum(yp.age) ? ` of <b>${int(yp.age)}</b>` : ''} days${yp.est ? ` · ${int(yp.est)} estimated` : ''}${vp ? ` · volume ${int((vp.s || 0) + (vp.g || 0))} days (${int(vp.s || 0)} swaps, ${int(vp.g || 0)} candles)` : ''}${tp ? ` · TVL ${int((tp.b || 0) + (tp.r || 0) + (tp.m || 0))} days` : ''}`; })() : '';
-  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}${m.rows.some((r) => r.mv) ? `<span class="hs-mvk">${termB('hsmv', '<i class="mv"></i>≈ valued at market')}</span>` : ''}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.ub) ? `<span class="hs-bk" title="${esc(HS_BTXT)}"><i class="nr"></i>unreadable: off any scale (a data error)</span>` : ''}${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}<span data-x="hsDay"><i class="mk"></i>the day picked</span>${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
+  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span class="hs-one" data-one="${esc(one.q.id)}"><i style="background:${one.col}"></i>${chainMark(one.q.chain, true)}<b>${feeTxt(one.q.feeTier)} v${esc(one.q.v)}${one.q.id === p.id ? ' · this pool' : ` · ${esc(chainOf(one.q.chain).name)}`}</b></span><span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}${m.rows.some((r) => r.mv) ? `<span class="hs-mvk">${termB('hsmv', '<i class="mv"></i>≈ valued at market')}</span>` : ''}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.ub) ? `<span class="hs-bk" title="${esc(HS_BTXT)}"><i class="nr"></i>unreadable: off any scale (a data error)</span>` : ''}${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}<span data-x="hsDay"><i class="mk"></i>the day picked</span>${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
   WS.mod = m;
   return `<div class="hs" data-ms="" data-rows="${m.rows.length}" data-mode="${m.comb ? (m.tiers.length === m.all.length ? 'all' : 'some') : 'one'}" data-ph="end"><div class="hs-main">`
     + `<div class="hs-ctl">${hsRangeSeg()}${hsAprHead(m)}${hsQualHtml(m)}${chips}</div>`
     + `<div class="hs-card" id="hs-card" aria-live="polite"></div>`
-    + hsStackHtml(`Fees, volume and TVL a day, ${m.comb ? 'all tiers combined' : poolWord(one.q)}`, m.rows.length)
+    + hsStackHtml(`Fees, volume and TVL a day, ${m.comb ? (m.tiers.length === m.all.length ? 'all tiers combined' : `${m.tiers.length} of ${m.all.length} tiers combined`) : `${poolWord(one.q)} · v${one.q.v}${one.q.id === p.id ? ' · this pool' : ''}`}`, m.rows.length) // v0.9.0: one tier left reads as that pool alone
     + leg + (notes.length ? `<p class="hs-note">${notes.map((x) => esc(plain(x))).join(' · ')}</p>` : '') + (prog ? `<p class="hs-note">${prog}</p>` : '')
     + (m.bk && m.bk.size ? `<p class="hs-note ar-bkn" id="ar-bkn" data-x="arBacks" aria-live="polite">${esc(arBkLine(m, null))}</p>` : '')
     + arHtml(p)
@@ -7619,13 +7772,21 @@ function hsTableHtml(m) {
     + (isNum(sd.med) && sd.med > 0 ? `<div class="hs-sl"><span>vs the median <b>${usd(sd.med)}</b> of ${sd.days} confirmed day${sd.days > 1 ? 's' : ''}</span><span><b style="color:var(--sd-hi)">★</b> high ≥ 10×</span><span><b style="color:var(--accent2)">3×</b> good</span><span><b style="color:var(--sd-lo-fg)">↓</b> low ≤ ⅓</span><span><b style="color:var(--sd-hi)">⚠ ?</b> outlier: big, but unconfirmed or its fee÷vol doesn’t fit</span></div>` : '')
     + '</div>';
 }
+// v0.9.0: a pool's own price at the day's end (history.json's daily row nearest the next midnight, within 6 hours), as shown
+function hsPxDay(q, t) {
+  const h = S.hist && S.hist.pools && S.hist.pools[q.id], d = h && Array.isArray(h.d) ? h.d : null, e = t + D;
+  let best = null;
+  if (d) for (const r of d) if (Array.isArray(r) && isNum(r[0]) && isNum(r[1]) && r[1] > 0 && Math.abs(r[0] - e) <= 6 * H && (!best || Math.abs(r[0] - e) < Math.abs(best[0] - e))) best = r;
+  return best ? dPx(q, best[1]) : null;
+}
 function hsCsv() {
   const m = WS.mod, p = poolById(WS.id);
   if (!m || !p || WS.tab !== 'history') return;
-  const q = (x) => (isNum(x) ? String(x) : ''), lines = ['day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed,x_median,mark,valued_at_market'];
+  const pq = m.comb ? p : m.tiers[0].q, pu = pxUnit(pq).replace(/[^A-Za-z0-9]+/g, '_') || 'token1_per_token0'; // v0.9.0: the price column names its unit (the pair's orientation)
+  const q = (x) => (isNum(x) ? String(x) : ''), lines = [`day_utc,fees_usd,fees_src,volume_usd,volume_src,tvl_usd,tvl_src,fee_per_volume,fees_unconfirmed,x_median,mark,valued_at_market,price_${pu}`];
   const sd = m.sd || hsMarks(m.rows), zx = (r) => { const z = sd.by.get(r.t); return [z && z.x != null ? z.x.toFixed(2) : '', z && z.k ? SD_WORD[z.k] : '']; }; // v0.7.7
-  for (const r of hsSorted(m)) lines.push([new Date(r.t).toISOString().slice(0, 10), q(r.f), hsSrcOf(m, r, 'f').join('+'), q(r.v), hsSrcOf(m, r, 'v').join('+'), q(r.tv), hsSrcOf(m, r, 'tv').join('+'), isNum(r.f) && isNum(r.v) && r.v > 0 ? (r.f / r.v).toPrecision(4) : '', hsUn(r) || '', ...zx(r), r.mv ? ['f', 'v', 'tv'].filter((k) => r.mv[k]).map((k) => ({ f: 'fees', v: 'volume', tv: 'tvl' })[k]).join('+') : ''].join(',')); // v0.7.4: the tiers whose fees that day are unconfirmed; v0.8.6: the figures valued at the market's price
-  const name = `history-${String(p.pair).replace(/[^A-Za-z0-9]+/g, '-')}-${m.comb ? 'all-tiers' : feeTxt(m.tiers[0].q.feeTier).replace('%', 'pct')}-${m.rows.length}d.csv`;
+  for (const r of hsSorted(m)) lines.push([new Date(r.t).toISOString().slice(0, 10), q(r.f), hsSrcOf(m, r, 'f').join('+'), q(r.v), hsSrcOf(m, r, 'v').join('+'), q(r.tv), hsSrcOf(m, r, 'tv').join('+'), isNum(r.f) && isNum(r.v) && r.v > 0 ? (r.f / r.v).toPrecision(4) : '', hsUn(r) || '', ...zx(r), r.mv ? ['f', 'v', 'tv'].filter((k) => r.mv[k]).map((k) => ({ f: 'fees', v: 'volume', tv: 'tvl' })[k]).join('+') : '', ((x) => (isNum(x) ? String(+x.toPrecision(8)) : ''))(hsPxDay(pq, r.t))].join(',')); // v0.7.4: the tiers whose fees that day are unconfirmed; v0.8.6: the figures valued at the market's price
+  const name = `history-${pairTxt(p).replace(/[^A-Za-z0-9]+/g, '-')}-${m.comb ? 'all-tiers' : feeTxt(m.tiers[0].q.feeTier).replace('%', 'pct')}-${m.rows.length}d.csv`;
   const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }), a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.rel = 'noopener'; a.style.display = 'none';
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
@@ -7668,7 +7829,7 @@ function hsDayHtml(p) {
   const tot = (k) => hsAgg(rows.map((r) => r.x), k);
   const cell = (x, k, e) => { if (x === undefined) return `<td class="nr">${DASH}</td>`; const v = x[k], s = x[k === 'f' ? 'fs' : k === 'v' ? 'vs' : 'ts']; if (!isNum(v)) return `<td class="nr">${k === 'tv' && hsTvNote(e, t) ? DASH + ' not readable' : 'not read'}</td>`; return `<td${k === 'f' && hsUf(x) ? ` class="uc" title="${esc(HS_UTXT)}"` : ''}>${k === 'f' && hsUf(x) ? '<span class="uw">⚠ </span>' : ''}${k === 'f' && s === 'e' ? '≈ ' : ''}${usd(v)}${hsMv(x, k) ? `<span class="mvs" title="${esc(HS_MTXT)}">≈</span>` : ''} <span class="s">${s ? HS_SRC[k][s][1] : ''}</span></td>`; }; // v0.7.4: ⚠ an unconfirmed tier
   const z = WS.tab === 'history' && S.hist ? hsModel(p).sd.by.get(t) : null; // v0.7.7: the day's mark in the History view it came from
-  return `<div class="card hs-day"><h3 class="lbl acc" id="ws-day-h">${hsDayTxt(t)} · every pool of ${esc(p.pair)}${sdChip(z)}</h3>`
+  return `<div class="card hs-day"><h3 class="lbl acc" id="ws-day-h">${hsDayTxt(t)} · every pool of ${esc(pairTxt(p))}${sdChip(z)}</h3>`
     + `<div class="tbl-box" style="margin:0"><table><thead><tr><th>Pool</th><th>Fees</th><th>Volume</th><th>TVL</th><th>Fee ÷ vol</th></tr></thead><tbody>`
     + rows.map(({ e, x }) => `<tr><td><i class="sq" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:${e.col}"></i>${chainMark(e.q.chain)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}${e.q.id === p.id ? ' · this' : ''}</td>${cell(x, 'f', e)}${cell(x, 'v', e)}${cell(x, 'tv', e)}<td>${x && isNum(x.f) && isNum(x.v) && x.v > 0 ? pct(x.f / x.v, { dp: 2 }) : DASH}</td></tr>`).join('')
     + `<tr><td><b>All combined</b></td><td><b>${hsMoney(tot('f'))}</b></td><td><b>${hsMoney(tot('v'))}</b></td><td><b>${hsMoney(tot('tv'))}</b></td><td>${DASH}</td></tr></tbody></table></div>`
@@ -7867,7 +8028,7 @@ function lnModel(pools, cols) {
 }
 function lnCardHtml(lm, i) {
   const t = lm.rows[i];
-  const one = (s) => { const x = s.at(t); const f = (k) => (x === undefined ? DASH : !isNum(x[k]) ? (k === 'tv' && s.e && hsTvNote(s.e, t) ? DASH : 'not read') : (k === 'f' && x.fs === 'e' ? '≈ ' : '') + usd(x[k])); return `<span class="hs-dv${hsUf(x) ? ' uc' : ''}"${hsUf(x) ? ` title="${esc(HS_UTXT)}"` : ''}><span class="lbl"><i class="sq" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:${s.col}"></i>${esc(s.q.pair)} ${feeTxt(s.q.feeTier)}</span><b>${f('f')}</b><span class="q">${hsUf(x) ? '⚠ unconfirmed · ' : ''}vol ${f('v')} · TVL ${f('tv')} · fee APR ${x === undefined ? DASH : isNum(x.a) ? pct(x.a) : 'not read'}</span></span>`; };
+  const one = (s) => { const x = s.at(t); const f = (k) => (x === undefined ? DASH : !isNum(x[k]) ? (k === 'tv' && s.e && hsTvNote(s.e, t) ? DASH : 'not read') : (k === 'f' && x.fs === 'e' ? '≈ ' : '') + usd(x[k])); return `<span class="hs-dv${hsUf(x) ? ' uc' : ''}"${hsUf(x) ? ` title="${esc(HS_UTXT)}"` : ''}><span class="lbl"><i class="sq" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:${s.col}"></i>${esc(pairTxt(s.q))} ${feeTxt(s.q.feeTier)}</span><b>${f('f')}</b><span class="q">${hsUf(x) ? '⚠ unconfirmed · ' : ''}vol ${f('v')} · TVL ${f('tv')} · fee APR ${x === undefined ? DASH : isNum(x.a) ? pct(x.a) : 'not read'}</span></span>`; };
   return `<span class="hs-dd">${hsDayTxt(t)}<small>fees · volume · TVL · fee APR</small></span>` + lm.series.map(one).join('');
 }
 function lnBlock(lm, label) {
@@ -7883,7 +8044,7 @@ function wsCompare(p) {
   const chips = pools.map((q, i) => `<span class="ws-cc" style="--c:${cols[i]}"><i class="sq"></i>${chainMark(q.chain)}<span class="n">${pairLinks(q)}</span><span class="m">${feeTxt(q.feeTier)} · ${esc(dexV(q))}</span>${aprMini(q)}${histBtn(q, { list: 'wscmp', cls: 'sm' })}${pools.length > 1 ? `<button type="button" class="ws-rm" data-act="ws-cmp-rm" data-id="${esc(q.id)}" aria-label="${esc('Remove ' + poolWord(q) + ' from the comparison')}" title="Remove">✕</button>` : ''}</span>`).join('');
   const add = pools.length < 3 ? `<button type="button" class="btn" data-act="ws-cmp-add" aria-label="Add a pool to compare">+ Add a pool</button>` : '<span class="lbl">3 of 3 pools</span>';
   WS.mod = null;
-  return `<div class="ws-cmp" role="group" aria-label="Pools compared">${chips}${add}</div>` + lnBlock(lnModel(pools, cols), `Fees, volume and TVL a day: ${pools.map((q) => q.pair).join(', ')}`);
+  return `<div class="ws-cmp" role="group" aria-label="Pools compared">${chips}${add}</div>` + lnBlock(lnModel(pools, cols), `Fees, volume and TVL a day: ${pools.map((q) => pairTxt(q)).join(', ')}`);
 }
 function wsPickHtml(p) {
   return `<div class="ws-pick"><label class="lbl" for="ws-q">Add a pool to compare (up to 3)</label><input id="ws-q" type="search" data-act="ws-q" role="combobox" aria-expanded="true" aria-controls="ws-sug" aria-autocomplete="list" placeholder="Pair, token or pool id" autocomplete="off" spellcheck="false" enterkeyhint="search" value="${esc(WS.q)}">`
@@ -7896,7 +8057,7 @@ function wsSugHtml(p, q0) {
   list.sort((a, b) => ((peer.has(b.id) - peer.has(a.id)) || ((gemOf(b) ?? -1) - (gemOf(a) ?? -1)) || ((W(b) && isNum(W(b).volUsd) ? W(b).volUsd : -1) - (W(a) && isNum(W(a).volUsd) ? W(a).volUsd : -1))));
   list = list.slice(0, 8);
   if (!list.length) return `<li role="presentation"><span class="pk" style="cursor:default">No pool matches “${esc(q0)}”.</span></li>`;
-  return list.map((x) => `<li role="option" aria-selected="false"><button type="button" class="pk" data-act="ws-cmp-pick" data-id="${esc(x.id)}" aria-label="${esc('Compare ' + poolWord(x))}">${chainMark(x.chain)}${qMatch(x, q) && q ? esc(x.pair) : esc(x.pair)}<span class="m">${feeTxt(x.feeTier)} · ${esc(dexV(x))} · gem ${gemOf(x) ?? DASH}${peer.has(x.id) ? ' · same pair' : ''}</span>${aprMini(x)}</button>${histBtn(x, { list: 'wssug', cls: 'sm' })}</li>`).join('');
+  return list.map((x) => `<li role="option" aria-selected="false"><button type="button" class="pk" data-act="ws-cmp-pick" data-id="${esc(x.id)}" aria-label="${esc('Compare ' + poolWord(x))}">${chainMark(x.chain)}${qMatch(x, q) && q ? esc(pairTxt(x)) : esc(pairTxt(x))}<span class="m">${feeTxt(x.feeTier)} · ${esc(dexV(x))} · gem ${gemOf(x) ?? DASH}${peer.has(x.id) ? ' · same pair' : ''}</span>${aprMini(x)}</button>${histBtn(x, { list: 'wssug', cls: 'sm' })}</li>`).join('');
 }
 function wsPair(p) {
   const key = pairKey(p), wk = S.win, pools = [p, ...mgPeers(p)], pr = PAIRS() && PAIRS()[key];
@@ -7986,7 +8147,7 @@ function wsClick(el, e) {
       if (e && (e.metaKey || e.ctrlKey)) { wsNewTab(id, tab); return true; }
       let tiers; // B (the owner): from a chart with tier chips, History shows the tiers that chart has on (all on: all combined)
       const P = el.dataset.src && PZ[el.dataset.src], p0 = poolById(id);
-      if (P && P.every && p0) { const ev = P.every.map((x) => x.id), on = mgOn(p0).filter((x) => ev.includes(x)); tiers = !ev.length || on.length === ev.length ? null : [id, ...on]; }
+      if (P && P.own && p0 && P.own.id === p0.id) { const ev = mgPeers(p0).map((x) => x.id), on = mgOn(p0).filter((x) => ev.includes(x)), me = mgSelf(p0); tiers = !ev.length || (me && on.length === ev.length) ? null : [...(me ? [id] : []), ...on]; } // v0.9.0: "this" may be off
       if (act === 'ws-hist' && WS.open && WS.id === id && !WS.dead) { if (tiers !== undefined) WS.tiers = tiers; WS.rangeOv = null; if (WS.tab === 'history') wsRender(true); else wsTab('history'); return true; }
       wsOpen(id, tab, el, { full: act === 'ws-open', tiers, range: el.dataset.range, list: WS.open && WS.list.includes(id) && !el.dataset.wsl ? WS.list : undefined });
       return true;
@@ -8001,7 +8162,17 @@ function wsClick(el, e) {
     case 'ws-tier': { // a tier switches off or on; All combined: every tier; at least one stays on
       const p = poolById(WS.id), all = p ? hsTierList(p).map((x) => x.q.id) : [], v = el.dataset.v;
       if (v === 'all') { if (!WS.tiers || all.every((x) => WS.tiers.includes(x))) hsDrop(); else hsAll(); return true; } // a toggle (the owner, 16 Nov 2026)
-      else { let cur = WS.tiers ? WS.tiers.filter((x) => all.includes(x)) : all.slice(); cur = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v]; if (!cur.length) cur = [v]; WS.tiers = cur.length === all.length ? null : cur; }
+      // v0.9.0: a double-tap (or double-click) keeps a tier alone, a second one when it already is brings every tier back;
+      // the last tier on stays on (a tap on it says so)
+      const now = performance.now(), last = HSTAP, cur0 = WS.tiers ? WS.tiers.filter((x) => all.includes(x)) : all.slice(), same = !!(last && last.v === v && last.id === WS.id);
+      HSTAP = null;
+      if (same && now - last.t < MG_DBL) { WS.tiers = last.pre.length === 1 && last.pre[0] === v ? null : [v]; HSTAP = { v, id: WS.id, t: -Infinity, done: now }; }
+      else {
+        HSTAP = { v, id: WS.id, t: now, pre: cur0, first: same && now - last.t < 2 * MG_DBL ? last.first || last.pre : cur0 };
+        const cur = cur0.includes(v) ? cur0.filter((x) => x !== v) : [...cur0, v];
+        if (!cur.length) { hsSay(v, 'At least one pool stays on · double-tap a chip to show every tier'); return true; }
+        WS.tiers = cur.length === all.length ? null : cur;
+      }
       WS.zoom = null; wsRender(); refocus(`#ws [data-act="ws-tier"][data-v="${v}"]`); return true;
     }
     case 'ws-big': WS.big = WS.big === el.dataset.v ? null : el.dataset.v; wsRender(); refocus(`#ws [data-act="ws-big"][data-v="${el.dataset.v}"]`); return true;
@@ -8034,7 +8205,11 @@ document.addEventListener('auxclick', (e) => {
   if (!id || !tab || !poolById(id)) return;
   e.preventDefault(); wsNewTab(id, tab);
 });
-document.addEventListener('dblclick', (e) => { const b = e.target.closest && e.target.closest('#ws .hs-chip[data-act="ws-tier"]'); if (!b || b.dataset.v === 'all') return; WS.tiers = [b.dataset.v]; WS.zoom = null; wsRender(); refocus(`#ws [data-act="ws-tier"][data-v="${b.dataset.v}"]`); }); // keep one tier alone
+// a double-click: its two clicks were a double-tap already (v0.9.0); with no clicks before it, or slower ones, it keeps the tier alone
+// (and brings every tier back when that tier already was alone before them)
+let HSTAP = null;
+function hsSay(v, msg) { const b = [...$$('#ws .hs-chip[data-act="ws-tier"]')].find((x) => x.dataset.v === v), say = $('#ws .hssay'); if (b) b.title = msg; if (say) { say.textContent = ''; requestAnimationFrame(() => { say.textContent = msg; }); } }
+document.addEventListener('dblclick', (e) => { const b = e.target.closest && e.target.closest('#ws .hs-chip[data-act="ws-tier"]'); if (!b || b.dataset.v === 'all') return; const t = HSTAP, now = performance.now(), v = b.dataset.v; if (t && t.done && t.v === v && now - t.done < 900) return; const pre = t && !t.done && t.v === v && t.id === WS.id && now - t.t < 900 ? t.first || t.pre : null; HSTAP = { v, id: WS.id, t: -Infinity, done: now }; WS.tiers = pre && pre.length === 1 && pre[0] === v ? null : [v]; WS.zoom = null; wsRender(); refocus(`#ws [data-act="ws-tier"][data-v="${b.dataset.v}"]`); }); // keep one tier alone
 if (window.__lpsHooks) window.__lpsHooks.ws = () => ({ open: WS.open, id: WS.id, tab: WS.tab, lvl: WS.lvl && WS.lvl.kind, list: WS.list.length, tiers: WS.tiers ? WS.tiers.slice() : null, range: wsRange(), cur: WS.cur, zoom: WS.zoom, ms: WS.ms, big: WS.big, cmp: WS.cmp.slice(), dead: WS.dead, full: WS.full }); // the browser tests only
 // v0.8.5: the audits walk every pool's History (the live audit prints counts only): the pools' ids, and the workspace opened on one
 if (window.__lpsHooks) { window.__lpsHooks.ids = () => (S.live && Array.isArray(S.live.pools) ? S.live.pools.map((q) => q.id) : []); window.__lpsHooks.wsGo = (id, tab = 'history') => wsOpen(id, tab, null, { list: [id] }); }
@@ -8221,7 +8396,7 @@ let FAVS = null;
 const favs = () => { if (!FAVS) { const a = jget('lps.fav', []); FAVS = new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string' && ID_RE.test(x)) : []); } return FAVS; };
 const isFav = (id) => favs().has(id);
 const STAR_SVG = (on) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.7l1.9 4.05 4.4.55-3.25 3.05.85 4.4L8 11.55l-3.9 2.2.85-4.4L1.7 6.3l4.4-.55z" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
-const starLabel = (p, on) => `${on ? 'Remove' : 'Add'} ${p.pair} ${on ? 'from' : 'to'} favourites`;
+const starLabel = (p, on) => `${on ? 'Remove' : 'Add'} ${pairTxt(p)} ${on ? 'from' : 'to'} favourites`;
 const starTitle = (on) => (on ? 'In your favourites on this device: tap to remove' : 'Add to favourites (kept on this device)');
 function starBtn(p, cls = '') {
   if (isGuest()) return guestStar(p, cls); // v0.7.0 · D: the star stays, locked
@@ -8335,7 +8510,7 @@ function whyCell(p, w) {
   const names = ks.map((k) => WI[k][1]), shown = ks.slice(0, 3);
   return `<button type="button" class="whyb" data-act="why" data-id="${esc(p.id)}" aria-haspopup="true" aria-expanded="false" aria-label="Why it stands out: ${esc(names.join(', '))}" title="${esc(names.join(' · '))}"><span class="why-icons">${shown.map(wiSvg).join('')}</span>${ks.length > 3 ? `<span class="more m3">+${ks.length - 3}</span>` : ''}${ks.length > 2 ? `<span class="more m2">+${ks.length - 2}</span>` : ''}</button>`;
 }
-const whyPop = (p) => `<span class="lbl">Why ${esc(p.pair)} stands out · ${WIN_LABEL[S.win]}</span>` + whyKeys(p, W(p)).map((k) => `<div class="why-row">${wiSvg(k)}<span><b>${WI[k][1]}.</b> ${WI[k][2]}</span></div>`).join('');
+const whyPop = (p) => `<span class="lbl">Why ${esc(pairTxt(p))} stands out · ${WIN_LABEL[S.win]}</span>` + whyKeys(p, W(p)).map((k) => `<div class="why-row">${wiSvg(k)}<span><b>${WI[k][1]}.</b> ${WI[k][2]}</span></div>`).join('');
 const whyLegend = () => Object.keys(WI).map((k) => `<div>${wiSvg(k)}<span><b>${WI[k][1]}</b>: ${WI[k][2]}</span></div>`).join('');
 
 // ---------- the top strip: Ethereum gas against its own range, three prices, the next pass (all from live.json) ----------
@@ -8422,8 +8597,8 @@ function mcVal(p, mi) {
 const mcMeta = (p) => `${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}${keptStable(p) ? ` · <b class="stkm" title="${KEPT_T}">★ STABLE</b>` : ''}`;
 function miniCard(p, { mode = 'sim', self = false, rel = null, mi = 0, i = 0 } = {}) {
   const uv = p.verified === false, meta = mcMeta(p);
-  const name = self ? `<div class="mc-name" title="${esc(p.pair)}"><span class="n">${esc(p.pair)}</span><span class="m">${meta}</span></div>`
-    : `<button type="button" class="mc-name" data-act="detail" data-id="${esc(p.id)}" title="Open ${esc(p.pair)}, shape first${mode === 'sim' && !self ? ' · ' + (uv ? 'unverified' : REL[rel] || '') : ''}"><span class="n">${esc(p.pair)}</span><span class="m">${meta}</span></button>`;
+  const name = self ? `<div class="mc-name" title="${esc(pairTxt(p))}"><span class="n">${esc(pairTxt(p))}</span><span class="m">${meta}</span></div>`
+    : `<button type="button" class="mc-name" data-act="detail" data-id="${esc(p.id)}" title="Open ${esc(pairTxt(p))}, shape first${mode === 'sim' && !self ? ' · ' + (uv ? 'unverified' : REL[rel] || '') : ''}"><span class="n">${esc(pairTxt(p))}</span><span class="m">${meta}</span></button>`;
   // similar: the card's body cycles the figure; a favourite: the name's link reaches over the whole card (one control)
   const cover = mode === 'sim' ? `<button type="button" class="mc-cover" data-act="sim-cycle" aria-label="Show the next figure on every card (now ${SIM_M[mi][0]})"></button>` : '';
   const foot = mode === 'sim' ? termB(self ? 'thispool' : uv ? 'unverified' : REL_TERM[rel], `<span class="mc-rel${self ? ' g0' : uv ? ' uv' : rel === 0 ? ' g0' : ''}">${self ? 'this pool' : uv ? 'unverified' : REL[rel] || ''}</span>`, 'mc-relb')
@@ -8480,7 +8655,7 @@ function similar(p, wk = S.win) {
   return out.sort((a, b) => ((a.q.verified === false) - (b.q.verified === false)) || (a.g - b.g) || (b.v - a.v));
 }
 function simRow(p, rel, mi, self) {
-  return `<button type="button" class="sim-row${self ? ' self' : ''}" data-act="detail" data-id="${esc(p.id)}"${self ? ' aria-current="true"' : ''}><span class="n">${esc(p.pair)}</span><span class="m">${mcMeta(p)} · ${self ? 'this pool' : p.verified === false ? 'unverified' : REL[rel]}</span><span class="v">${mcVal(p, mi).replace(/<span class="k">.*$/, '')}</span></button>`;
+  return `<button type="button" class="sim-row${self ? ' self' : ''}" data-act="detail" data-id="${esc(p.id)}"${self ? ' aria-current="true"' : ''}><span class="n">${esc(pairTxt(p))}</span><span class="m">${mcMeta(p)} · ${self ? 'this pool' : p.verified === false ? 'unverified' : REL[rel]}</span><span class="v">${mcVal(p, mi).replace(/<span class="k">.*$/, '')}</span></button>`;
 }
 function renderSim(p) {
   const el = $('#sim');
@@ -8557,13 +8732,13 @@ function suggest(q0) {
   for (const p of S.live.pools) {
     if (hideStable(p)) continue;
     const w = W(p), vol = w && isNum(w.volUsd) && w.days > 0 ? w.volUsd / w.days : 0, g = p.verified === false ? -1 : gemOf(p) ?? -1, sy = pairSyms(p).map(disp);
-    const label = sy.join('/'), key = label.toUpperCase(), a = pairs.get(key) || { k: 'pair', label, n: 0, vol: 0, gem: -1 };
+    const ln = pxInv(p) ? sy.slice().reverse() : sy, label = ln.join('/'), key = label.toUpperCase(), a = pairs.get(key) || { k: 'pair', label, alt: ln.slice().reverse().join('/'), n: 0, vol: 0, gem: -1 }; // v0.9.0: as shown; found by either order
     a.n++; a.vol += vol; a.gem = Math.max(a.gem, g); a.apr = aprMax(a.apr, w); pairs.set(key, a);
     for (const t of new Set(sy)) { const b = toks.get(t.toUpperCase()) || { k: 'token', label: t, n: 0, vol: 0, gem: -1 }; b.n++; b.vol += vol; b.gem = Math.max(b.gem, g); b.apr = aprMax(b.apr, w); toks.set(t.toUpperCase(), b); }
     const hex = q.startsWith('0x') ? q : '0x' + q;
-    if (/^0x[0-9a-f]{3,}$/.test(hex) && String(p.id).toLowerCase().startsWith(hex)) out.push({ k: 'pool', id: p.id, label: shortHex(p.id) + ' · ' + p.pair, p, n: 1, vol, gem: g, s: 3 });
+    if (/^0x[0-9a-f]{3,}$/.test(hex) && String(p.id).toLowerCase().startsWith(hex)) out.push({ k: 'pool', id: p.id, label: shortHex(p.id) + ' · ' + pairTxt(p), p, n: 1, vol, gem: g, s: 3 });
   }
-  for (const it of [...pairs.values(), ...toks.values()]) { const s = qScore(it.label, q); if (s) out.push({ ...it, s }); }
+  for (const it of [...pairs.values(), ...toks.values()]) { const s = Math.max(qScore(it.label, q), it.alt ? qScore(it.alt, q) : 0); if (s) out.push({ ...it, s }); }
   const KR = { pair: 0, token: 1, pool: 2 };
   return out.sort((a, b) => (b.s - a.s) || (b.vol - a.vol) || (KR[a.k] - KR[b.k]) || (b.gem - a.gem) || a.label.localeCompare(b.label)).slice(0, 8);
 }
@@ -9386,7 +9561,7 @@ function gwVs(p, wk, g, y) {
   const dedOf = (q) => { const gq = W(q, wk) && W(q, wk).gem, c = gwParts(gq, null).map((x) => x.c); return gq && isNum(gq.total) && c.every(isNum) ? gq.total - sum(c) : null; };
   const A = first ? partsOf(first) : null, M = med ? partsOf(med) : null;
   const meDed = st === 'fail' ? null : dedOf(p), aDed = first ? dedOf(first) : null, mDed = med ? dedOf(med) : null;
-  const short = (q) => `${esc(q.pair)} ${feeTxt(q.feeTier)}`;
+  const short = (q) => `${esc(pairTxt(q))} ${feeTxt(q.feeTier)}`;
   const bar = (lab, v, mx, cls) => `<div class="gy-cb"><span>${lab}</span><span class="gy-tr"><i class="${cls}" style="width:${isNum(v) ? clamp((Math.max(0, v) / mx) * 100, 0, 100).toFixed(0) : 0}%"></i></span><span>${isNum(v) ? v : DASH}</span></div>`;
   const dtx = (v) => (isNum(v) ? (v < 0 ? MINUS + Math.abs(v) : '0') : DASH);
   const lA = isTop ? '#2' : '#1';
@@ -9422,7 +9597,7 @@ function gwRender() {
   const p = poolById(GW.id), y = p ? gwOf(p, GW.wk) : null;
   if (!p || !y) { gwClose(); return; }
   const wk = GW.wk, g = W(p, wk).gem, st = gwState(p, g, y);
-  $('#gemwhy-h').textContent = `Why ${p.pair} ${feeTxt(p.feeTier)} · ${chainOf(p.chain).name}`;
+  $('#gemwhy-h').textContent = `Why ${pairTxt(p)} ${feeTxt(p.feeTier)} · ${chainOf(p.chain).name}`;
   const tags = (Array.isArray(g.tags) ? g.tags : []).map((t) => ({ 'one-off': 'ONE-OFF', unconfirmed: 'UNCONFIRMED', unchecked: 'UNCHECKED' }[t])).filter(Boolean);
   const top = `<div class="gy-top"><span class="gy-score"><b data-gyscore>${st === 'fail' || !isNum(g.total) ? DASH : g.total}</b><span class="of">/100 · ${WIN_LABEL[wk]}</span>`
     + `<span class="gy-chip ${st === 'gem' || (st === 'oneoff' && g.total >= gemAt()) ? 'gem">GEM' : 'no">NOT A GEM'}</span>${PATTERN_TXT[p.pattern] ? `<span class="gy-chip p">${PATTERN_TXT[p.pattern]}</span>` : ''}${tags.map((t) => `<span class="gy-chip tg">${t}</span>`).join('')}</span>`
@@ -9767,7 +9942,7 @@ function d3Load() {
   const f = window.__lps3d;
   try { delete window.__lps3d; } catch (e) { window.__lps3d = undefined; }
   if (typeof f !== 'function') return null; // refused: 3D keeps its colours, without the depth canvases
-  D3X = f({ $, $$, D3, D3_HOSTS, PZ, PZA, S, D, H, clamp, isNum, reduced, pin: () => PIN });
+  D3X = f({ $, $$, D3, D3_HOSTS, PZ, PZA, S, D, H, clamp, isNum, reduced, pxInv, pin: () => PIN });
   return D3X;
 }
 let d3Idle0 = 0;
@@ -10429,8 +10604,8 @@ function slpData(p) {
   if (SLPC.l !== S.live || SLPC.h !== S.hist || SLPC.v !== AR.ver) Object.assign(SLPC, { l: S.live, h: S.hist, v: AR.ver, m: new Map(), e: new Map() });
   if (SLPC.m.has(p.id)) return SLPC.m.get(p.id);
   const L = S.live, h = S.hist && S.hist.pools && S.hist.pools[p.id], hd = hsDays(p);
-  const all = ((p.shape && p.shape.depth) || []).filter((x) => Array.isArray(x) && isNum(x[0]) && (isNum(x[1]) || x[1] === null));
-  const map = all.some((x) => isNum(x[1])) ? liqExtent(p.shape, all) : null;
+  const dsh = dShape(p) || {}, all = (dsh.depth || []).filter((x) => Array.isArray(x) && isNum(x[0]) && (isNum(x[1]) || x[1] === null));
+  const map = all.some((x) => isNum(x[1])) ? liqExtent(dsh, all) : null;
   const first = hd ? hd.first : null, n = hd ? Math.round((hd.last - hd.first) / D) + 1 : 0;
   const f = new Array(n).fill(null), src = new Array(n).fill(null), tv = new Array(n).fill(null);
   for (let i = 0; i < n; i++) {
@@ -10447,7 +10622,7 @@ function slpData(p) {
   const w30 = W(p, '30d'), own = slpSig(px, L.t - 30 * D, L.t + H, 5);
   const sig0 = w30 && isNum(w30.sigma) && w30.sigma >= 0 ? w30.sigma : own;
   const d = {
-    p, map, fr: map ? frLayer(p.shape) : null, first, n, f, src, tv, tvNow, px, F, Fn: rd.length, Fof: n - k0, young, age: ageDays(p),
+    p, map, fr: map ? frLayer(dsh) : null, first, n, f, src, tv, tvNow, px, F, Fn: rd.length, Fof: n - k0, young, age: ageDays(p),
     sig: young ? null : sig0, sigSrc: w30 && isNum(w30.sigma) ? 'the 30D window' : 'its daily prices', gas: slpGas(p),
     swapRate: isNum(p.feeTier) && p.feeTier >= 0 ? 0.5 * (Math.min(p.feeTier, 0.003) + 0.0005) : null, wins: {},
   };
@@ -10619,7 +10794,7 @@ function slpCmp(p, d) { // C, folded: ±5%, ±10%, ±25% and full side by side; 
   if (!judge) head = slpVerdict(p, es[1]);
   else if (best) { const v = slpVerdict(p, best); head = { c: v.c, t: `Best: ${slpWl(best.wi, true)} → ${slpUsd(best.pt.net, { sign: true })} expected over ${SLP.days} d`, s: v.t + (v.c === 'ok' ? '' : ' · ' + v.s) }; }
   else head = es.some((e) => isNum(e.pt.net)) ? { c: 'bad', t: `None of these widths pays at ${usdFull(SLP.amt)}`, s: 'Fees don’t cover LVR, gas and re-centre swaps at these settings.' } : slpVerdict(p, es[1]);
-  const pr = (e) => (e.w == null ? '0 → ∞' : `${px(p.price / (1 + e.w))}–${px(p.price * (1 + e.w))}`);
+  const p0 = dPrice(p), pr = (e) => (e.w == null ? '0 → ∞' : isNum(p0) ? `${px(p0 / (1 + e.w))}–${px(p0 * (1 + e.w))}` : DASH); // v0.9.0: the price as shown
   const flag = (e) => (isB(e) ? '<span class="slp-bf">★ BEST</span>' : '');
   const gs = (e) => (isNum(e.pt.gas) && isNum(e.pt.swaps) ? slpCost(e.pt.gas + e.pt.swaps) : isNum(e.pt.gasMin) ? '≥ ' + slpUsd(e.pt.gasMin) : DASH);
   const fz = (e) => (isNum(e.pt.fees) ? slpUsd(e.pt.fees, { sign: true }) : isNum(e.pt.feesMax) ? '≤ ' + slpUsd(e.pt.feesMax) : DASH);
@@ -10669,7 +10844,7 @@ function slpRender(p, keep = null) {
   for (const b of $$('[data-act="slp-set"]', el)) b.setAttribute('aria-pressed', String(String(SLP[b.dataset.k]) === b.dataset.v));
   if (inp && document.activeElement !== inp) inp.value = int(SLP.amt);
   if (r) { if (document.activeElement !== r) r.value = String(SLP.wi); r.setAttribute('aria-valuetext', slpWl(SLP.wi, true)); }
-  $('#slp-wo').innerHTML = w == null ? 'Full range <small>0 → ∞</small>' : `${slpWl(SLP.wi)} <small>${MINUS}${+(100 - 100 / (1 + w)).toFixed(1)}% / +${+(w * 100).toFixed(1)}% · ${px(p.price / (1 + w))}–${px(p.price * (1 + w))}</small>`;
+  $('#slp-wo').innerHTML = w == null ? 'Full range <small>0 → ∞</small>' : `${slpWl(SLP.wi)} <small>${MINUS}${+(100 - 100 / (1 + w)).toFixed(1)}% / +${+(w * 100).toFixed(1)}% · ${isNum(dPrice(p)) ? `${px(dPrice(p) / (1 + w))}–${px(dPrice(p) * (1 + w))}${pxUnit(p) ? ' ' + esc(pxUnit(p)) : ''}` : DASH}</small>`;
   $('#slp-strip').innerHTML = slpStrip(d);
   $('#slp-res').innerHTML = slpResHtml(p);
   const cb = $('#slp-cmpb'), cm = $('#slp-cmp');
