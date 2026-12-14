@@ -133,7 +133,16 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
                                 //   older data has none: plain text). See "Token links" below
   feeTier: <fraction, e.g. 0.003>, dynamicFee: <bool>, lpKeeps: <fraction LPs keep after the protocol's cut|null>,
                                 // read per venue: Uniswap v3 1 − 1/N per nibble; PancakeSwap v3 1 − fp/10,000 per 16-bit
-                                // share (about 0.66); v4 from slot0's protocolFee and lpFee
+                                // share (about 0.66); v4 from slot0's protocolFee and lpFee (lib/pools.mjs feeSettings)
+  lpFeePct: <percent|null>,     // the LPs' fee per swap in percent: v3 the tier × the LPs' share (the mean of both input
+                                //   sides), v4 slot0's lpFee (e.g. 1 for a 1% pool); null when slot0's setting was not read
+  protoFeePct: <percent|null>,  // the protocol's cut per swap in percent: v3 the tier × its 1/N (PancakeSwap fp/10,000)
+                                //   share, v4 slot0's protocolFee (the mean of the two directions); 0 = read as zero, null =
+                                //   not read. (From the APR audit's scanner, 14 Dec 2026; older data has neither.)
+  routeTier: <fraction|null>,   // the fee a re-centre's swap pays (Window.swapCost): the cheapest pool of the same pair on
+                                //   the same chain with real liquidity (lib/economics.mjs routeTiers: at least 50 tickets'
+                                //   worth within ±9% of its price, swaps that reproduce its books, not a dynamic fee), else
+                                //   the pool's own feeTier; null when the pool's own tier is unread
   hooks: "<address>"|null,       // null: no hook (v3, or a v4 pool keyed with the zero address; scanners before 13 Dec 2026
                                 //   published the zero address there, which the page read as a hook)
   verified: true|false|null,    // true = swaps reproduce the fee counters; false = "unverified" (can't be checked, e.g. a hook
@@ -189,8 +198,11 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
                                 // pass; the 7d and 30d windows' retailShare and routing read it
   checks: [{ id: "<id>", label: "<short>", ok: true|false|null }],   // the per-pool checklist, e.g. "12/12 checks pass"
   gemFirstAt: <ms|null>,        // first pass where the default window's gem reached gemAt ("new since you last looked")
-  daily: [{ t, feesPer1k, net }],   // up to 30 days: USD a day for $1,000 at the price after dilution at the ticket, and
-                                    // net of LVR and re-range costs; the latest entry is the last 24 hours
+  daily: [{ t, feesPer1k, net, src }],   // up to 30 days: USD a day for $1,000 at the price after dilution at the ticket,
+                                    // and net of LVR and re-range costs (the default window's); the latest entry is the last
+                                    // 24 hours. src: 's' = the settled UTC day's own swaps (lib/exactfees.mjs, the exact fees
+                                    // history.json shows; t = the next day's 00:00), 'x' = the fee counters over the daily
+                                    // rows (or, for the last entry, the hourly ones). From 14 Dec 2026; older data has no src
   pattern: "steady"|"bursty"|"emerging"|"fading"|"mixed"|null,
   burst: { maxDay, medianDay, burstDays, oneTrader: <share of the biggest day's fees from its largest tx|null> },
   watch?: 1                     // on the owner's watch list ("Watch list" below). Owner-only: with key slots it moves to
@@ -207,10 +219,30 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
 {
   days: <days actually covered>, partial: <bool>,      // a young pool covers fewer days than the window
   volUsd, lpFeesUsd, protocolFeesUsd, swaps, traders,
-  sigma: <daily volatility>, range: <half-width r, log>, rerangeDays: <n|null>,
+       // lpFeesUsd: the fee counters (Δ feeGrowthGlobal × the interval's liquidity), with every settled UTC day the swaps
+       //   were read for in place of the counters over it (the APR audit of 14 Dec 2026: the counters misread a day the
+       //   active liquidity jumped, ETH/LCX v4 13-20% low). A day held only as a token1 total (read before 11 Dec 2026) counts
+       //   only when the pool's own price that day was within 10% of the market (lib/exactfees.mjs windowDays); a day not read
+       //   is the counters', never 0. traders = the window's distinct transactions (24h only), as before
+  feeSrc: { s: <days from the swaps>, x: <days from the counters> }|null,   // how lpFeesUsd was made (null with no fees)
+  sigma: <daily volatility>, sigBasis: "1h"|"1d"|null, range: <half-width r, log>, rerangeDays: <n|null>,
+       // sigma (from 14 Dec 2026): hourly log returns of the pool's own price in every window (the hourly snapshot rows
+       //   inside it: the 14 days the hourly tier keeps, so the 30d window's σ reads its last 14 days), σ² = Σ r² / Σ Δt in
+       //   days; an hour counts only when the pool's price was within 10% of the market's at that moment (the token prices'
+       //   history; log-linear between its points; an hour with no market price near enough counts), else it is left out
+       //   and the next return bridges it. Too few hourly returns (under 12, or spanning under half of the window's covered
+       //   days or 14 days, the shorter): the daily closes, gated the same way. sigBasis says which ('1h' | '1d'; null: no
+       //   σ). Before: the 30d window read daily closes and missed the intraday swings whose fees it still counted
   inRangeUsd: <value already inside ±r: the "V" in fee APR = 365·F/(V+S); shown as ROOM>,
   feeApr, lvr, swapCost, gas, net, edge,               // annualised fractions at the ticket; edge = feeApr ÷ lvr
+       // swapCost = re-ranges a year × ½ × (the pool's routeTier + 0.05% impact): the pair's cheapest liquid pool, else the
+       //   pool's own tier (before 14 Dec 2026 min(tier, 0.3%), a cheaper route assumed: 1%+ pools cost about 3× that)
   aggApr: <fees ÷ total TVL: "what trackers show">,
+  top3Share: <0..1|null>,       // the share of the window's fees its 3 biggest days earned, over the days the gem's yield reads
+                                //   (the daily record's last 7 or 30 entries); null for 24h and with under 4 days of data
+  netEx3: <annualised fraction|null>,   // the net APR without those 3 days: feeApr × (the other days' mean ÷ every day's mean)
+                                //   − lvr − swapCost − gas, same units as net; null as top3Share (a window with no fees at
+                                //   all: net)
   parkedAvg: <0..1|null>, strandedShare: <0..1|null>, markout: <markout ÷ fee|null>,
   flow: { retailShare: <0..1|null>, driftCorr: <−1..1|null>, routing: <0..1|null>, senders: <n|null> },   // lib/flowq.mjs:
        // retailShare = the share of LP fees from swaps that are not arb-like (arb-like = moves the pool toward the price
@@ -223,22 +255,32 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
        // senders = distinct tx.from over all the day's transactions (24h only; null unless every one was read)
   gem: { total: <0..100|null>, yield, thinness, flow, staying, warnings: ["..."], missing: ["..."],
          tags: ["unconfirmed"|"one-off"|"unchecked"],
-         why: { y, yd, yx, yh, th, mk, tr, ps, sd, ws, ia, sp, sf: [], sn: [], dp, df: [], dn: [], wn: [] } },
+         why: { y, yd, yx, yh, yz, th, mk, tr, td, ps, sd, ws, ia, sp, sf: [], sn: [], dp, df: [], dn: [], wn: [] } },
        // why (from v0.8.x scanners; older data has none, and the page then hides its "Why ?" link): what each part read and
        // how the gates went, for the dashboard's "Why this pool?" breakdown. Missing is never zero: an input not read is null.
-       //   y  the typical day's net per $1,000 a day Yield now read; yd the days its median took (3-7), 0 = too little
-       //      history, the window's own net stood in; yx 1 = a one-off day was left out of it; yh 1 = a one-trader day with
-       //      no history behind it was halved
+       //   y  the typical day's net per $1,000 a day Yield now read; yd the days its median took (3 up to the window's 7 or
+       //      30), 0 = too little history or the 24h window (its one day), the window's own net stood in; yx 1 = a one-off day
+       //      was left out of it; yh 1 = a one-trader day with no history behind it was halved
+       //   yz 1 = the window's own net was at or below zero, so the yield part is 0 (from 14 Dec 2026)
        //   th thinness (the day's LP fees ÷ the value at the price); mk markout ÷ fee and tr traders a week (flow; a 7d or
-       //      30d window reads the latest replay); ps the persistence score behind staying power (null: not measured, the
+       //      30d window reads the latest replay). tr (from 14 Dec 2026) = the distinct senders (tx.from) of the pool's swaps
+       //      over the last 7 days (lib/flowq.mjs: a record of 32-bit sender fingerprints carried pass to pass in
+       //      out/cache/senders.json beside the market caches, never an address; every transaction of the day's swaps is
+       //      read within the per-pass caps); before, the day's distinct transactions × 7. td = the days of the 7 the count
+       //      covers with every sender read (under 7: a lower bound while the record builds up or after the cache was lost;
+       //      0: some recent senders unread, a lower bound); tr null = no sender read yet (flow is then missing, never 0)
+       //      ps the persistence score behind staying power (null: not measured, the
        //      part counts 0); sd days stranded of the last 30, ws the nearest wall in σ-weeks (99: none in view), ia the
        //      share held by inactive wallets
        //   sp/dp safety and data checks passed; sf/df the ids that failed (no gem); sn/dn the ids that did not run (a
        //      safety one caps at 40, a data one costs 5); wn the warnings (10 points each). The ids are the pool's checks.
        //   total = max(0, yield + thinness + flow + staying − 10·wn − 5·dn), capped at 40 when sn is not empty; null when
        //   sf or df is not empty (lib/gem.mjs whyTotal; test/gem-why.test.mjs, and the scan end to end)
-       // Gem now (lib/gem.mjs gemNow): yield now 45 (the median of the last 7 days' net per $1,000 a day) + thinness 25
-       // (the day's LP fees ÷ the value at the price) + flow 20 (markout ÷ fee, traders) + staying power 10 (bonus).
+       // Gem now (lib/gem.mjs gemNow): yield now 45 (the median of the window's own days' net per $1,000 a day: 7 for the
+       // 7d window, 30 for the 30d one, the 24h window's own net; each day net of that window's own LVR and re-range costs;
+       // 0 when the window's own net is ≤ 0) + thinness 25 (the day's LP fees ÷ the value at the price) + flow 20
+       // (markout ÷ fee, distinct senders a week) + staying power 10 (bonus). Before 14 Dec 2026 every window read the last
+       // 7 days' fees less its own span's costs, so a 30-day window could score a full yield on a negative net (ETH/WOO).
        // A failed check → no gem; a safety check not run → capped at 40 ("unchecked"); a data check not run → −5.
   lenses: ["stranded"|"one-sided"|"fresh"|"bigmove"|"calm"|"toxic"|"cexled"|"retail"],
        // cexled: pool.cex.cexRatio ≥ 10 and tierVsSigma ≥ 2; retail: flow.retailShare ≥ 0.6, or ≥ 0.1 above the next
@@ -377,7 +419,7 @@ The counters' day (Δ feeGrowth × the interval's liquidity) uses one liquidity 
 - **Valued** as the counters' days are: kept as `[q, px]` (`q` = token1 raw units with token0's side converted at `px`, the pool's own price at the day's last block), priced at the day's close (`lib/feehist.mjs` `exactUsd`).
 - **Cross-check** (public log, one line `exact fees: …`, counts, one ratio and seconds only): `N pool-days from swaps, median swap÷growth R over M days, K days differ >20%` on the days with both (the counters' ≥ $10), then per chain the days added, jobs read and unread (with why), jobs left and by which cap, coverage (days held of the days each pool can have since its creation, within the year) and seconds and calls. The sealed check `exact fees` passes with the median within 10% of 1 over 20 days or more; a day far apart is expected where liquidity moved within it.
 - **The day's volume too** (14 Nov 2026): Σ each counted swap's input amount, token0's side at `px` (`sx` `v`), drawn as `yv` `'s'` (above). Days held from before have none and keep the candle.
-- **Never in a score**, as the rest of `y`: the windows read the raw tiers only.
+- **In the windows (from 14 Dec 2026, the APR audit's fix 2):** `sx`'s settled days, never `y`'s estimates or deep record, stand in for the fee counters over the same day in the 24h, 7d and 30d windows' fees and in the daily record (`lib/exactfees.mjs` `windowDays`, `lib/windows.mjs` `pool.exact`; Window `feeSrc` and daily `src` say which days). A day with the split counts as its two token amounts, valued at the window's prices like the counters; a day held only as `q` counts only when its `px` was within 10% of the market that day (`lib/sanity.mjs` `marketBook`, the same book the history's gates use); anything else is left to the counters. The windows read the cache as the pass found it (the exact fees read after the windows), so a newly read day counts from the next pass.
 
 ## snapshots.json
 
@@ -407,7 +449,7 @@ Deep = { d0: <UTC day ms>|null, q: [<n|null>], px: [<n|null>], r0: [<n|null>]?, 
 - **`tv`**: the TVL readings, one entry a pool: `q` = what the pool held at the day's end in token1 raw units (token0's side converted at `px`), `px` = token1 raw per token0 raw at the reading (6 significant digits), `s` = one character a day, its source (`r`, `b`, `m`; `.` = no reading: never 0). A pool not scanned for 30 days is dropped; a loop of older code rewrites `snapshots.json` without `tv` (the readings come back as the new code reads, the past ones from archive blocks again).
 - **`gt`**: the candle cache, one entry a pool: `b` = which of the pool's tokens GeckoTerminal's base is (its close values that side), `v`/`c` columns from `d0` (`null` = no candle that day: never 0). Kept for 30 days after a pool was last asked for. A loop of older code rewrites `snapshots.json` without `y` and `gt` (they come back as the new code runs).
 
-- **What reads what.** `history.json` charts every row. The time windows read exactly what they always read: 7 days of the hourly tier (windows up to 7 days) and 30 days of the daily one, each plus one step (`lib/windows.mjs` `READS`), so `24h`, `7d` and `30d` are unchanged by the longer store (`test/windows.test.mjs`); a configured window longer than 30 days would read its own span of daily rows.
+- **What reads what.** `history.json` charts every row. The time windows read exactly what they always read: 7 days of the hourly tier (windows up to 7 days) and 30 days of the daily one, each plus one step (`lib/windows.mjs` `READS`), so `24h` and `7d` are unchanged by the longer store (`test/windows.test.mjs`); since the APR audit (14 Dec 2026) a window longer than 7 days also reads the hourly rows inside its own span for its σ (today the 14 days the hourly tier keeps); a configured window longer than 30 days would read its own span of daily rows.
 - **Never a pre-creation row.** A row with no price read and both fee counters at exactly 0 is what a pool that did not exist yet answers (a v4 pool before its initialisation reads 0 everywhere); it is never stored, and an older store holding one loses it on load. Stored, it would book the pool's whole lifetime of fees into its first real interval.
 - **Backfill** (`lib/backfill.mjs`, run by the scan through archive nodes: drpc, mevblocker, blockscout). Each pass asks for the moments a pool's series is missing: 5 minutes past each empty UTC hour of the last 14 days and past the first hour of each empty UTC day of the last 90 (one read fills a day and its first hour). Order: the 24h window's hours, the 30d window's days, the 7d window's hours, then the older days, then the older hours; newest first. Budget per pass: at most 120 batches (one block and up to 250 calls each, 3 at a time) and none started after 60 seconds; whatever is left is still missing next pass, so the backfill resumes by itself until both tiers are full, and costs nothing once they are. Each moment's block comes from the (time, block) pairs the store holds; where the moments reach past them, a few block timestamps are read first, one every 3 days, so the clock interpolates instead of extrapolating (missed slots make a plain 12 s a block land hours off at 90 days). Each batch's own block timestamp (Multicall3) must be about as old as its block: a node that answers an old block with today's state is dropped. A pool not there yet at a moment (a v3 address with no code, a pool not initialised, a v4 pool StateView reads 0 for) gives no row; the moment becomes `nb`, and nothing at or before it, or before the pool's creation event, is asked for again. A row a few minutes off its mark is real data and is kept. The past maps (10, 20 and 30 days ago, for the persistence check) now carry their block timestamp too, and become full snapshot rows with their parked share.
 - **Size**, sealed, for about 100 pools: about 1.7 MB with 7 and 30 days, about 3.6–3.8 MB with 14 and 90 (made-up data of the same shape).
