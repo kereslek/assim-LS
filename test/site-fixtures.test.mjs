@@ -255,3 +255,29 @@ test('sealed case folders: the dummy passphrase opens them; stale, missing and r
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('v0.9.1: the fee split, the 3 biggest days and the σ basis follow the contract; old-format pools carry none of them', () => {
+  let withFee = 0, old = 0, spiky = 0;
+  for (const p of live.pools) {
+    if (!('lpFeePct' in p)) { old++; assert.ok(!('protoFeePct' in p), p.pair); for (const wk of W) if (p.w[wk]) assert.ok(!('top3Share' in p.w[wk]) && !('netEx3' in p.w[wk]) && !('sigBasis' in p.w[wk]), p.pair); continue; }
+    withFee++;
+    assert.ok(numOrNull(p.lpFeePct) && numOrNull(p.protoFeePct) && (p.lpFeePct === null) === (p.protoFeePct === null), `${p.pair}: percent or null`);
+    if (isNum(p.lpFeePct) && p.v === 3) assert.ok(close(p.lpFeePct + p.protoFeePct, p.feeTier * 100), `${p.pair}: v3 splits its tier`);
+    if (isNum(p.lpFeePct) && p.v === 4) assert.ok(close(p.lpFeePct, p.feeTier * 100) && p.protoFeePct >= 0, `${p.pair}: v4's LP fee is the tier, the protocol's on top`);
+    for (const wk of W) {
+      const w = p.w[wk];
+      if (!w) continue;
+      assert.ok(w.top3Share === null || (w.top3Share >= 0 && w.top3Share <= 1), `${p.pair} ${wk} top3Share`);
+      assert.ok(numOrNull(w.netEx3) && (w.top3Share !== null || w.netEx3 === null), `${p.pair} ${wk} netEx3`);
+      assert.ok([null, '1h', '1d'].includes(w.sigBasis), `${p.pair} ${wk} sigBasis`);
+      if (w.top3Share > 0.5) spiky++;
+    }
+  }
+  assert.ok(withFee > 80 && old > 10 && spiky > 3, JSON.stringify({ withFee, old, spiky }));
+  const by = (pair) => live.pools.find((p) => p.pair === pair);
+  assert.equal(by('IXOR/WETH').protoFeePct, 0.1); assert.equal(by('GOYO/WETH').lpFeePct, 1); assert.ok(by('JASAX/WETH').dynamicFee);
+  assert.ok(by('IXPAX/USDC').w['24h'].top3Share > 0.5 && by('IXPAX/USDC').w['24h'].netEx3 < 0, 'planted: a spiky pool that loses without its 3 biggest days');
+  assert.ok(!('lpFeePct' in by('ORARX/USDC')) && by('BRISK/WETH').lpFeePct === null, 'an old-format pool, an unread protocol cut');
+  const velna = live.pools.filter((p) => p.pair === 'VELNA/WETH' && p.w['24h'] && p.w['24h'].net < 0 && p.w['24h'].gem.total >= 55);
+  assert.ok(velna.length >= 1, 'a losing pool with a high gem in the default window');
+});
