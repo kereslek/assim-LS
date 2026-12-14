@@ -52,6 +52,12 @@ test('the scan writes sealed outputs per docs/DATA.md and prints only areas, pas
   assert.equal(live.defaultWindow, '24h');
   assert.ok(live.pools.every((p) => Array.isArray(p.daily) && p.daily.length <= 30 && 'pattern' in p && 'burst' in p && !('daily' in (p.w['24h'] || {}))));
   assert.ok(live.pools.every((p) => p.w['24h'] == null || Array.isArray(p.w['24h'].gem.tags)), 'Gem now carries its tags');
+  // traders a week is never blank while the sender record is new (this world serves no transactions: no sender is read, so
+  // the day's transactions × 7 stand in, flagged tx 1), and the flow part never goes missing for it (the coordinator, 14 Dec 2026)
+  for (const p of live.pools) for (const wk of live.windows) {
+    const g = p.w[wk]?.gem;
+    if (g) assert.ok(Number.isFinite(g.why.tr) && g.why.tx === 1 && !g.missing.includes('flow'), `${p.pair} ${wk}: ${JSON.stringify([g.why.tr, g.why.tx, g.missing])}`);
+  }
   // "Why this pool?": every window's gem carries its why, the checks it counts are the pool's own checklist, and the parts
   // less the deductions give the published total
   for (const p of live.pools) for (const wk of live.windows) {

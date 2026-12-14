@@ -199,7 +199,8 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
   checks: [{ id: "<id>", label: "<short>", ok: true|false|null }],   // the per-pool checklist, e.g. "12/12 checks pass"
   gemFirstAt: <ms|null>,        // first pass where the default window's gem reached gemAt ("new since you last looked")
   daily: [{ t, feesPer1k, net, src }],   // up to 30 days: USD a day for $1,000 at the price after dilution at the ticket,
-                                    // and net of LVR and re-range costs (the default window's); the latest entry is the last
+                                    // and net of LVR and re-range costs (the record the default window's yield reads: for the
+                                    // 24h window the 7d window's, its dilution and costs); the latest entry is the last
                                     // 24 hours. src: 's' = the settled UTC day's own swaps (lib/exactfees.mjs, the exact fees
                                     // history.json shows; t = the next day's 00:00), 'x' = the fee counters over the daily
                                     // rows (or, for the last entry, the hourly ones). From 14 Dec 2026; older data has no src
@@ -255,20 +256,23 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
        // senders = distinct tx.from over all the day's transactions (24h only; null unless every one was read)
   gem: { total: <0..100|null>, yield, thinness, flow, staying, warnings: ["..."], missing: ["..."],
          tags: ["unconfirmed"|"one-off"|"unchecked"],
-         why: { y, yd, yx, yh, yz, th, mk, tr, td, ps, sd, ws, ia, sp, sf: [], sn: [], dp, df: [], dn: [], wn: [] } },
+         why: { y, yd, yx, yh, yz, th, mk, tr, td, tx, ps, sd, ws, ia, sp, sf: [], sn: [], dp, df: [], dn: [], wn: [] } },
        // why (from v0.8.x scanners; older data has none, and the page then hides its "Why ?" link): what each part read and
        // how the gates went, for the dashboard's "Why this pool?" breakdown. Missing is never zero: an input not read is null.
        //   y  the typical day's net per $1,000 a day Yield now read; yd the days its median took (3 up to the window's 7 or
-       //      30), 0 = too little history or the 24h window (its one day), the window's own net stood in; yx 1 = a one-off day
-       //      was left out of it; yh 1 = a one-trader day with no history behind it was halved
-       //   yz 1 = the window's own net was at or below zero, so the yield part is 0 (from 14 Dec 2026)
+       //      30; the 24h window reads the 7d window's), 0 = too little history, the window's own net stood in; yx 1 = a
+       //      one-off day was left out of it; yh 1 = a one-trader day with no history behind it was halved
+       //   yz 1 = the net the yield reads (the window's own; the 24h window's: the 7d net) was at or below zero, so the yield
+       //      part is 0 (from 14 Dec 2026)
        //   th thinness (the day's LP fees ÷ the value at the price); mk markout ÷ fee and tr traders a week (flow; a 7d or
        //      30d window reads the latest replay). tr (from 14 Dec 2026) = the distinct senders (tx.from) of the pool's swaps
        //      over the last 7 days (lib/flowq.mjs: a record of 32-bit sender fingerprints carried pass to pass in
        //      out/cache/senders.json beside the market caches, never an address; every transaction of the day's swaps is
-       //      read within the per-pass caps); before, the day's distinct transactions × 7. td = the days of the 7 the count
-       //      covers with every sender read (under 7: a lower bound while the record builds up or after the cache was lost;
-       //      0: some recent senders unread, a lower bound); tr null = no sender read yet (flow is then missing, never 0)
+       //      read within the per-pass caps); before, the day's distinct transactions × 7. Never blank while the record is
+       //      new or partial (lib/flowq.mjs tradersWeek): td 7 = the week's own senders; td under 7 = the record covers that
+       //      many days, scaled to 7 (n × 7 ÷ days, days at least 1, so at most 7×); td 0 = some recent senders unread, the
+       //      ones read as a lower bound; tx 1 (td null) = no sender read at all, the day's transactions × 7 stand in (an
+       //      upper bound: the old count, never more flow than before). tr null only when the day's swaps were unread
        //      ps the persistence score behind staying power (null: not measured, the
        //      part counts 0); sd days stranded of the last 30, ws the nearest wall in σ-weeks (99: none in view), ia the
        //      share held by inactive wallets
@@ -277,8 +281,9 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
        //   total = max(0, yield + thinness + flow + staying − 10·wn − 5·dn), capped at 40 when sn is not empty; null when
        //   sf or df is not empty (lib/gem.mjs whyTotal; test/gem-why.test.mjs, and the scan end to end)
        // Gem now (lib/gem.mjs gemNow): yield now 45 (the median of the window's own days' net per $1,000 a day: 7 for the
-       // 7d window, 30 for the 30d one, the 24h window's own net; each day net of that window's own LVR and re-range costs;
-       // 0 when the window's own net is ≤ 0) + thinness 25 (the day's LP fees ÷ the value at the price) + flow 20
+       // 7d window, 30 for the 30d one; the 24h window takes the 7d window's yield, its record, costs and zero rule, its own
+       // net staying its own, and a pool too young for a 7d net its own; each day net of that window's own LVR and re-range
+       // costs; 0 when that window's net is ≤ 0) + thinness 25 (the day's LP fees ÷ the value at the price) + flow 20
        // (markout ÷ fee, distinct senders a week) + staying power 10 (bonus). Before 14 Dec 2026 every window read the last
        // 7 days' fees less its own span's costs, so a 30-day window could score a full yield on a negative net (ETH/WOO).
        // A failed check → no gem; a safety check not run → capped at 40 ("unchecked"); a data check not run → −5.

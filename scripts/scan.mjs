@@ -49,7 +49,7 @@ import { historyRows } from '../lib/charts.mjs';
 import { feeSpikes } from '../lib/spikes.mjs';
 import { marketBook, gatePool, emptyTally, addTally, gateLine } from '../lib/sanity.mjs';
 import { CHAINS, CHAIN_IDS, timeOfBlock, blockAtTime, blocksBack, ageOfBlocksBack, chainOn } from '../lib/chains.mjs';
-import { classifySwaps, retailShare, driftCorr, routingShare, sendersOf, txSample, dailyFlow, nextFlowDaily, FLOWQ, nextSenders, sendersWeek, packSenders, unpackSenders } from '../lib/flowq.mjs';
+import { classifySwaps, retailShare, driftCorr, routingShare, sendersOf, txSample, dailyFlow, nextFlowDaily, FLOWQ, nextSenders, sendersWeek, tradersWeek, packSenders, unpackSenders } from '../lib/flowq.mjs';
 import { routerName } from '../lib/routers.mjs';
 import { cexVolumes, makeCexCache, cexScreen, CEX_BUDGET } from '../lib/cex.mjs';
 import { lensCexLed } from '../lib/lenses.mjs';
@@ -912,9 +912,13 @@ async function writeOutputs() {
     weekOf.set(p.id, sendersWeek(rec, { now: X.passT }));
   }
   try { fs.mkdirSync('out/cache', { recursive: true }); fs.writeFileSync(sndFile, JSON.stringify(packSenders(sndRec, { now: passT }))); } catch { /* the record starts over */ }
+  // the gem's traders a week (lib/flowq.mjs tradersWeek): the senders, scaled to 7 days while the record builds up, a lower
+  // bound where some are unread, the day's transactions × 7 where none was read (never blank)
+  const twOf = new Map();
+  for (const X of ctxs) for (const p of X.mapped) if (!X.unreadIds.has(p.id)) twOf.set(p.id, tradersWeek(weekOf.get(p.id) ?? null, { txs: X.sums.get(p.id)?.txs ?? 0 }));
   {
-    const wk = [...weekOf.values()];
-    say(wk.length ? true : null, 'traders a week', `distinct senders over 7 days for ${wk.filter(Boolean).length} of ${wk.length} pools (${wk.filter((x) => x && x.days >= 7).length} over the full 7 days, ${wk.filter((x) => x && x.days < 7).length} lower bounds while the record builds up); ${txRead} transactions read this pass`);
+    const tw = [...twOf.values()], by = (f) => tw.filter((x) => x?.from === f).length;
+    say(tw.length ? true : null, 'traders a week', `${tw.length} pools: distinct senders over the full 7 days ${by('senders')}, scaled to 7 days while the record builds up ${by('scaled')}, lower bounds (senders unread) ${by('partial')}, the day's transactions × 7 (no sender read) ${by('txs')}; ${txRead} transactions read this pass`);
   }
 
   // The exchange-led screen (lib/cex.mjs): each pool's base token's centralised-exchange volume from CoinGecko
@@ -1027,8 +1031,8 @@ async function writeOutputs() {
         flow: (() => {
           if (X.unreadIds.has(p.id)) return {};
           // traders a week: distinct senders over the last 7 days (lib/flowq.mjs sendersWeek), for every window's gem
-          const wk = weekOf.get(p.id) ?? null, traders7d = wk ? wk.n : null, tradersDays = wk ? wk.days : null;
-          const gemFlow = { markoutToFee: p.markout ?? null, traders7d, tradersDays }; // the latest day's replay, for the gem of longer windows
+          const tw = twOf.get(p.id) ?? null, traders7d = tw ? tw.n : null, tradersDays = tw ? tw.days : null, tradersFrom = tw ? tw.from : null;
+          const gemFlow = { markoutToFee: p.markout ?? null, traders7d, tradersDays, tradersFrom }; // the latest day's replay, for the gem of longer windows
           // the day's largest tx's share of its LP fees (a burst one trader paid is a one-off)
           let tot = 0, topv = 0, unpriced = false;
           const byTx = new Map();
@@ -1039,7 +1043,7 @@ async function writeOutputs() {
           }
           for (const v of byTx.values()) topv = Math.max(topv, v);
           const topTxShare = !unpriced && tot > 0 ? topv / tot : null;
-          return { '24h': { swaps: r ? r.swaps : 0, traders: r ? r.txs : 0, markout: p.markout ?? null, topTxShare, traders7d, tradersDays }, '7d': { gemFlow }, '30d': { gemFlow } };
+          return { '24h': { swaps: r ? r.swaps : 0, traders: r ? r.txs : 0, markout: p.markout ?? null, topTxShare, traders7d, tradersDays, tradersFrom }, '7d': { gemFlow }, '30d': { gemFlow } };
         })() },
     });
     // the 24 h window's LP fees (from the fee counters) against the exact swap replay of the same day: within 10%

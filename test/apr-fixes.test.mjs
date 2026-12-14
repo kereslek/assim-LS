@@ -1,11 +1,13 @@
 // The APR audit's fixes (14 Dec 2026, the owner's "yes fix all"), each on made-up pools (MOCKUP · MADE-UP NUMBERS) built by
 // a small simulator: swaps move the fee counters exactly as a pool does (LP fee × 2^128 ÷ active liquidity), passes
 // snapshot the state, and the swap list is the independent answer (and the exact days the swaps give).
-//   1  the gem's yield reads its own window's days, each day's costs the window's own; a window whose net is ≤ 0 has no yield
+//   1  the gem's yield reads its own window's days, each day's costs the window's own; a window whose net is ≤ 0 has no yield;
+//      the 24h window takes the 7d window's yield (the coordinator's call: one day alone is too jumpy)
 //   2  a window counts the exact swap days in place of the counters' (Δ fee growth × the liquidity at an interval's ends)
 //   3  σ from hourly returns in every window, each hour within 10% of the market's; the daily closes only as a fallback
 //   4  a re-centre swaps through the pair's cheapest liquid pool, else the pool's own tier (no assumed 0.3% route)
-//   5  traders a week = distinct senders over the last 7 days, never the day's transactions × 7
+//   5  traders a week = distinct senders over the last 7 days, never the day's transactions × 7, and never blank while the
+//      record is new or partial (scaled to 7 days, a lower bound, or the old count as an upper bound)
 //   and the new fields: top3Share, netEx3, sigBasis per window; lpFeePct, protoFeePct per pool.
 // Every test fails on the code before the fixes (shown in the run log of 14 Dec 2026), and each runs a planted fault.
 // Namespace imports, so a function the old code lacks fails its own test only.
@@ -97,9 +99,6 @@ test('fix 1: the typical day reads the window\'s own days (span), not always the
   assert.deepEqual([g30.why.yd, g30.why.y, g30.parts.yield], [30, -1, 0], JSON.stringify(g30.why));
   const g7 = G.gemNow({ ...gemIn, daily: days(nets), netPer1kDay: 0.2, span: 7 });
   assert.deepEqual([g7.why.yd, g7.why.y], [7, 2]);
-  // the 24-hour window: its one day is its own net (yd 0)
-  const g1 = G.gemNow({ ...gemIn, daily: days(nets), netPer1kDay: 0.2, span: 1 });
-  assert.deepEqual([g1.why.yd, g1.why.y], [0, 0.2]);
   // planted fault: the last 7 days read for the 30-day window give it the full yield the bug gave
   assert.ok(G.gemNow({ ...gemIn, daily: days(nets), netPer1kDay: 0.2, span: 7 }).parts.yield > g30.parts.yield);
 });
@@ -108,13 +107,17 @@ test('fix 1: every window\'s yield is the median of its own days, each day net o
   // σ 5% a day; small swaps for 23 days, then a busy week: the 30-day net is below zero, the last week's days above it
   const price = walk(0.05, 11), s = sim({ price, usd: (t) => (t > NOW - 7 * DAY ? 3000 : 100) });
   const ws = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, exact: s.exact, market: marketOf(price) }, config: CONFIG, chain: 'ethereum' });
-  for (const [k, w] of Object.entries(ws)) {
-    const span = Math.max(1, Math.round(W.windowMs(k) / DAY)), cost = ((w.lvr + w.swapCost + w.gas) * 1000) / 365;
+  for (const k of ['7d', '30d']) {
+    const w = ws[k], span = Math.round(W.windowMs(k) / DAY), cost = ((w.lvr + w.swapCost + w.gas) * 1000) / 365;
     for (const d of w.daily) if (d.feesPer1k != null) assert.ok(Math.abs(d.feesPer1k - cost - d.net) <= 0.002 * Math.max(1, Math.abs(d.net)), `${k}: a day's net is its fees less this window's costs`);
     const own = w.daily.slice(-span).map((d) => d.net).filter(Number.isFinite);
-    if (own.length >= 3) assert.ok(Math.abs(w.gem.why.y - median(own)) <= 1e-3 * Math.max(1, Math.abs(median(own))) && w.gem.why.yd === own.length, `${k}: the median of its own ${own.length} days (yd ${w.gem.why.yd})`);
-    else assert.equal(w.gem.why.yd, 0, `${k}: the window's own net stands in`);
+    assert.ok(own.length >= 3 && Math.abs(w.gem.why.y - median(own)) <= 1e-3 * Math.max(1, Math.abs(median(own))) && w.gem.why.yd === own.length, `${k}: the median of its own ${own.length} days (yd ${w.gem.why.yd})`);
   }
+  // the 24h window: the 7d window's yield (its record, its costs, its zero rule); its own net stays its own
+  const w24 = ws['24h'], w7 = ws['7d'];
+  assert.deepEqual([w24.gem.yield, w24.gem.why.y, w24.gem.why.yd, w24.gem.why.yz], [w7.gem.yield, w7.gem.why.y, w7.gem.why.yd, w7.gem.why.yz]);
+  assert.deepEqual(w24.daily, w7.daily, 'the record its yield read is the one it publishes');
+  assert.ok(w24.sigma !== w7.sigma && w24.net !== w7.net, 'its own σ and net');
   const w30 = ws['30d'];
   assert.ok(w30.gem.why.yd >= 28, `the 30-day window reads its 30 days: yd ${w30.gem.why.yd}`);
   assert.ok(w30.net <= 0, `precondition: the 30-day net ${w30.net} is below zero`);
@@ -124,6 +127,27 @@ test('fix 1: every window\'s yield is the median of its own days, each day net o
   // planted fault: the 30-day typical day read from the last 7 days, without the zero rule, scores a yield
   const g = G.gemNow({ daily: w30.daily, thinness: 0.004, markoutToFee: 0.2, traders7d: 150, checks: [], span: 7 });
   assert.ok(g.parts.yield > 0);
+});
+
+test('fix 1: the 24h window takes the 7d window\'s yield: a quiet day after a good week keeps it, a busy day after a bad week does not (planted fault: its own day)', () => {
+  const price = walk(0.04, 17), market = marketOf(price);
+  const ws = (usd) => { const s = sim({ price, usd }); return W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, exact: s.exact, market }, config: CONFIG, chain: 'ethereum' }); };
+  // a good week, then a quiet last day: the 24h net is below zero, the 7d net above it
+  const a = ws((t) => (t > NOW - DAY ? 20 : t > NOW - 8 * DAY ? 2500 : 500));
+  assert.ok(a['24h'].net < 0 && a['7d'].net > 0, `precondition: 24h ${a['24h'].net}, 7d ${a['7d'].net}`);
+  assert.ok(a['24h'].gem.yield > 0 && a['24h'].gem.yield === a['7d'].gem.yield && a['24h'].gem.why.yz === 0, JSON.stringify(a['24h'].gem.why));
+  assert.equal(a['24h'].gem.why.y, a['7d'].gem.why.y);
+  // a bad week, then one busy day: the 24h net is above zero, the 7d net below it → no yield
+  const b = ws((t) => (t > NOW - DAY ? 8000 : 50));
+  assert.ok(b['24h'].net > 0 && b['7d'].net <= 0, `precondition: 24h ${b['24h'].net}, 7d ${b['7d'].net}`);
+  assert.deepEqual([b['24h'].gem.yield, b['24h'].gem.why.yz, b['24h'].gem.why.y], [0, 1, b['7d'].gem.why.y]);
+  // a pool too young for a 7-day net keeps its own record and net (never a blank yield)
+  const y = sim({ days: 2, price });
+  const wy = W.allWindows({ series: y.series, cur: y.cur, pool: { ...POOL, flow: FLOW }, config: CONFIG, chain: 'ethereum' });
+  assert.ok(wy['7d'].net === null && Number.isFinite(wy['24h'].net) && wy['24h'].gem.yield !== null, JSON.stringify([wy['7d'].net, wy['24h'].gem.yield]));
+  // planted fault: the 24h window scoring its own day gives the busy day after a bad week a yield
+  const own = G.gemNow({ daily: b['24h'].daily.slice(-1), netPer1kDay: (b['24h'].net * 1000) / 365, thinness: 0.004, markoutToFee: 0.2, traders7d: 150, checks: [], span: 1 });
+  assert.ok(own.parts.yield > 0);
 });
 
 // ---- 2. exact swap days in place of the counters ----------------------------------------------------------------------
@@ -308,6 +332,39 @@ test('fix 5: the sender record: a sender counted once over 7 days, older ones dr
   assert.deepEqual(F.sendersWeek(F.unpackSenders(JSON.parse(json)).get('other'), { now: t10 }), F.sendersWeek(r10, { now: t10 }));
   // planted fault: counting transactions instead of senders reads 3 on day 1, not 2
   assert.notEqual(new Set([hx(1), hx(2), hx(3)]).size, F.sendersWeek(F.nextSenders(null, { swaps: swapsOf([[1, 900], [2, 950], [3, 990]]), txs: new Map([[hx(1), { from: A }], [hx(2), { from: A }], [hx(3), { from: B }]]), now: t0, timeOf: timeOf(t0) }), { now: t0 }).n);
+});
+
+test('fix 5: the first pass after deploy (empty record, partial reads) gives every pool a gem and a flow part; scaled, lower bound and the old count flagged', () => {
+  const s = sim({ price: walk(0.02, 21) }), now = NOW, hx = (n) => '0x' + n.toString(16).padStart(64, '0'), from = (i) => '0x' + String(i % 9).padStart(40, '5');
+  const swaps = Array.from({ length: 40 }, (_, i) => ({ tx: hx(i + 1), block: 1000 - i }));
+  const timeOf = (b) => now - (1000 - b) * 12e3;
+  const all = new Map(swaps.map((x, i) => [x.tx, { from: from(i) }]));
+  const half = new Map([...all].slice(0, 20));
+  // each pool as the cap left it on the first pass: every sender read, half read, none read (over the cap), no swaps
+  const cases = { all: { swaps, txs: all }, half: { swaps, txs: half }, none: { swaps, txs: new Map() }, quiet: { swaps: [], txs: new Map() } };
+  const got = {};
+  for (const [k, c] of Object.entries(cases)) {
+    const wk = F.sendersWeek(F.nextSenders(null, { swaps: c.swaps, txs: c.txs, now, timeOf }), { now });
+    const tw = F.tradersWeek(wk, { txs: c.swaps.length });
+    const flow = { '24h': { swaps: c.swaps.length, traders: c.swaps.length, markout: 0.2, traders7d: tw?.n ?? null, tradersDays: tw?.days ?? null, tradersFrom: tw?.from ?? null } };
+    const w = run(s, '24h', { pool: { flow } });
+    assert.ok(w.gem.total !== null && w.gem.flow !== null && !w.gem.missing.includes('flow'), `${k}: ${JSON.stringify(w.gem.missing)}`);
+    got[k] = { tr: w.gem.why.tr, td: w.gem.why.td, tx: w.gem.why.tx, flow: w.gem.flow };
+  }
+  assert.deepEqual(got.all, { ...got.all, tr: 9 * 7, td: 1, tx: 0 }, 'a day covered: its 9 senders scaled to 7 days');
+  assert.deepEqual([got.half.tr, got.half.td, got.half.tx], [9, 0, 0], 'half read: the 9 senders read, a lower bound');
+  assert.deepEqual([got.none.tr, got.none.td, got.none.tx], [40 * 7, null, 1], 'none read: the day\'s transactions × 7, flagged');
+  assert.deepEqual([got.quiet.tr, got.quiet.td], [0, 1], 'no swaps: a real 0');
+  // the old count is an upper bound: never more flow than the old code gave (7 × the day's transactions)
+  assert.ok(G.flowScore({ markoutToFee: 0.2, traders7d: got.none.tr }) <= G.flowScore({ markoutToFee: 0.2, traders7d: 7 * 40 }));
+  // the scale: days at least 1, so at most 7×; a full week unscaled; a partial day never null
+  assert.deepEqual(F.tradersWeek({ n: 10, days: 0.4 }), { n: 70, days: 0.4, from: 'scaled' });
+  assert.deepEqual(F.tradersWeek({ n: 10, days: 3.5 }), { n: 20, days: 3.5, from: 'scaled' });
+  assert.deepEqual(F.tradersWeek({ n: 10, days: 7 }), { n: 10, days: 7, from: 'senders' });
+  assert.deepEqual(F.tradersWeek(null, { txs: null }), null);
+  // planted fault: the record alone (no fallback) leaves the over-the-cap pool without a flow part
+  const blank = run(s, '24h', { pool: { flow: { '24h': { swaps: 40, traders: 40, markout: 0.2 } } } });
+  assert.ok(blank.gem.missing.includes('flow'));
 });
 
 // ---- the new window fields: top3Share, netEx3 (and sigBasis above) --------------------------------------------------------

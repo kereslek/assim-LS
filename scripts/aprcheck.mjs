@@ -566,22 +566,25 @@ for (const t of targets) {
 
   // ---- the economics on these inputs (lib/economics.mjs formulas) ----
   const tier = v4 ? (pf[0] + pf[1]) / 2e6 + sNow.lpFee / 1e6 : key.fee / 1e6;
+  // the scanner's re-centre route (live.json routeTier: the pair's cheapest liquid pool, else its own tier; a pass
+  // before the APR fixes has none, and its own tier stands)
+  const routeS = isNum(t.s?.routeTier) ? t.s.routeTier : null;
   const sig = sigmaPool ?? sigmaMkt, r = suggestRange(sig, holdDays);
   const gasUsd = (() => { const w = t.s?.w?.['30d']; const N = isNum(w?.rerangeDays) && w.rerangeDays > 0 ? 365 / w.rerangeDays : null; return isNum(w?.gas) && N ? (w.gas * TICKET) / N : isNum(X.gasPrice) && isNum(ethNow) ? (X.gasPrice * 630000 / 1e18) * ethNow : null; })();
   const econ = (F, V, sg, rr) => {
     if (![F, V, sg, rr].every(isNum)) return null;
     const feeApr = (365 * F) / (V + TICKET), lvr = lvrApr(sg, rr), N = rerangesPerYear(sg, rr);
-    const swapsC = N * swapCostPerRerange(tier), swapsOwn = N * 0.5 * (tier + 0.0005), gas = isNum(gasUsd) ? (N * gasUsd) / TICKET : 0;
+    const swapsC = N * swapCostPerRerange(tier, routeS), swapsOwn = N * 0.5 * (tier + 0.0005), gas = isNum(gasUsd) ? (N * gasUsd) / TICKET : 0;
     return { feeApr, lvr, N, swapsC, swapsOwn, gas, net: feeApr - lvr - swapsC - gas, netOwn: feeApr - lvr - swapsOwn - gas };
   };
   const Fday = lpTot / span, Vr = isNum(r) ? band(r) : null;
   const E = econ(Fday, Vr, sig, r);
   const cfApr = isNum(rForCf) ? (cfTot / span) * 365 / TICKET : null;
   const lvrCf = isNum(rForCf) && isNum(sig) ? lvrApr(sig, rForCf) : null, Ncf = isNum(rForCf) && isNum(sig) ? rerangesPerYear(sig, rForCf) : null;
-  const netCf = [cfApr, lvrCf, Ncf].every(isNum) ? cfApr - lvrCf - Ncf * swapCostPerRerange(tier) - (isNum(gasUsd) ? (Ncf * gasUsd) / TICKET : 0) : null;
+  const netCf = [cfApr, lvrCf, Ncf].every(isNum) ? cfApr - lvrCf - Ncf * swapCostPerRerange(tier, routeS) - (isNum(gasUsd) ? (Ncf * gasUsd) / TICKET : 0) : null;
   // without the top 3 days
   const Fx3 = (lpTot - top3) / Math.max(1, span - 3), Ex3 = econ(Fx3, Vr, sig, r);
-  say(`economics (σ ${pc(sig, 2)}/d, hold ${holdDays} d → r ±${pc(r, 0)}, concentration ${r2(isNum(r) ? concentration(r) : null, 1)}×, gas ${usd(gasUsd)}/re-range): F ${usd(Fday)}/d over V ${usd(Vr)} → fee APR ${pc(E?.feeApr, 0)} · LVR ${pc(E?.lvr, 0)} · re-ranges ${r2(E?.N, 1)}/yr · swaps ${pc(E?.swapsC, 1)} (the scanner's ≤0.3% route) / ${pc(E?.swapsOwn, 1)} (this pool's own fee) · gas ${pc(E?.gas, 2)} · NET ${pc(E?.net, 0)} (${usd(isNum(E?.net) ? E.net * TICKET / 365 : null)}/d) · with the own-fee swaps ${pc(E?.netOwn, 0)}`);
+  say(`economics (σ ${pc(sig, 2)}/d, hold ${holdDays} d → r ±${pc(r, 0)}, concentration ${r2(isNum(r) ? concentration(r) : null, 1)}×, gas ${usd(gasUsd)}/re-range): F ${usd(Fday)}/d over V ${usd(Vr)} → fee APR ${pc(E?.feeApr, 0)} · LVR ${pc(E?.lvr, 0)} · re-ranges ${r2(E?.N, 1)}/yr · swaps ${pc(E?.swapsC, 1)} (the scanner's route: ${isNum(routeS) ? `${pc(routeS, 3)} tier` : 'its own tier'}) / ${pc(E?.swapsOwn, 1)} (this pool's own fee) · gas ${pc(E?.gas, 2)} · NET ${pc(E?.net, 0)} (${usd(isNum(E?.net) ? E.net * TICKET / 365 : null)}/d) · with the own-fee swaps ${pc(E?.netOwn, 0)}`);
   say(`counterfactual $1,000 re-centred at ±${pc(rForCf, 0)} earning each swap's LP fee × L_you÷(L_swap+L_you): fee APR ${pc(cfApr, 0)} (${usd(cfTot / span)}/d) → net ${pc(netCf, 0)}; without the top 3 days: fee APR ${pc(Ex3?.feeApr, 0)}, net ${pc(Ex3?.net, 0)}`);
   const sH = sigmaPath(1), s4 = sigmaPath(4), s24 = sigmaPath(24);
   const lvrH = isNum(sH) && isNum(r) ? lvrApr(sH, r) : null;
