@@ -108,7 +108,7 @@ test('the windows publish the why with the persistence inputs, and a longer wind
   }
   const checkList = [...SAFE, ok('fee-identity'), un('volatility-xcheck')];
   const pool = { feeTier: 0.003, lpKeeps: 1, d0: 6, d1: 6, usd0: 1, usd1: 1, tvlUsd: 2e7, gasUsd: 5, walls: { below: 0.3, above: 0.2 }, inactiveShare: 0.55, checkList,
-    warnings: ['hooked pool'], flow: { '24h': { swaps: 900, traders: 40, markout: 0.3 }, '7d': { gemFlow: { markoutToFee: 0.25, traders7d: 280 } } } };
+    warnings: ['hooked pool'], flow: { '24h': { swaps: 900, traders: 40, markout: 0.3, traders7d: 75, tradersDays: 7 }, '7d': { gemFlow: { markoutToFee: 0.25, traders7d: 280 } } } };
   const ws = allWindows({ series: merge(emptySeries(), rows, { now: NOW }), cur: rows.at(-1), chain: 'ethereum', pool, config: { ticket: 1000, holdDays: { ethereum: 14 } } });
   for (const [k, w] of Object.entries(ws)) {
     if (!w) continue;
@@ -119,7 +119,8 @@ test('the windows publish the why with the persistence inputs, and a longer wind
     if (w.gem.total != null) assert.equal(whyTotal(w.gem), w.gem.total, k);
     assert.ok(JSON.stringify(y).length < 260, `compact: ${JSON.stringify(y).length} bytes`);
   }
-  assert.ok(ws['24h'].gem.why.mk === 0.3 && Math.abs(ws['24h'].gem.why.tr - 280) <= 12, 'the day\'s own replay: about 40 traders a day is about 280 a week');
+  // traders a week: the distinct senders of the last 7 days, never the day's 40 transactions × 7 (the APR audit, 14 Dec 2026)
+  assert.ok(ws['24h'].gem.why.mk === 0.3 && ws['24h'].gem.why.tr === 75 && ws['24h'].gem.why.td === 7, 'the day\'s own replay with the week\'s distinct senders');
   assert.deepEqual([ws['7d'].gem.why.mk, ws['7d'].gem.why.tr], [0.25, 280], 'the 7-day window scores flow from the latest replay');
   // no walls and no inactive share read: null, never 0
   const bare = allWindows({ series: merge(emptySeries(), rows, { now: NOW }), cur: rows.at(-1), chain: 'ethereum', pool: { ...pool, walls: null, inactiveShare: null }, config: { ticket: 1000, holdDays: { ethereum: 14 } } })['24h'];

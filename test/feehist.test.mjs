@@ -349,7 +349,7 @@ function scanWindows(k, { strip = windowSeries, parts = () => PARTS } = {}) {
   const cur = series.h.at(-1);
   const gemFlow = { markoutToFee: 0.1, traders7d: 280 };
   const pool = { feeTier: 0.003, lpKeeps: [0.75, 1], d0: D0, d1: D1, usd0: USD0, usd1: USD1, tvlUsd: 4e5, gasUsd: 6, est: fy.y, gt,
-    flow: { '24h': { swaps: 120, traders: 40, markout: 0.1, topTxShare: 0.05 }, '7d': { gemFlow }, '30d': { gemFlow } } };
+    flow: { '24h': { swaps: 120, traders: 40, markout: 0.1, topTxShare: 0.05, traders7d: 280 }, '7d': { gemFlow }, '30d': { gemFlow } } };
   return { w: allWindows({ series: strip(series), cur, pool, config: { ticket: 1000, holdDays: { ethereum: 14 }, toxicMarkout: 0.6, minPairAgeDays: 180, windows: ['24h', '7d', '30d'] }, chain: 'ethereum' }, { parts: parts(fy) }), fy };
 }
 
@@ -374,7 +374,8 @@ test('isolation, by taint: the windows and the gem are identical whatever the es
   // planted leak 2: the gem's typical day taken from the estimated rows (scaled to a day's net per $1,000) → caught
   const leakyTypical = (fy) => ({ ...PARTS, typical: () => gemMedian(fy.y.filter((r) => r[2] === 'e').slice(-7).map((r) => r[1])) * 1e-7 });
   const l2 = [1, 1000].map((k) => scanWindows(k, { parts: leakyTypical }).w);
-  assert.notDeepEqual(l2[0]['24h']?.gem, l2[1]['24h']?.gem, 'leak into the gem caught');
+  // (the 7-day gem: its typical day is a median of its own days; the 24-hour window's one day is its own net)
+  assert.notDeepEqual(l2[0]['7d']?.gem, l2[1]['7d']?.gem, 'leak into the gem caught');
   // and the production strip: the windows are given no deep record
   assert.equal('y' in windowSeries({ h: [], d: [], y: { f: new Map(), r: [], nb: null } }), false);
 });

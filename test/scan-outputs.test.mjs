@@ -16,10 +16,11 @@ import { whyTotal } from '../lib/gem.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DUMMY = 'scan outputs test dummy passphrase, not a secret';
 const LIVE_KEYS = ['v', 't', 'phase', 'build', 'next', 'ticket', 'stopLoss', 'windows', 'defaultWindow', 'gemAt', 'chains', 'health', 'bench', 'pools', 'market'];
-const POOL_KEYS = ['id', 'chain', 'v', 'pair', 't0', 't1', 'feeTier', 'dynamicFee', 'lpKeeps', 'hooks', 'verified', 'firstSeen', 'createdAt', 'pairAgeDays', 'young',
+// lpFeePct, protoFeePct, routeTier and the windows' top3Share, netEx3, sigBasis, feeSrc: the APR audit's fields (14 Dec 2026)
+const POOL_KEYS = ['id', 'chain', 'v', 'pair', 't0', 't1', 'feeTier', 'dynamicFee', 'lpKeeps', 'lpFeePct', 'protoFeePct', 'routeTier', 'hooks', 'verified', 'firstSeen', 'createdAt', 'pairAgeDays', 'young',
   'tvlUsd', 'mapUsd', 'aggUsd', 'price', 'marketRatio', 'offMarket', 'shape', 'w', 'checks', 'gemFirstAt'];
-const WIN_KEYS = ['days', 'partial', 'volUsd', 'lpFeesUsd', 'protocolFeesUsd', 'swaps', 'traders', 'sigma', 'range', 'rerangeDays', 'inRangeUsd', 'feeApr', 'lvr',
-  'swapCost', 'gas', 'net', 'edge', 'aggApr', 'parkedAvg', 'strandedShare', 'markout', 'gem', 'lenses', 'spark'];
+const WIN_KEYS = ['days', 'partial', 'volUsd', 'lpFeesUsd', 'protocolFeesUsd', 'feeSrc', 'swaps', 'traders', 'sigma', 'sigBasis', 'range', 'rerangeDays', 'inRangeUsd', 'feeApr', 'lvr',
+  'swapCost', 'gas', 'net', 'edge', 'aggApr', 'top3Share', 'netEx3', 'parkedAvg', 'strandedShare', 'markout', 'gem', 'lenses', 'spark'];
 const finite = (x) => x === null || typeof x !== 'number' || Number.isFinite(x);
 const walk = (x) => (Array.isArray(x) ? x.every(walk) : x && typeof x === 'object' ? Object.values(x).every((v) => v !== undefined && walk(v)) : finite(x));
 // The contract check.

@@ -18,7 +18,9 @@ test('re-ranges: a ±9% range at 3.4% daily sigma exits about every 7 days', () 
   assert.equal(suggestRange(null, 7), null);
   assert.equal(suggestRange(0, 14), 0.01); // a perfect peg gets the minimum range, not a blank
   assert.ok(near(swapCostPerRerange(0.003), 0.00175, 1e-12));
-  assert.ok(near(swapCostPerRerange(0.01), 0.00175, 1e-12)); // a 1% pool re-centres through a cheaper route
+  // a 1% pool re-centres through its own 1% unless a cheaper pool of the pair is known (the APR audit, 14 Dec 2026)
+  assert.ok(near(swapCostPerRerange(0.01), 0.00525, 1e-12));
+  assert.ok(near(swapCostPerRerange(0.01, 0.003), 0.00175, 1e-12));
   assert.ok(near(swapCostPerRerange(0.0005), 0.0005, 1e-12));
 });
 

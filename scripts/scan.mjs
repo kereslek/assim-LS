@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import { makeRpc, mapLimit, getJson as rawGetJson } from '../lib/rpc.mjs';
 import { makeMulticall } from '../lib/multicall.mjs';
 import { encodeCall } from '../lib/abi.mjs';
-import { ZERO, DYNAMIC_FEE, TOPICS, decodeModifyLiquidity, readV3Slot0, readV4Slot0, readUint, v4Slot0Call, poolPrice, extremeFee, PANCAKE_V3, UNISWAP_V3_SPACING, v3LpKeeps } from '../lib/pools.mjs';
+import { ZERO, DYNAMIC_FEE, TOPICS, decodeModifyLiquidity, readV3Slot0, readV4Slot0, readUint, v4Slot0Call, poolPrice, extremeFee, PANCAKE_V3, UNISWAP_V3_SPACING, feeSettings } from '../lib/pools.mjs';
 import { readMaps, wordsFor, feeGrowthCalls, readFeeGrowth } from '../lib/maps.mjs';
 import { sqrtX96ToSqrt, ticksForLog } from '../lib/v3math.mjs';
 import { hollowness, shapeTag, bandStats, depthHistogram, nearestWalls, depthProfile, depthFields } from '../lib/shape.mjs';
@@ -40,15 +40,16 @@ import { marketBlock, carryMarket } from '../lib/market.mjs';
 import { DAY, parseStore, serializeStore, mergeStore, pastBlockAnswer } from '../lib/snapshots.mjs';
 import { BACKFILL, blockClock, storePoints, planBackfill, runBudgeted, retryJobs, readBackfill, probeMoments, oldestMissing } from '../lib/backfill.mjs';
 import { FEEHIST, DEEP_RANK, deepMoments, foldDeep, feeYear, fetchVolumes, packGt, unpackGt, windowSeries, median as midOf } from '../lib/feehist.mjs';
-import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine } from '../lib/exactfees.mjs';
+import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, windowDays } from '../lib/exactfees.mjs';
 import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines, splitWanted } from '../lib/tvlhist.mjs';
 import { allWindows, gemWarnings, isHooked } from '../lib/windows.mjs';
-import { buildPairs } from '../lib/pairs.mjs';
+import { buildPairs, pairKey } from '../lib/pairs.mjs';
+import { routeTiers, ROUTE } from '../lib/economics.mjs';
 import { historyRows } from '../lib/charts.mjs';
 import { feeSpikes } from '../lib/spikes.mjs';
 import { marketBook, gatePool, emptyTally, addTally, gateLine } from '../lib/sanity.mjs';
 import { CHAINS, CHAIN_IDS, timeOfBlock, blockAtTime, blocksBack, ageOfBlocksBack, chainOn } from '../lib/chains.mjs';
-import { classifySwaps, retailShare, driftCorr, routingShare, sendersOf, txSample, dailyFlow, nextFlowDaily, FLOWQ } from '../lib/flowq.mjs';
+import { classifySwaps, retailShare, driftCorr, routingShare, sendersOf, txSample, dailyFlow, nextFlowDaily, FLOWQ, nextSenders, sendersWeek, packSenders, unpackSenders } from '../lib/flowq.mjs';
 import { routerName } from '../lib/routers.mjs';
 import { cexVolumes, makeCexCache, cexScreen, CEX_BUDGET } from '../lib/cex.mjs';
 import { lensCexLed } from '../lib/lenses.mjs';
@@ -422,6 +423,14 @@ async function scanChain(CH, list) {
       if (s0 && s0.sqrtPriceX96 > 0n) { const x = Number(s0.sqrtPriceX96) / 2 ** 96; p.dailyPx.push({ t: dayTs[k], price: x * x }); }
     });
   });
+  // The re-centre's route per pool (lib/economics.mjs routeTiers): the cheapest pool of the same pair on this chain with
+  // real liquidity (ROUTE.in9PerTicket tickets within ±9%), whose swaps reproduce its books and whose fee is not dynamic;
+  // else the pool's own tier
+  const routeOf = routeTiers(mapped.map((p) => {
+    const f = feeSettings(p);
+    return { id: p.id, key: pairKey(p.t0, p.t1, { weth: WETH }), tier: f.feeTier, liquid: isNum(p.in9Usd) && p.in9Usd >= ROUTE.in9PerTicket * EXAMPLE_TICKET && p.verified !== false && !f.dynamicFee };
+  }));
+  for (const p of mapped) p.routeTier = routeOf.get(p.id) ?? null;
   const gp = await rpc.call('eth_gasPrice', []), ethUsd = tok.get(WETH)?.usd;
   const gasUsd = gp && ethUsd > 0 ? ((parseInt(gp, 16) * RERANGE_GAS) / 1e18) * ethUsd : null;
   Object.assign(X, { gp, gasUsd });
@@ -429,11 +438,14 @@ async function scanChain(CH, list) {
     const a = hist.series.get(keyOf(p.t0)), c = hist.series.get(keyOf(p.t1));
     // the market's token0-in-token1 at the pool's own sample moments (or by UTC day without them)
     const ratio = a && c ? (p.dailyPx.length >= 8 ? ratioAt(a, c, p.dailyPx.map((x) => x.t)) : ratioByDay(a, c)) : null;
+    // the market's token1 per token0 along the token prices' history (token0's own moments): a window's σ counts an hour of
+    // the pool's own price only within 10% of it (lib/windows.mjs SIGMA)
+    p.mktPath = a && c ? ratioAt(a, c, a.map((x) => x.t)).map((x) => ({ t: x.t * 1000, px: x.price })) : null;
     p.sigmaChain = dailySigma(p.dailyPx);
     p.sigmaMarket = ratio ? dailySigma(ratio) : null;
     p.sigma = p.sigmaChain ?? p.sigmaMarket;
     Object.assign(p, p.dailyPx.length >= 8 ? recentMoves(p.dailyPx) : ratio ? recentMoves(ratio) : { move7dLog: null, lastDayLog: null });
-    p.score = scorePool({ tick: p.s.tick, sqrt: p.sqrt, d1: p.d1, usdPer1: p.per1, activeL: p.L, feeTier: (p.v === 3 ? p.fee : p.s.lpFee) / 1e6, feesPerDayUsd: p.fees24h, sigma: p.sigma, walls: p.walls },
+    p.score = scorePool({ tick: p.s.tick, sqrt: p.sqrt, d1: p.d1, usdPer1: p.per1, activeL: p.L, feeTier: (p.v === 3 ? p.fee : p.s.lpFee) / 1e6, routeTier: p.routeTier, feesPerDayUsd: p.fees24h, sigma: p.sigma, walls: p.walls },
       { days: HOLD_DAYS, ticket: EXAMPLE_TICKET, gasUsd });
     const feeOf = (s) => swapFees(s, meta.get(p.id))?.total ?? null;
     const m = unreadIds.has(p.id) ? null : markouts(byPoolEarly.get(p.id) || [], { horizon: MARKOUT_BLOCKS, endBlock: block, feeOf });
@@ -844,8 +856,11 @@ async function writeOutputs() {
   try { fs.mkdirSync('out/cache', { recursive: true }); fs.writeFileSync(slotFile, JSON.stringify(slots)); } catch { /* probe again next pass */ }
 
   // Flow quality inputs read once per pass: each pool's transactions (tx.to for the routing share from a stable
-  // sample; tx.from for every transaction of a young pool, for the newPools lane's distinct senders), through a
-  // cache the loop's later passes reuse (a transaction never changes), within a per-pass budget.
+  // sample; tx.from for every transaction of a young pool, for the newPools lane's distinct senders; then every other
+  // transaction of the day's swaps, the pools the last pass ranked highest first, for the distinct senders a week:
+  // lib/flowq.mjs nextSenders), through a cache the loop's later passes reuse (a transaction never changes), within a
+  // per-pass budget.
+  const rankOf = new Map((prev?.pools || []).map((x, i) => [x.id, i]));
   const txFile = 'out/cache/txs.json';
   let txc = {};
   try { const j = JSON.parse(fs.readFileSync(txFile, 'utf8')); if (j?.v === 1 && j.tx) txc = j.tx; } catch { /* read again */ }
@@ -859,6 +874,10 @@ async function writeOutputs() {
         const sw = X.byPoolEarly.get(p.id) || [];
         for (const h of txSample(sw)) want.add(h);
         if (isNum(p.createdAt) && X.passT - p.createdAt * 1000 < NEW_POOL_MS) for (const h of [...new Set(sw.map((s) => String(s.tx).toLowerCase()))].slice(0, YOUNG_TXS)) want.add(h);
+      }
+      for (const p of [...X.mapped].sort((a, b) => (rankOf.get(a.id) ?? 1e9) - (rankOf.get(b.id) ?? 1e9))) {
+        if (X.unreadIds.has(p.id)) continue;
+        for (const s of X.byPoolEarly.get(p.id) || []) if (/^0x[0-9a-fA-F]{64}$/.test(String(s.tx))) want.add(String(s.tx).toLowerCase());
       }
       // each chain within its transactions cap (lib/chains.mjs caps.txs: time, calls and how many); the rest wait
       // for a later pass (read transactions are cached)
@@ -879,6 +898,24 @@ async function writeOutputs() {
     const keepTx = Object.fromEntries([...txMap].filter(([, v]) => passT - v.t < 30 * 3600e3).map(([h, v]) => [h, [v.to, v.from, v.t]]));
     fs.mkdirSync('out/cache', { recursive: true }); fs.writeFileSync(txFile, JSON.stringify({ v: 1, tx: keepTx }));
   } catch { /* read again next pass */ }
+  // Traders a week (lib/flowq.mjs): each pool's distinct senders over the last 7 days, from a record carried pass to pass
+  // beside the market caches (32-bit fingerprints of the senders with the last time each swapped; never an address). The
+  // public log gets counts only.
+  const sndFile = 'out/cache/senders.json';
+  let sndRec = new Map();
+  try { sndRec = unpackSenders(JSON.parse(fs.readFileSync(sndFile, 'utf8'))); } catch { /* start the record over */ }
+  const weekOf = new Map();
+  for (const X of ctxs) for (const p of X.mapped) {
+    if (X.unreadIds.has(p.id)) continue; // the day's swaps unread: the record waits
+    const rec = nextSenders(sndRec.get(p.id), { swaps: X.byPoolEarly.get(p.id) || [], txs: txMap, now: X.passT, timeOf: (b) => X.passT - (X.block - b) * X.CH.secPerBlock * 1000 });
+    sndRec.set(p.id, rec);
+    weekOf.set(p.id, sendersWeek(rec, { now: X.passT }));
+  }
+  try { fs.mkdirSync('out/cache', { recursive: true }); fs.writeFileSync(sndFile, JSON.stringify(packSenders(sndRec, { now: passT }))); } catch { /* the record starts over */ }
+  {
+    const wk = [...weekOf.values()];
+    say(wk.length ? true : null, 'traders a week', `distinct senders over 7 days for ${wk.filter(Boolean).length} of ${wk.length} pools (${wk.filter((x) => x && x.days >= 7).length} over the full 7 days, ${wk.filter((x) => x && x.days < 7).length} lower bounds while the record builds up); ${txRead} transactions read this pass`);
+  }
 
   // The exchange-led screen (lib/cex.mjs): each pool's base token's centralised-exchange volume from CoinGecko
   // tickers, within the Demo key's budget; the last live.json carries the values and the day's call count, so a
@@ -905,6 +942,11 @@ async function writeOutputs() {
   pub(lk ? lk.line() : 'links: unread');
   const linksOf = (p, a) => (lk ? lk.of(p.chain, a) : { cmc: null, cg: null });
 
+  // The market each day (lib/sanity.mjs marketBook): the candle closes of the deepest pools holding each token as
+  // GeckoTerminal's base token. The windows count a settled day the swaps gave with only its token1 total held (read before
+  // the split, 11 Dec 2026) only when the pool's own price that day was within 10% of it (lib/exactfees.mjs windowDays);
+  // the history's sanity gates below judge every exact figure by the same book.
+  const mktBook = marketBook(mapped.map(mktPool), gtCache);
   // every window per pool
   const firstAt = new Map((prev?.pools || []).map((x) => [x.id, x.gemFirstAt ?? null]));
   const prevPool = new Map((prev?.pools || []).map((x) => [x.id, x]));
@@ -913,14 +955,8 @@ async function writeOutputs() {
   for (const p of mapped) {
     const X = p.X, tok = X.tok, symOf = X.symOf;
     const t0 = tok.get(p.t0) || {}, t1 = tok.get(p.t1) || {};
-    let feeTier = null, keeps = null;
-    if (p.v === 3) {
-      feeTier = p.fee / 1e6; keeps = v3LpKeeps(p.s.feeProtocol, p.dex);
-    } else if (isNum(p.s.lpFee) && isNum(p.s.protocolFee)) {
-      const lp = p.s.lpFee / 1e6, pf = [(p.s.protocolFee & 0xfff) / 1e6, (p.s.protocolFee >> 12) / 1e6];
-      const tiers = pf.map((x) => x + lp - x * lp), lpRate = pf.map((x) => lp * (1 - x));
-      feeTier = (tiers[0] + tiers[1]) / 2; keeps = feeTier > 0 ? lpRate.map((r) => r / feeTier) : null;
-    }
+    // the fee a swap pays, the LPs' share and the two parts in percent (lib/pools.mjs feeSettings)
+    const fs0 = feeSettings(p), feeTier = fs0.feeTier, keeps = fs0.keeps;
     const pxNow = poolPrice(B(p.s.sqrtPriceX96), t0.decimals, t1.decimals);
     const ratio = priceRatio({ poolPrice: pxNow, quoteIs: X.quoteAddrs.has(p.t1) ? 1 : 0, usd0: t0.usd, usd1: t1.usd });
     const offMarket = ratio == null ? null : Math.abs(ratio - 1) > config.priceSanity;
@@ -982,13 +1018,17 @@ async function writeOutputs() {
     const coin = coinOfPool(p), cv = coin ? cx.vol.get(coin) : null;
     const cex = { ...cexScreen({ cexVol24: cv?.usd ?? null, in9Usd: p.in9Usd ?? null, feeTier, sigmaDay: p.sigma ?? null, blocksPerDay: X.DAY_BLOCKS, t: cv?.t ?? null }), coin: cv ? coin : null, src: cv?.src ?? null, venues: cv?.venues ?? null };
     const cur = { ...p.row, aboveShare: p.aboveShare ?? null, segments: seg || undefined };
+    // the settled days the swaps gave (lib/exactfees.mjs windowDays), counted by the windows in place of the counters
+    const mP = mktPool(p), exactDays = windowDays(sxCache.p.get(p.id), { d0: t0.decimals, d1: t1.decimals, mkt: (t) => mktBook.pxOn(mP, t), from: X.passT - 32 * DAY });
     const winsWith = (cks) => allWindows({
       series, cur, chain: p.chain, config,
-      pool: { feeTier, lpKeeps: keeps, d0: t0.decimals, d1: t1.decimals, usd0: t0.usd ?? null, usd1: t1.usd ?? null, tvlUsd: p.tvl ?? p.mapUsd ?? null,
-        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex,
+      pool: { feeTier, routeTier: p.routeTier ?? null, lpKeeps: keeps, d0: t0.decimals, d1: t1.decimals, usd0: t0.usd ?? null, usd1: t1.usd ?? null, tvlUsd: p.tvl ?? p.mapUsd ?? null,
+        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex, market: p.mktPath ?? null, exact: exactDays,
         flow: (() => {
           if (X.unreadIds.has(p.id)) return {};
-          const gemFlow = { markoutToFee: p.markout ?? null, traders7d: r ? 7 * r.txs : 0 }; // the latest day's replay, for the gem of longer windows
+          // traders a week: distinct senders over the last 7 days (lib/flowq.mjs sendersWeek), for every window's gem
+          const wk = weekOf.get(p.id) ?? null, traders7d = wk ? wk.n : null, tradersDays = wk ? wk.days : null;
+          const gemFlow = { markoutToFee: p.markout ?? null, traders7d, tradersDays }; // the latest day's replay, for the gem of longer windows
           // the day's largest tx's share of its LP fees (a burst one trader paid is a one-off)
           let tot = 0, topv = 0, unpriced = false;
           const byTx = new Map();
@@ -999,7 +1039,7 @@ async function writeOutputs() {
           }
           for (const v of byTx.values()) topv = Math.max(topv, v);
           const topTxShare = !unpriced && tot > 0 ? topv / tot : null;
-          return { '24h': { swaps: r ? r.swaps : 0, traders: r ? r.txs : 0, markout: p.markout ?? null, topTxShare }, '7d': { gemFlow }, '30d': { gemFlow } };
+          return { '24h': { swaps: r ? r.swaps : 0, traders: r ? r.txs : 0, markout: p.markout ?? null, topTxShare, traders7d, tradersDays }, '7d': { gemFlow }, '30d': { gemFlow } };
         })() },
     });
     // the 24 h window's LP fees (from the fee counters) against the exact swap replay of the same day: within 10%
@@ -1016,6 +1056,7 @@ async function writeOutputs() {
       id: p.id, chain: p.chain, dex: p.dex, v: p.v, pair: `${symOf(p.t0)}/${symOf(p.t1)}`,
       t0: { sym: symOf(p.t0), addr: p.t0, dec: t0.decimals ?? null, usd: t0.usd ?? null, links: linksOf(p, p.t0) }, t1: { sym: symOf(p.t1), addr: p.t1, dec: t1.decimals ?? null, usd: t1.usd ?? null, links: linksOf(p, p.t1) },
       feeTier, dynamicFee: p.v === 4 && p.fee === DYNAMIC_FEE, lpKeeps: keeps ? (keeps[0] + keeps[1]) / 2 : null,
+      lpFeePct: rnd(fs0.lpFeePct), protoFeePct: rnd(fs0.protoFeePct), routeTier: rnd(p.routeTier ?? null),
       // a v4 pool keyed with the zero address has no hook: null, as for v3 (the page reads any address as a hook)
       hooks: p.v === 4 && p.hooks != null && !/^0x0{40}$/i.test(String(p.hooks)) ? p.hooks : null, verified: p.verified ?? null,
       firstSeen: Math.min(X.passT, pp?.firstSeen ?? X.passT, keptSeries?.d[0]?.t ?? X.passT, keptSeries?.h[0]?.t ?? X.passT),
@@ -1109,7 +1150,6 @@ async function writeOutputs() {
   // 12). The market each day: the candle closes of the deepest pools holding each token as GeckoTerminal's base token.
   // A figure refused so with its two token amounts known (the caches' split) is valued at the market's price instead and
   // marked (history.json ym; lib/sanity.mjs marketValue): the pool's own price values nothing.
-  const mktBook = marketBook(mapped.map(mktPool), gtCache);
   const gateOf = (p, t0, t1) => {
     const P = mktPool(p);
     return { mkt: (t) => mktBook.pxOn(P, t), usd: (t) => mktBook.usdPair(P, t), quotes: { q0: p.X.quoteAddrs.has(p.t0), q1: p.X.quoteAddrs.has(p.t1), usd0: t0.usd ?? null, usd1: t1.usd ?? null } };

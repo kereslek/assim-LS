@@ -245,7 +245,7 @@ test('unread rows are bridged by the counters, never read as zero; missing input
 test('a stranded one-sided pool with toxic flow: lenses, shape averages and the gem from lib/gem.mjs', () => {
   const sim = simulate({ from: NOW - 9 * DAY, passMin: 15, price: wobble, parked: (t) => (t > NOW - 2 * DAY ? 0.95 : 0.85), seed: 31 });
   const cur = { ...sim.cur, aboveShare: 0.97 };
-  const pool = { ...POOL, walls: { below: 0.4, above: Infinity }, inactiveShare: 0.7, flow: { '24h': { swaps: 240, traders: 60, markout: 0.8 }, '7d': { swaps: 1500, traders: 300, markout: 0.3 } } };
+  const pool = { ...POOL, walls: { below: 0.4, above: Infinity }, inactiveShare: 0.7, flow: { '24h': { swaps: 240, traders: 60, markout: 0.8, traders7d: 150 }, '7d': { swaps: 1500, traders: 300, markout: 0.3, traders7d: 150 } } };
   const ws = allWindows({ series: sim.series, cur, pool, config: CONFIG, chain: 'ethereum' });
   const w24 = ws['24h'], w7 = ws['7d'];
   assert.ok(w24.parkedAvg >= 0.94 && w24.strandedShare === 1);
@@ -284,8 +284,8 @@ test('a backfill that measured the shape on a few past days still gives a 30-day
   assert.equal(run({ ...sim, series: thin }, '30d').parkedAvg, null);
 });
 
-// ---- the longer store: 14 days of hours and 90 of days feed history.json, never the windows -----------
-test('old windows are unchanged: the 24h, 7d and 30d windows read the same rows as when the store kept 7 and 30 days', () => {
+// ---- the longer store: 14 days of hours and 90 of days feed history.json; the 30d window's σ reads its hours -----------
+test('old windows are unchanged where the APR audit left them: the 24h and 7d windows read the same rows as when the store kept 7 and 30 days; the 30d σ reads the hourly rows inside its own 30 days', () => {
   // 40 days of passes every half hour; the price swings hard in days 8–14 and stays calm in the last week
   const swing = (t) => 2.5 * Math.exp(t < NOW - 7 * DAY && t > NOW - 14 * DAY ? 0.08 * Math.sin(t / 2.7e6) : 0.003 * Math.sin(t / 3.1e6));
   const sim = simulate({ from: NOW - 40 * DAY, passMin: 30, price: swing, swapsPerHour: 3, seed: 31 });
@@ -294,15 +294,19 @@ test('old windows are unchanged: the 24h, 7d and 30d windows read the same rows 
   // what the store kept before: 7 days of hours and 30 of days, each plus one step
   const old = (s) => ({ h: s.h.filter((r) => r.t >= NOW - 7 * DAY - HOUR), d: s.d.filter((r) => r.t >= NOW - 31 * DAY) });
   const input = (series) => ({ series, cur: sim.cur, pool: POOL, config: CONFIG, chain: 'ethereum' });
-  assert.deepEqual(allWindows(input(full)), allWindows(input(old(full))), 'a full store');
-  // a store with few daily rows: the 30d σ falls back to the hourly rows, and must read only the last 7 days of them
+  const a = allWindows(input(full)), b = allWindows(input(old(full)));
+  for (const k of ['24h', '7d']) assert.deepEqual(a[k], b[k], `a full store: ${k}`);
+  // the 30d window's σ: hourly returns inside its 30 days (lib/windows.mjs SIGMA), so the stormy second week counts there
+  assert.equal(a['30d'].sigBasis, '1h');
+  assert.ok(a['30d'].sigma > 2 * a['7d'].sigma, `30d σ ${a['30d'].sigma} reads the stormy week the 7d (${a['7d'].sigma}) does not`);
+  // a store with few daily rows: the same
   const sparse = { h: full.h, d: full.d.slice(-4) };
   const ok = allWindows(input(sparse)), was = allWindows(input(old(sparse)));
-  assert.deepEqual(ok, was, 'a store with few days');
-  // planted fault: a window maths that reads every row the store keeps sees the stormy second week
-  const faulty = allWindows(input(sparse), { parts: { ...PARTS, view: (s) => s } });
-  assert.ok(faulty['30d'].sigma > 2 * ok['30d'].sigma, `30d σ ${faulty['30d'].sigma} with every row vs ${ok['30d'].sigma}`);
-  assert.notDeepEqual(faulty['30d'], ok['30d']);
+  for (const k of ['24h', '7d']) assert.deepEqual(ok[k], was[k], `a store with few days: ${k}`);
+  // planted fault: a window maths that reads every hourly row the store keeps lets the 7d σ see the stormy second week
+  const faulty = allWindows(input(sparse), { parts: { ...PARTS, view: (s) => s, hourRows: (s) => rowsIn(s, 'h') } });
+  assert.ok(faulty['7d'].sigma > 2 * ok['7d'].sigma, `7d σ ${faulty['7d'].sigma} with every row vs ${ok['7d'].sigma}`);
+  assert.notDeepEqual(faulty['7d'], ok['7d']);
   // a configured 90-day window reads its own span of daily rows
   const w90 = windowMetrics({ ...input(full), window: '90d' });
   assert.ok(w90 && w90.days > 39 && w90.partial === true, `90d window covers ${w90?.days} days`);

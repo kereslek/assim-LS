@@ -385,7 +385,7 @@ function windowsBeside(k, { leak = false } = {}) {
   const hist = volTvlYear({ y: yRows(TODAY - 30 * DAY), gt: gtOf({ vol: () => 1e5 * k }), tv, pool: POOL, now: NOW });
   const gemFlow = { markoutToFee: 0.1, traders7d: 280 };
   const pool = { feeTier: 0.003, lpKeeps: [0.75, 1], d0: D0, d1: D1, usd0: USD0, usd1: USD1, tvlUsd: leak ? hist.last : 4e5, gasUsd: 6,
-    flow: { '24h': { swaps: 120, traders: 40, markout: 0.1, topTxShare: 0.05 }, '7d': { gemFlow }, '30d': { gemFlow } } };
+    flow: { '24h': { swaps: 120, traders: 40, markout: 0.1, topTxShare: 0.05, traders7d: 280 }, '7d': { gemFlow }, '30d': { gemFlow } } };
   return { w: allWindows({ series, cur: series.h.at(-1), pool, config: { ticket: 1000, holdDays: { ethereum: 14 }, toxicMarkout: 0.6, minPairAgeDays: 180, windows: ['24h', '7d', '30d'] }, chain: 'ethereum' }), hist };
 }
 
