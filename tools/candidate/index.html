@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-NS/6byITcQbF5rwYYjOzaK7kKqaxdnJ1BNtUZywv/tc='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-f02Da4VJnsKGXCGRCsw67/gq8rkoMrJL5+AYVkGMB84='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -3037,7 +3037,7 @@ const hasHook = (p) => !!(p && p.hooks && !/^0x0{40}$/i.test(String(p.hooks)));
 // its note and the pool facts; "dyn" marks a dynamic fee. A pass without the fields (older data) shows the fee tier, as before
 const feeNum = (x) => String(+x.toFixed(4));
 const feeSplit = (p) => (p && isNum(p.lpFeePct) && isNum(p.protoFeePct) && p.protoFeePct > 0 && p.lpFeePct >= 0 ? { lp: p.lpFeePct, pr: p.protoFeePct } : null);
-const feeAll = (p) => { const s = feeSplit(p); return s ? (s.lp + s.pr) / 100 : p ? p.feeTier : null; };
+const feeAll = (p) => { const s = feeSplit(p); return s ? (s.lp + s.pr - (p.v === 4 ? (s.lp * s.pr) / 100 : 0)) / 100 : p ? p.feeTier : null; }; // v4: the PoolManager's own sum (protocol + LP − their product)
 const feeLbl = (p) => (p ? feeTxt(feeAll(p)) + (p.dynamicFee ? ' dyn' : '') : DASH); // plain text: names, titles, labels
 const feeSplitTxt = (p) => { const s = feeSplit(p); return s ? `${feeNum(s.lp)}% LPs + ${feeNum(s.pr)}% protocol` : ''; };
 const feeNote = (p) => [feeSplitTxt(p), p && p.dynamicFee ? 'dynamic: its hook can change it swap by swap (the rate now)' : ''].filter(Boolean).join(' · ');

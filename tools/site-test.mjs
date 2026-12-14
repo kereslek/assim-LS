@@ -9045,7 +9045,7 @@ function nbModel(wk) {
 const nbPct = (x, dp) => { const v = x * 100, a = Math.abs(v), d = dp != null ? dp : a >= 9.95 ? 0 : a >= 0.095 ? 1 : 2, s = a.toFixed(d); return (v < 0 && Number(s) !== 0 ? '−' : '') + Number(s).toLocaleString('en-US', { maximumFractionDigits: d }) + '%'; };
 const nbFee = (q) => { // the fee label: the whole fee with a protocol part, "dyn" for a dynamic fee; old data: the tier
   const sp = Number.isFinite(q.lpFeePct) && Number.isFinite(q.protoFeePct) && q.protoFeePct > 0;
-  return ((sp ? q.lpFeePct + q.protoFeePct : q.feeTier * 100).toFixed(2)) + '%' + (q.dynamicFee ? ' dyn' : '');
+  return ((sp ? q.lpFeePct + q.protoFeePct - (q.v === 4 ? (q.lpFeePct * q.protoFeePct) / 100 : 0) : q.feeTier * 100).toFixed(2)) + '%' + (q.dynamicFee ? ' dyn' : ''); // v4: protocol + LP − their product
 };
 const nbSplit = (q) => (Number.isFinite(q.lpFeePct) && Number.isFinite(q.protoFeePct) && q.protoFeePct > 0 ? `${+q.lpFeePct.toFixed(4)}% LPs + ${+q.protoFeePct.toFixed(4)}% protocol` : null);
 const NB_READ = () => ({
