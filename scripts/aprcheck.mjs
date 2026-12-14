@@ -270,7 +270,7 @@ setTimeout(() => { say('\nwatchdog: stopped at 48 min (the job limit is 60)'); p
 await ethPrices();
 say(`ETH: now ${usd(ethNow)}; daily closes ${ethPx.get('all')?.size ?? 0} (DefiLlama)`);
 const summary = [], fsum = []; // fsum: section F's lines (scripts/aprfix.mjs)
-const fixCheck = makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf, fsum });
+const fixCheck = makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf, fsum, audited: new Map(targets.filter((x) => x.s).map((x) => [x.id, x.label])) });
 
 for (const t of targets) {
   const X = await chainCtx(t.chain), { CH, C } = X;

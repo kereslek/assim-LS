@@ -23,6 +23,7 @@ import * as H from '../lib/history.mjs';
 import { swapFees } from '../lib/swaps.mjs';
 import { HOUR, DAY, merge, emptySeries } from '../lib/snapshots.mjs';
 import { initLock } from '../lib/lock.mjs';
+import { makeBudget } from '../lib/budget.mjs';
 import { openStore } from '../lib/store.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -80,23 +81,33 @@ const run = (s, w, { pool = {}, series = s.series, cur = s.cur, parts } = {}) =>
   W.windowMetrics({ window: w, series, cur, pool: { ...POOL, flow: FLOW, ...pool }, config: CONFIG, chain: 'ethereum' }, parts ? { parts: { ...W.PARTS, ...parts } } : undefined);
 
 // ---- A. σ from the market's hours -------------------------------------------------------------------------------------------
-test('A: σ reads the market\'s hourly prices first (sigBasis 1h): a thin 1% pool\'s band bounce, 1.4× in its own hours, is no price risk (planted fault: the market\'s hours ignored)', () => {
+test('A: σ reads the market\'s hourly prices first (sigBasis 1h), free of the prices\' own noise: a 1% pool\'s band bounce and an aggregator\'s jitter read 1.4× in plain hourly returns (planted fault: plain hourly returns)', () => {
   const s = sim({ sigmaDay: 0.04, seed: 11, bounce: 0.01 });
-  const ws = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, market: s.market, marketH: s.market }, config: CONFIG, chain: 'ethereum' });
-  const own = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, market: s.market }, config: CONFIG, chain: 'ethereum' });
+  // the market's hourly points as an aggregator gives them: the true price with ±0.8% jitter of its own every hour
+  const rnd = mulberry32(99), noisy = s.market.map((x) => ({ t: x.t, px: x.px * Math.exp(0.008 * gauss(rnd)) }));
   const truth30 = realized(s.market, NOW - 30 * DAY, NOW);
-  // the precondition: the pool's own hours (the code before) read the bounce, the daily closes much less of it
-  assert.equal(own['30d'].sigBasis, '1h-pool');
-  assert.ok(own['30d'].sigma > 1.25 * truth30, `the pool's own hours ${own['30d'].sigma} vs the market's ${truth30}`);
+  const ws = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, market: s.market, marketH: noisy }, config: CONFIG, chain: 'ethereum' });
+  const own = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, market: s.market }, config: CONFIG, chain: 'ethereum' });
+  const plainOf = (marketH) => W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, market: s.market, ...(marketH ? { marketH } : {}) }, config: CONFIG, chain: 'ethereum' }, { parts: { ...W.PARTS, hourVariance: ({ y1, d1 }) => y1 / d1 } });
+  // the precondition: plain hourly returns read the noise as risk, the pool's own (the code before) and the aggregator's alike
+  assert.ok(plainOf(null)['30d'].sigma > 1.25 * truth30, `the pool's own hours, plain: ${plainOf(null)['30d'].sigma} vs ${truth30}`);
+  assert.ok(plainOf(noisy)['30d'].sigma > 1.25 * truth30, `the aggregator's hours, plain: ${plainOf(noisy)['30d'].sigma}`);
   for (const k of ['24h', '7d', '30d']) assert.equal(ws[k].sigBasis, '1h', k);
-  assert.ok(near(ws['30d'].sigma, truth30, 0.03), `30d σ ${ws['30d'].sigma} vs the market's own ${truth30}`);
-  assert.ok(near(ws['7d'].sigma, realized(s.market, NOW - 7 * DAY, NOW), 0.03));
-  assert.ok(near(ws['30d'].sigma, 0.04, 0.15), 'the walk\'s own σ');
+  assert.ok(near(ws['30d'].sigma, truth30, 0.15), `30d σ ${ws['30d'].sigma} vs the market's own ${truth30}`);
+  assert.ok(near(ws['7d'].sigma, realized(s.market, NOW - 7 * DAY, NOW), 0.25));
+  // no market hours: the pool's own, as '1h-pool', the band's bounce taken out the same way
+  assert.ok(own['30d'].sigBasis === '1h-pool' && near(own['30d'].sigma, truth30, 0.2), `${own['30d'].sigBasis} ${own['30d'].sigma}`);
   // LVR ∝ σ²: the cost falls with σ, the fees do not move
-  assert.ok(ws['30d'].lvr < 0.8 * own['30d'].lvr && ws['30d'].net > own['30d'].net && ws['30d'].lpFeesUsd === own['30d'].lpFeesUsd);
-  // planted fault: the market's hours ignored reads the pool's own bounce again
-  const faulty = run(s, '30d', { pool: { market: s.market, marketH: s.market }, parts: { marketHours: () => [] } });
+  const p0 = plainOf(null)['30d'];
+  assert.ok(ws['30d'].lvr < 0.8 * p0.lvr && ws['30d'].net > p0.net && ws['30d'].lpFeesUsd === p0.lpFeesUsd);
+  // planted fault: the market's hours ignored and plain hourly returns: the bounce is back
+  const faulty = run(s, '30d', { pool: { market: s.market, marketH: noisy }, parts: { marketHours: () => [], hourVariance: ({ y1, d1 }) => y1 / d1 } });
   assert.ok(faulty.sigma > 1.25 * truth30 && faulty.sigBasis === '1h-pool');
+  // W.hourVariance: the two-scale difference; a non-positive one falls back to the long lag; too few long pairs, the hours
+  assert.ok(near(W.hourVariance({ y1: 3e-4, d1: 1 / 24, yK: 8e-4, dK: 6 / 24, nK: 100 }), (8e-4 - 3e-4) / (5 / 24), 1e-12));
+  assert.ok(near(W.hourVariance({ y1: 9e-4, d1: 1 / 24, yK: 8e-4, dK: 6 / 24, nK: 100 }), 8e-4 / (6 / 24), 1e-12));
+  assert.ok(near(W.hourVariance({ y1: 3e-4, d1: 1 / 24, yK: null, dK: null, nK: 0 }), 3e-4 * 24, 1e-12));
+  assert.ok(near(W.hourVariance({ y1: 3e-4, d1: 1 / 24, yK: 8e-4, dK: 6 / 24, nK: 19 }), 8e-4 / (6 / 24), 1e-12), 'a short window: the long lag alone');
 });
 
 test('A: an hour the market lacks is filled from the pool\'s own gated hours, never counted twice; the pool\'s hours carrying most → 1h-pool; too few hours → the daily closes (planted fault: no market return kept)', () => {
@@ -214,6 +225,40 @@ test('B: a "not there" state read against what is known (an earlier held day, th
   // never asked again, honest nodes or not
   await pass({ ...pool, seenAt: null }, cache, -1);
   assert.equal(before(cache), 0, 'believed: the days before D are lost');
+});
+
+// the exact-day reader's schedule: a day too heavy to read within a pass, first in line every pass, held its slot all pass
+// long, and nothing behind it was ever asked (every pool's cache stopped where the reader first met it)
+test('B: a job that runs past its own cap is left and goes behind the days never tried; the days behind it are read within a few passes (planted fault: newest first alone, no cap)', async () => {
+  const TODAY = Math.floor(NOW / DAY) * DAY, Q96 = 2n ** 96n;
+  const H = '0x' + 'aa'.repeat(20), A = '0x' + 'bb'.repeat(20);
+  const bounds = new Map(Array.from({ length: 12 }, (_, k) => [TODAY - k * DAY, 1e6 - k * 7200]));
+  let T = 0; const clock = () => T;
+  // the heavy pool's day: 100 chunks of 10 s each, never done within a 60 s pass; the light pool's: one chunk of 2 s
+  const io = { head: 1e6 + 5000, spb: 12, clock: null, blockTs: async () => null,
+    state: async (ps) => new Map(ps.map((x) => [x.id, { setting: 0, sqrtPriceX96: Q96 }])),
+    logs: async (v, ids, a, z, o = {}) => { const b = o.budget; const n = ids.includes(H) ? 100 : 1; for (let k = 0; k < n; k++) { if (b && !b.take()) return null; T += ids.includes(H) ? 10e3 : 2e3; } return []; } };
+  const pools = [{ id: H, v: 3, dex: 'uniswap', fee: 3000, createdAt: null, w: 30000 }, { id: A, v: 3, dex: 'uniswap', fee: 3000, createdAt: null, w: 100 }];
+  const start = () => { const c = X.emptyCache(); c.b.set('ethereum', new Map(bounds)); c.p.set(A, { c: 'ethereum', t: NOW, d: new Map([1, 2].map((k) => [TODAY - k * DAY, [0, 1]])), s0: null }); return c; };
+  const pass = (cache, opts = {}) => { const budget = makeBudget({ ms: 60e3, clock }); return X.exactFeesChain({ chain: 'ethereum', pools, cache, now: NOW, io: { ...io, logs: (v, ids, a, z, o) => io.logs(v, ids, a, z, { budget: o?.budget ?? budget }) }, budget, days: 8, concurrency: 1, makeJobBudget: (o) => makeBudget({ ...o, clock }), ...opts }); };
+  const light = (c) => c.p.get(A).d.size;
+  // the cap: the heavy day is left after 25 s (one pass now tries more than it)
+  let cache = start();
+  const st = await pass(cache);
+  assert.ok(st.long === 1 && cache.u.get(`${H}|${TODAY - DAY}`) === 1, JSON.stringify(st));
+  // the schedule: within 8 passes every light day of the window is read
+  for (let k = 0; k < 7; k++) await pass(cache);
+  assert.equal(light(cache), 8, `the light pool holds ${light(cache)} of its 8 days`);
+  // the tries travel in snapshots.json sx, and a read forgets them
+  const back = X.unpackSx(JSON.parse(JSON.stringify(X.packSx(cache, { now: NOW }))));
+  assert.deepEqual([...back.u].sort(), [...cache.u].sort());
+  assert.ok([...cache.u.keys()].every((k) => k.startsWith(H)), 'only the heavy days are remembered');
+  // planted fault: newest first alone and no cap (every job its own pass-long read): 8 passes, and the light pool's days
+  // behind the heavy ones are never asked
+  cache = start();
+  const plain = (c) => pass(c, { jobMs: null, recent: 0 });
+  for (let k = 0; k < 8; k++) { await plain(cache); cache.u.clear(); }
+  assert.equal(light(cache), 2, 'the planted fault: nothing behind the heavy day is read');
 });
 
 test('B: replayOf books each swap\'s LP fee (the protocol\'s part out), v4 donations and v3 flash loans at their blocks\' moments; anything it can\'t work out → null', () => {
