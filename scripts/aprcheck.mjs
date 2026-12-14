@@ -29,6 +29,9 @@ import { lvrApr, rerangesPerYear, suggestRange, swapCostPerRerange, concentratio
 import { gtUrl, parseOhlcv, baseSide } from '../lib/feehist.mjs';
 import { routerName } from '../lib/routers.mjs';
 import { makeBudget } from '../lib/budget.mjs';
+import { unpackSx } from '../lib/exactfees.mjs';
+import { unpackGt } from '../lib/feehist.mjs';
+import { makeFixCheck } from './aprfix.mjs';
 
 const out = [], pub = console.log.bind(console);
 for (const m of ['log', 'info', 'debug', 'warn', 'error', 'trace', 'dir', 'table']) console[m] = () => {}; // only this script's lines
@@ -78,17 +81,17 @@ const T = {
 // ================================================================================================================
 // S. The scanner's own numbers (sealed store, read-only, inside Actions)
 // ================================================================================================================
-let live = null, snaps = null;
+let live = null, snaps = null, sx = null, gt = null;
 if (process.env.LOCK_PASSPHRASE) {
   try {
     const { openStore } = await import('../lib/store.mjs');
     const { parseStore } = await import('../lib/snapshots.mjs');
     const store = openStore();
     live = store.get('live.json');
-    try { snaps = parseStore(store.get('snapshots.json')); } catch (e) { say(`scanner snapshots: ${cat(e)}`); }
+    try { const o = store.get('snapshots.json'); snaps = parseStore(o); sx = unpackSx(o?.sx); gt = unpackGt(o?.gt); } catch (e) { say(`scanner snapshots: ${cat(e)}`); }
   } catch (e) { say(`scanner data: ${cat(e)}`); }
 }
-say(`scanner data: live.json ${live ? `read (pass ${new Date(live.t).toISOString().slice(0, 16)} UTC, ${live.pools?.length ?? 0} pools)` : 'not read'}; snapshot rows ${snaps ? 'read' : 'not read'}`);
+say(`scanner data: live.json ${live ? `read (pass ${new Date(live.t).toISOString().slice(0, 16)} UTC, ${live.pools?.length ?? 0} pools)` : 'not read'}; snapshot rows ${snaps ? 'read' : 'not read'}; exact-day cache ${sx ? `${sx.p.size} pools` : 'not read'}; candle cache ${gt ? `${gt.size} pools` : 'not read'}`);
 
 const { PARTS } = await import('../lib/windows.mjs');
 const targets = [];
@@ -266,7 +269,8 @@ function valueRaw(L, a, b, s) {
 setTimeout(() => { say('\nwatchdog: stopped at 48 min (the job limit is 60)'); printSummary(); finish(0); }, 48 * 60e3).unref();
 await ethPrices();
 say(`ETH: now ${usd(ethNow)}; daily closes ${ethPx.get('all')?.size ?? 0} (DefiLlama)`);
-const summary = [];
+const summary = [], fsum = []; // fsum: section F's lines (scripts/aprfix.mjs)
+const fixCheck = makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf, fsum });
 
 for (const t of targets) {
   const X = await chainCtx(t.chain), { CH, C } = X;
@@ -386,7 +390,7 @@ for (const t of targets) {
   const exB = await getLogsBoth(CH, addr, v4 ? EXTRA_TOPICS.donate : EXTRA_TOPICS.flash, t1, from, X.head, { rpcOn: !apiOk }), exLogs = exB.logs;
   const prB = await getLogsBoth(CH, addr, v4 ? T.protoV4 : T.setFeeV3, t1, from, X.head, { rpcOn: !apiOk }), prLogs = prB.logs;
   say(`log reads: swaps API ${swB.api ?? 'unread'} (${swB.apiSrc ?? '—'}) · RPC ${swB.rpc ?? 'unread'} · union ${swLogs?.length ?? '—'}; ${v4 ? 'donations' : 'flash'} API ${exB.api ?? '—'} · RPC ${exB.rpc ?? '—'}; protocol events API ${prB.api ?? '—'} · RPC ${prB.rpc ?? '—'}`);
-  if (!swLogs) { say('swaps: UNREAD'); continue; }
+  if (!swLogs) { say('swaps: UNREAD'); try { await fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps: null, extras: null, band: null, tsOfBlock: null, ind: null }); } catch (e) { say(`F: ${cat(e)}`); } continue; }
   const Bsorted = [...X.bound].sort((a, b) => a[1] - b[1]);
   const tsOfBlock = (b) => { for (let i = 0; i < Bsorted.length; i++) { const [ta, ba] = Bsorted[i], nx = Bsorted[i + 1]; const [tb, bb] = nx || [X.headTs * 1000, X.head]; if (b >= ba && b <= bb) return Math.round((ta + ((b - ba) / Math.max(1, bb - ba)) * (tb - ta)) / 1000); } return null; };
   const swaps = swLogs.map((l) => ({ ...decodeSwap({ ...l, topics: l.topics.filter(Boolean) }) })).filter((s) => s && s.in != null).sort((a, b) => a.block - b.block || a.logIndex - b.logIndex);
@@ -592,12 +596,18 @@ for (const t of targets) {
   const w30 = t.s?.w?.['30d'];
   summary.push({ label: t.label, s: w30 ? { tier: t.s.feeTier, sigma: w30.sigma, r: w30.range, V: w30.inRangeUsd, F: isNum(w30.lpFeesUsd) && w30.days > 0 ? w30.lpFeesUsd / w30.days : null, vol: isNum(w30.volUsd) && w30.days > 0 ? w30.volUsd / w30.days : null, feeApr: w30.feeApr, lvr: w30.lvr, net: w30.net, tvl: t.s.tvlUsd ?? t.s.mapUsd, gem: w30.gem?.total } : null,
     i: { tier, keyFee: key.fee, hook: v4 ? (/^0x0{40}$/i.test(key.hooks) ? 'none' : hookFlags(key.hooks).join('+') || 'no bits') : 'v3', sigma: sig, r, V: Vr, F: Fday, vol: volTot / span, feeApr: E?.feeApr, lvr: E?.lvr, net: E?.net, netOwn: E?.netOwn, cf: cfApr, netCf, tvl: v4 ? tvlPos : tvlBal, gtVol: gtVol > 0 ? gtVol / Math.max(1, gtDays) : null, top3: lpTot > 0 ? top3 / lpTot : null, senders: senders.length, top1: known > 0 && senders[0] ? senders[0].vol / known : null } });
+  try { await fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band, tsOfBlock, ind: { sigmaPool, sigmaMkt, F: Fday } }); } catch (e) { say(`F: ${cat(e)}`); }
 }
 
 printSummary();
 finish(0);
 function printSummary() {
 say(`\nlog sources: ${[...logSrc].map(([k, n]) => `${k} ${n}`).join(', ')}`);
+if (fsum.length) {
+  say('\n=== F summary (the fixes of 15 Dec 2026 run here on each pool\'s data; 30 d unless named; live = the pinned scanner\'s pass) ===');
+  say('pool | σ 30d live / old code / new (basis) / daily closes (I) | LP fees/d live / old / new / I | 7d LP fees/d old / new | net 30d live / old / new | gem 24h live / old / new | 24h counters÷replay, check new');
+  for (const x of fsum) say(x);
+}
 say('\n=== summary (30 d; S = scanner, I = independent) ===');
 say('pool | tier S/I | σ S/I | r S/I | in range S/I | LP fees/d S/I | vol/d S/I/GT | TVL S/I | fee APR S/I/cf | LVR S/I | net S/I/cf | gem | top3 days | senders, top1');
 for (const x of summary) {

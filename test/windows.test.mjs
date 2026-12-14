@@ -297,7 +297,8 @@ test('old windows are unchanged where the APR audit left them: the 24h and 7d wi
   const a = allWindows(input(full)), b = allWindows(input(old(full)));
   for (const k of ['24h', '7d']) assert.deepEqual(a[k], b[k], `a full store: ${k}`);
   // the 30d window's σ: hourly returns inside its 30 days (lib/windows.mjs SIGMA), so the stormy second week counts there
-  assert.equal(a['30d'].sigBasis, '1h');
+  // (the pool's own hours: no market hours given, '1h-pool' since 15 Dec 2026)
+  assert.equal(a['30d'].sigBasis, '1h-pool');
   assert.ok(a['30d'].sigma > 2 * a['7d'].sigma, `30d σ ${a['30d'].sigma} reads the stormy week the 7d (${a['7d'].sigma}) does not`);
   // a store with few daily rows: the same
   const sparse = { h: full.h, d: full.d.slice(-4) };

@@ -23,7 +23,7 @@ import { hollowness, shapeTag, bandStats, depthHistogram, nearestWalls, depthPro
 import { SWAP_TOPICS, EXTRA_TOPICS, decodeSwap, decodeExtra, hookReturnsSwapDelta, summarize, usdOfPair, swapFees } from '../lib/swaps.mjs';
 import { dailySigma, ratioByDay, markouts } from '../lib/flow.mjs';
 import { scorePool, recentMoves } from '../lib/score.mjs';
-import { tokenHistory, makeHistoryCache, ratioAt } from '../lib/history.mjs';
+import { tokenHistory, makeHistoryCache, ratioAt, hourlyHistory, makeHourlyCache, hourlyPath } from '../lib/history.mjs';
 import { makeApiCounter } from '../lib/apicount.mjs';
 import { MULTICALL3 } from '../lib/multicall.mjs';
 import { verifiedSources, makeVerifiedCache } from '../lib/etherscan.mjs';
@@ -40,7 +40,7 @@ import { marketBlock, carryMarket } from '../lib/market.mjs';
 import { DAY, parseStore, serializeStore, mergeStore, pastBlockAnswer } from '../lib/snapshots.mjs';
 import { BACKFILL, blockClock, storePoints, planBackfill, runBudgeted, retryJobs, readBackfill, probeMoments, oldestMissing } from '../lib/backfill.mjs';
 import { FEEHIST, DEEP_RANK, deepMoments, foldDeep, feeYear, fetchVolumes, packGt, unpackGt, windowSeries, median as midOf } from '../lib/feehist.mjs';
-import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, windowDays } from '../lib/exactfees.mjs';
+import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, windowDays, replayOf } from '../lib/exactfees.mjs';
 import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines, splitWanted } from '../lib/tvlhist.mjs';
 import { allWindows, gemWarnings, isHooked } from '../lib/windows.mjs';
 import { buildPairs, pairKey } from '../lib/pairs.mjs';
@@ -135,6 +135,8 @@ const nowSec = Math.floor(Date.now() / 1000);
 const tsCall = { target: MULTICALL3, data: encodeCall('getCurrentBlockTimestamp()') };
 // Market history for the volatility cross-check: one cache for every chain (keys carry the chain)
 const hcache = makeHistoryCache('out/cache/history.json');
+// the market's hourly prices for σ (lib/history.mjs hourlyHistory; lib/windows.mjs SIGMA), every chain's tokens in one file
+const hhcache = makeHourlyCache('out/cache/history-1h.json');
 // Every market-data call is counted by source (lib/apicount.mjs) and CoinGecko's stay within the daily budget: the
 // pool list's calls come through the cache file, earlier loop jobs' through the last live.json (health.apis).
 const apis = makeApiCounter({ file: 'out/cache/apis.json' });
@@ -155,6 +157,7 @@ for (const id of CHAIN_IDS) {
   try { const X = await scanChain(CH, list); if (X) ctxs.push(X); } catch (e) { console.error(e); say(null, `${CH.prefix}scan`, `broke (${errWord(e)}); this chain is left out of the pass`); }
 }
 try { hcache.save(); } catch { /* the next pass just fetches again */ }
+try { hhcache.save(); } catch { /* asked again next pass */ }
 const ETHX = ctxs[0];
 const mapped = ctxs.flatMap((X) => X.mapped);
 const badMaps = ctxs.reduce((a, X) => a + X.badMaps, 0), unreadMaps = ctxs.reduce((a, X) => a + X.unreadMaps, 0);
@@ -411,6 +414,16 @@ async function scanChain(CH, list) {
   const th = await tm('history', () => tokenHistory(getJson, histKeys, { key: process.env.COINGECKO_KEY || undefined, cache: hcache, apis, ...(hiCap ? { budget: hiCap } : {}) }));
   const notAsked = new Set(th.skipped);
   const hist = { series: th.series, unread: th.unread };
+  // The market's hourly prices, σ's first source (lib/windows.mjs SIGMA; the APR audit's follow-up, 15 Dec 2026: a thin,
+  // high-fee pool's own hourly price bounces inside the arbitrage band, which is no price risk): DefiLlama's chart at
+  // period=1h (lib/history.mjs hourlyHistory, the host the daily history reads), each token read on from its last hour held
+  // when due (every 2 hours), within this chain's 'hourly' cap; the rest wait for a later pass. A coin it doesn't answer is
+  // asked again when next due. Each pool's path: token1 per token0 at token0's hourly points (lib/history.mjs hourlyPath).
+  const hDue = histKeys.filter((k) => hhcache.due(k));
+  const hh = await tm('hourly history', () => hourlyHistory(getJson, hDue, { from: new Map(hDue.map((k) => [k, hhcache.last(k)])), budget: cap('hourly') }));
+  const hSkipped = new Set(hh.skipped);
+  for (const k of hDue) if (!hSkipped.has(k)) hhcache.put(k, hh.series.get(k) || []);
+  X.hourly = { due: hDue.length, read: hh.series.size, skipped: hSkipped.size, calls: hh.calls, lastError: hh.lastError };
   // Each pool's own price at 31 daily blocks (archive state): that price is what range exits and LVR
   // follow. Each block's own timestamp comes along (Multicall3), so the market is sampled at the same moments.
   const pxCalls = [tsCall, ...mapped.map((p) => (p.v === 3 ? { target: p.id, data: encodeCall('slot0()') } : v4Slot0Call(C.v4StateView, p.id)))];
@@ -441,6 +454,8 @@ async function scanChain(CH, list) {
     // the market's token1 per token0 along the token prices' history (token0's own moments): a window's σ counts an hour of
     // the pool's own price only within 10% of it (lib/windows.mjs SIGMA)
     p.mktPath = a && c ? ratioAt(a, c, a.map((x) => x.t)).map((x) => ({ t: x.t * 1000, px: x.price })) : null;
+    // the market's hourly path, σ's first source (above): null without both tokens' hourly prices (σ then reads the pool's)
+    p.mktPathH = hourlyPath(hhcache.get(keyOf(p.t0)), hhcache.get(keyOf(p.t1)));
     p.sigmaChain = dailySigma(p.dailyPx);
     p.sigmaMarket = ratio ? dailySigma(ratio) : null;
     p.sigma = p.sigmaChain ?? p.sigmaMarket;
@@ -1024,10 +1039,15 @@ async function writeOutputs() {
     const cur = { ...p.row, aboveShare: p.aboveShare ?? null, segments: seg || undefined };
     // the settled days the swaps gave (lib/exactfees.mjs windowDays), counted by the windows in place of the counters
     const mP = mktPool(p), exactDays = windowDays(sxCache.p.get(p.id), { d0: t0.decimals, d1: t1.decimals, mkt: (t) => mktBook.pxOn(mP, t), from: X.passT - 32 * DAY });
-    const winsWith = (cks) => allWindows({
+    // the last 24 hours' swap replay (step 3's read, lib/exactfees.mjs replayOf): it stands in for the counters after the last
+    // exact day in every window (lib/windows.mjs pool.replay); each swap at its block's moment from the pass's block and the
+    // chain's block time; null when the read was not made or a fee can't be worked out (the counters stand)
+    const timeOf = (b) => X.passT - (X.block - b) * X.CH.secPerBlock * 1000;
+    const replay = X.unreadIds.has(p.id) ? null : replayOf(X.byPoolEarly.get(p.id) || [], X.extrasByPool.get(p.id) || [], X.meta.get(p.id), { timeOf, from: timeOf(X.from), to: X.passT });
+    const winsWith = (cks, over = {}) => allWindows({
       series, cur, chain: p.chain, config,
       pool: { feeTier, routeTier: p.routeTier ?? null, lpKeeps: keeps, d0: t0.decimals, d1: t1.decimals, usd0: t0.usd ?? null, usd1: t1.usd ?? null, tvlUsd: p.tvl ?? p.mapUsd ?? null,
-        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex, market: p.mktPath ?? null, exact: exactDays,
+        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex, market: p.mktPath ?? null, marketH: p.mktPathH ?? null, exact: exactDays, replay,
         flow: (() => {
           if (X.unreadIds.has(p.id)) return {};
           // traders a week: distinct senders over the last 7 days (lib/flowq.mjs sendersWeek), for every window's gem
@@ -1044,12 +1064,17 @@ async function writeOutputs() {
           for (const v of byTx.values()) topv = Math.max(topv, v);
           const topTxShare = !unpriced && tot > 0 ? topv / tot : null;
           return { '24h': { swaps: r ? r.swaps : 0, traders: r ? r.txs : 0, markout: p.markout ?? null, topTxShare, traders7d, tradersDays, tradersFrom }, '7d': { gemFlow }, '30d': { gemFlow } };
-        })() },
+        })(), ...over },
     });
-    // the 24 h window's LP fees (from the fee counters) against the exact swap replay of the same day: within 10%
-    const w24 = winsWith([...checks, { id: 'window-vs-replay', ok: null }])['24h'];
+    // the 24 h window's LP fees from the fee counters alone against the exact swap replay of the same day: within 10%, or,
+    // where they differ, explained (15 Dec 2026): the swaps reproduce the pool's fee counters along their price path
+    // (fee-identity passed), so the counters' one liquidity figure an interval is what is off (liquidity moved, or the price
+    // crossed a large position's edge, within the hour) and the windows count the replay (pool.replay) in their place. A
+    // replay that is not whole (null) leaves the counters in the windows, and the difference unexplained: a fail, as before.
+    const w24 = winsWith([...checks, { id: 'window-vs-replay', ok: null }], { replay: null })['24h'];
     const wr = w24?.lpFeesUsd != null && p.fees24h > 0 ? w24.lpFeesUsd / p.fees24h : null;
-    checks.push({ id: 'window-vs-replay', label: '24 h fees from the counters vs the swap replay', ok: wr == null ? null : Math.abs(wr - 1) <= 0.1 });
+    const fid = checks.find((c) => c.id === 'fee-identity')?.ok ?? null;
+    checks.push({ id: 'window-vs-replay', label: '24 h fees from the counters vs the swap replay', ok: wr == null ? null : Math.abs(wr - 1) <= 0.1 ? true : fid === true && replay != null });
     p.windowVsReplay = wr;
     const w = winsWith(checks);
     // the chart's bins: ±45% as before (the walls above come from those alone), coarser out to about ±64% log, then beyond
@@ -1102,6 +1127,9 @@ async function writeOutputs() {
   pub(`benchmark UNI/WETH 0.3%: 24 h LP fees ÷ (aggregator 24 h volume × 0.3% × LP share) = ${bRatio == null ? 'unread' : bRatio.toFixed(3)}`);
   const nWin = (wk) => out.filter((x) => x.w[wk] != null).length;
   say(true, 'windows', `${out.length} pools: ${windows.map((wk) => `${wk} ${nWin(wk)}`).join(', ')} with a window (under a day of snapshots is blank); ${out.filter((x) => gemOf(x) >= 0).length} with a gem score; shortlist ${short.length}; backfill: ${bf.wanted} pool moments missing, ${bf.planned} planned in ${bf.jobs} batches (${bf.retried} read again at a corrected block; ${bf.skipped} left by the time budget), ${bf.rows} rows read, ${bf.unbornMoments} before a pool existed (no row); block-time probes ${bf.probesRead} of ${bf.probesTried}; batches answered with today's state, dropped: ${bf.stale} of ${bf.batches}, unread ${bf.unread}; rows kept for ${[...keepChains].filter((c) => ctxs.some((X) => X.CH.id === c)).join(', ')}`);
+  // σ's sources (lib/windows.mjs SIGMA): the hourly market prices read and each window's basis, counts only
+  const basisOf = (wk) => ['1h', '1h-pool', '1d'].map((b) => `${b} ${out.filter((x) => x.w[wk]?.sigBasis === b).length}`).join(', ');
+  pub(`σ basis: ${windows.map((wk) => `${wk} ${basisOf(wk)}`).join('; ')}; hourly market prices ${ctxs.map((X) => `${X.CH.id} ${X.hourly ? `${X.hourly.read} of ${X.hourly.due} due tokens read in ${X.hourly.calls} calls${X.hourly.skipped ? `, ${X.hourly.skipped} left for later` : ''}${X.hourly.lastError ? ` (${X.hourly.lastError})` : ''}` : 'unread'}`).join('; ')}; pools with an hourly market path ${mapped.filter((p) => p.mktPathH).length} of ${mapped.length}`);
   // flow quality, the exchange screen and the discovery lanes (docs/DATA.md): counts only in the public log
   const dw = (x) => x.w[defaultWindow];
   const fq = (k) => out.filter((x) => dw(x)?.flow?.[k] != null).length;

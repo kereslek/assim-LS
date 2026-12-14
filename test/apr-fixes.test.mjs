@@ -213,14 +213,15 @@ test('fix 3: every window reads hourly returns (sigBasis 1h): the 30-day σ agre
   const ws = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW }, config: CONFIG, chain: 'ethereum' });
   const closes = W.sigmaOf(s.series.d, { minReturns: 5 });
   assert.ok(closes < 0.005, `precondition: the daily closes' σ ${closes}`);
-  for (const k of ['24h', '7d', '30d']) assert.equal(ws[k].sigBasis, '1h', k);
+  // the pool's own hours (no market hours given: '1h-pool' since 15 Dec 2026, test/apr-fixes2.test.mjs)
+  for (const k of ['24h', '7d', '30d']) assert.equal(ws[k].sigBasis, '1h-pool', k);
   assert.ok(near(ws['30d'].sigma, ws['7d'].sigma, 0.15), `30d ${ws['30d'].sigma} vs 7d ${ws['7d'].sigma}`);
   assert.ok(ws['30d'].sigma > 5 * closes && ws['30d'].lvr > 5 * E.lvrApr(closes, ws['30d'].range), 'the intraday swings are a cost now');
   // too few hourly rows for its days (the last 2 days kept): the 30d window falls back to the daily closes, and the basis
   // says so; the 7d window's own data is those 2 days of hours (it is partial), so its hours still cover it
   const two = { h: s.series.h.filter((r) => r.t >= NOW - 2 * DAY), d: s.series.d };
   const wd = W.allWindows({ series: two, cur: s.cur, pool: { ...POOL, flow: FLOW }, config: CONFIG, chain: 'ethereum' });
-  assert.deepEqual([wd['30d'].sigBasis, wd['7d'].sigBasis, wd['24h'].sigBasis], ['1d', '1h', '1h']);
+  assert.deepEqual([wd['30d'].sigBasis, wd['7d'].sigBasis, wd['24h'].sigBasis], ['1d', '1h-pool', '1h-pool']);
   assert.ok(wd['30d'].sigma < ws['30d'].sigma / 4, `daily closes ${wd['30d'].sigma} vs hours ${ws['30d'].sigma}`);
   assert.ok(near(wd['24h'].sigma, ws['24h'].sigma, 1e-9), 'the 24h window reads the same hours');
   // hourly rows only every 18 hours across the week: under 12 hourly returns, so the 7d window reads its daily closes

@@ -152,5 +152,7 @@ test('the backfill resumes pass after pass until history.json holds 90 days and 
   const live = store.get('live.json');
   assert.ok(live.pools.every((p) => p.w['30d'] && p.w['30d'].days <= 31 && p.w['7d'].days <= 7.1), 'windows keep their spans');
   assert.ok(live.pools.every((p) => p.daily.length <= 30));
-  for (const p of live.pools) assert.equal(p.w['30d'].lpFeesUsd, first.pools.find((x) => x.id === p.id).w['30d'].lpFeesUsd, `${p.pair}: the 30d fees do not see the older rows`);
+  // (within 0.1%: the swap replay's moments come from block numbers and the pass's clock, so where it meets the counters'
+  // rows moves by seconds from pass to pass; a window that read the older rows would add whole days)
+  for (const p of live.pools) { const a = p.w['30d'].lpFeesUsd, b = first.pools.find((x) => x.id === p.id).w['30d'].lpFeesUsd; assert.ok(a === b || Math.abs(a / b - 1) <= 1e-3, `${p.pair}: the 30d fees do not see the older rows (${a} vs ${b})`); }
 });

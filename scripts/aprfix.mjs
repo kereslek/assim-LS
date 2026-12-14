@@ -1,0 +1,160 @@
+// The APR audit probe's section F (scripts/aprcheck.mjs, diag.yml part "apr"; GitHub Actions only): the fixes of 15 Dec 2026
+// run on each named public pool's own data, since the live loop runs the pinned code and this job runs this branch's.
+//   F1 the exact-day cache (snapshots.json sx, opened read-only in the job) for the pool: what it holds in the window, which
+//      days the windows count and why not
+//   F2 the exact-day reader itself (lib/exactfees.mjs exactFeesChain) on public chain data for the window's days, from an
+//      empty cache, against the probe's own swap maths
+//   F3 σ from the market's hourly prices (lib/history.mjs hourlyHistory, DefiLlama period=1h) and the windows recomputed
+//      (lib/windows.mjs) from the stored rows: the old code's way (the pool's own hours, the counters after the exact days)
+//      and the new (the market's hours, the swap replay after them), each with the same inputs
+//   F4 the last 24 hours by hour: the counters (Δ fee growth × the interval's liquidity) against the swaps, and how far the
+//      liquidity the swaps met moved within each hour
+// Public market data of these public pools only: USD figures, ratios, counts, dates. Never a wallet, a position or anything
+// about the owner. makeFixCheck(env) → fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band,
+// tsOfBlock, ind }) with the probe's own per-pool values (scripts/aprcheck.mjs section I).
+import { CHAINS } from '../lib/chains.mjs';
+import { ZERO } from '../lib/pools.mjs';
+import { makeBudget } from '../lib/budget.mjs';
+import { windowDays, exactFeesChain, chainIo, emptyCache, replayOf } from '../lib/exactfees.mjs';
+import { windowSeries } from '../lib/feehist.mjs';
+import { marketBook } from '../lib/sanity.mjs';
+import { allWindows, sigmaHours, gemWarnings, PARTS as WPARTS } from '../lib/windows.mjs';
+import { hourlyHistory, hourlyPath } from '../lib/history.mjs';
+import { DEFAULTS as CONFIG0 } from '../lib/config.mjs';
+
+const DAY = 86400e3, TICKET = 1000;
+const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+const day = (t) => new Date(t).toISOString().slice(5, 10);
+const usd = (x) => (!isNum(x) ? '—' : Math.abs(x) >= 1e6 ? `$${(x / 1e6).toFixed(2)}M` : Math.abs(x) >= 1e4 ? `$${(x / 1e3).toFixed(1)}K` : Math.abs(x) >= 100 ? `$${x.toFixed(0)}` : `$${x.toFixed(2)}`);
+const pc = (x, d = 1) => (!isNum(x) ? '—' : `${(x * 100).toFixed(d)}%`);
+const r2 = (x, d = 2) => (!isNum(x) ? '—' : x.toFixed(d));
+const lower = (a) => String(a || '').toLowerCase();
+const median = (a) => { const s = a.filter(isNum).sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
+
+// env: { say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf (X, block) → UTC day ms, fsum (the summary's lines),
+//        chainIoOf? (tests: a fake chainIo) }
+export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf, fsum, chainIoOf = chainIo }) {
+  return fixCheck;
+  async function fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band, tsOfBlock, ind }) {
+    const p = t.s;
+    say(`--- F ${t.label} ---`);
+    if (!p) { say('F: not in the scanner\'s pass'); return; }
+    const d0 = p.t0?.dec, d1 = p.t1?.dec, u0 = p.t0?.usd, u1 = p.t1?.usd;
+    const usdAt = (a0, a1) => (isNum(u0) && isNum(u1) && Number.isInteger(d0) && Number.isInteger(d1) && isNum(a0) && isNum(a1) ? (a0 / 10 ** d0) * u0 + (a1 / 10 ** d1) * u1 : null);
+    const lpPipsOf = (s0) => (v4 ? Math.max(0, s0.fee - pf[s0.in]) : key.fee * (nib[s0.in] ? 1 - 1 / nib[s0.in] : 1));
+    // this script's exact LP fees per UTC day, raw per token (each swap's own fee, v4 donations / v3 flash loans to the LPs)
+    const iRaw = new Map();
+    for (const s0 of swaps || []) { const d = dayOf(X, s0.block); if (d == null || s0.in == null) continue; const a = iRaw.get(d) || [0, 0]; a[s0.in] += (Number(s0.amountIn) * lpPipsOf(s0)) / 1e6; iRaw.set(d, a); }
+    for (const x of extras || []) { const d = dayOf(X, x.block); if (d == null) continue; const a = iRaw.get(d) || [0, 0]; for (const i of [0, 1]) { const amt = Number(x.paid[i]); if (amt > 0) a[i] += amt * (v4 ? 1 : nib[i] ? 1 - 1 / nib[i] : 1); } iRaw.set(d, a); }
+    const iUsd = (d) => (swaps ? (iRaw.has(d) ? usdAt(...iRaw.get(d)) : 0) : null);
+    const winDays = [...X.bound.keys()].filter((d) => d >= TODAY - NDAYS * DAY && d < TODAY).sort((a, b) => a - b);
+
+    // ---- F1 the exact-day cache ----
+    const weth = lower(C.quotes.find((q) => q.symbol === 'WETH').address);
+    const book = gt ? marketBook((live?.pools || []).map((x) => ({ id: x.id, chain: x.chain, t0: x.t0?.addr, t1: x.t1?.addr, tvl: x.tvlUsd ?? x.mapUsd ?? 0, weth: lower(CHAINS[x.chain]?.c?.quotes?.find((q) => q.symbol === 'WETH')?.address) })), gt) : null;
+    const mP = { id: p.id, chain: p.chain, t0: p.t0?.addr, t1: p.t1?.addr, tvl: p.tvlUsd ?? p.mapUsd ?? 0, weth };
+    const mkt = (d) => (book ? book.pxOn(mP, d) : null);
+    const e = sx?.p.get(p.id) ?? sx?.p.get(id) ?? null;
+    const exNow = e ? windowDays(e, { d0, d1, mkt, from: TODAY - 32 * DAY }) : new Map();
+    const kinds = { split: 0, q: 0, zero: 0 }, gate = { kept: 0, noRef: 0, off: 0, bad: 0 };
+    const verdict = new Map();
+    for (const d of winDays) {
+      const v = e?.d?.get(d);
+      if (!v) { verdict.set(d, { kind: 'none' }); continue; }
+      const [q, px] = v, split = isNum(v[3]) && isNum(v[4]);
+      const kind = split ? 'split' : q === 0 ? 'zero' : 'q';
+      kinds[kind]++;
+      let why = exNow.has(d) ? 'kept' : 'bad';
+      if (!exNow.has(d) && kind === 'q') { const m = mkt(d), pxH = isNum(px) ? px * 10 ** (d0 - d1) : null; why = !isNum(m) || !(m > 0) ? 'noRef' : isNum(pxH) && Math.abs(pxH / m - 1) > 0.1 ? 'off' : 'bad'; verdict.set(d, { kind, why, off: isNum(m) && isNum(pxH) ? pxH / m : null }); }
+      else verdict.set(d, { kind, why });
+      gate[why]++;
+      if (split) verdict.get(d).usd = usdAt(v[3], v[4]);
+      else if (isNum(q)) verdict.get(d).usd = usdAt(0, q);
+    }
+    const fsrc = ['24h', '7d', '30d'].map((k) => `${k} ${JSON.stringify(p.w?.[k]?.feeSrc ?? null)}`).join(' · ');
+    say(`F1 exact-day cache: ${e ? `${winDays.filter((d) => e.d.has(d)).length} of the window's ${winDays.length} days held (split ${kinds.split}, token1 total only ${kinds.q}, zero ${kinds.zero}); first possible day (s0) ${isNum(e.s0) ? day(e.s0) : 'none'}; held in all ${e.d.size} days, the oldest ${e.d.size ? day(Math.min(...e.d.keys())) : '—'}; last scanned ${isNum(e.t) ? new Date(e.t).toISOString().slice(0, 16) : '—'}` : 'NO ENTRY for this pool'}`);
+    say(`F1 the windows count ${gate.kept} of them; left to the counters: no market reference ${gate.noRef}, pool price off market ${gate.off}, other ${gate.bad}; live feeSrc ${fsrc}`);
+    say('F1 day  | cache | cache $ (pass prices) | windows | exact $ here (pass prices) | cache ÷ exact | stored counters $');
+    for (const d of winDays) {
+      const v = verdict.get(d) || { kind: 'none' }, ex = iUsd(d), sr = t.sDays?.get(d)?.usd;
+      say(`F1 ${day(d)} | ${v.kind.padEnd(5)} | ${usd(v.usd).padStart(8)} | ${(v.why ?? '—').padEnd(5)}${isNum(v.off) ? ` ×${r2(v.off, 3)}` : ''} | ${usd(ex).padStart(8)} | ${r2(isNum(v.usd) && ex > 0 ? v.usd / ex : null)} | ${usd(sr)}`);
+    }
+
+    // ---- F2 the exact-day reader on public data, from an empty cache ----
+    if (CH.id === 'ethereum' && process.env.APR_F2 !== '0') {
+      const cache = emptyCache();
+      cache.b.set(CH.id, new Map(X.bound));
+      const budget = makeBudget({ ms: 120e3, calls: 700 });
+      const st2 = await exactFeesChain({ chain: CH.id, pools: [{ id, v: t.v, dex: 'uniswap', fee: v4 ? null : key.fee, createdAt: null, w: null }], cache, now: NOW, io: chainIoOf(CH, { budget, head: X.head }), budget, days: NDAYS, stopAfter: 8 });
+      const e2 = cache.p.get(id);
+      let both = 0, sumR = 0, sumI = 0, far = 0;
+      for (const d of winDays) { const v = e2?.d.get(d); if (!v) continue; const u = isNum(v[3]) && isNum(v[4]) ? usdAt(v[3], v[4]) : usdAt(0, v[0]); const ex = iUsd(d); if (isNum(u) && isNum(ex)) { both++; sumR += u; sumI += ex; if (ex > 0 && Math.abs(u / ex - 1) > 0.02) far++; } }
+      say(`F2 the reader from an empty cache: ${st2.added} days read in ${st2.read} of ${st2.jobs} jobs (${st2.unread} unread${Object.keys(st2.why).length ? `: ${Object.entries(st2.why).map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}; ${st2.left} left${st2.stopped ? ` by ${st2.stopped}` : ''}); unborn verdicts ${st2.unborn}; first possible day (s0) ${isNum(e2?.s0) ? day(e2.s0) : 'none'}; on ${both} days with both: reader ${usd(sumR)} vs this script ${usd(sumI)} (× ${r2(sumI > 0 ? sumR / sumI : null, 3)}), days off by > 2%: ${far}; ${budget.note()}`);
+    }
+
+    // ---- F3 σ from the market's hours, and the windows recomputed ----
+    const keyOfT = (a) => `${CH.coingecko}:${lower(a) === ZERO ? weth : lower(a)}`;
+    const k0 = keyOfT(p.t0?.addr), k1 = keyOfT(p.t1?.addr);
+    const hh = await hourlyHistory(getJson, [k0, k1], { budget: makeBudget({ ms: 60e3, calls: 24 }) });
+    const desc = (k, sym) => { const a = hh.series.get(k); if (!a?.length) return `${sym} unread`; const gaps = a.slice(1).map((x, i) => x.t - a[i].t).sort((x, y) => x - y); return `${sym} ${a.length} points over ${r2((a.at(-1).t - a[0].t) / 86400, 1)} d, spacing median ${r2(gaps[Math.floor(gaps.length / 2)] / 60, 0)} min (max ${r2(gaps.at(-1) / 3600, 1)} h), last ${new Date(a.at(-1).t * 1000).toISOString().slice(5, 16)}`; };
+    const path = hourlyPath(hh.series.get(k0), hh.series.get(k1));
+    const sm = (days0) => sigmaHours({ market: path || [], rows: [], from: NOW - days0 * DAY, to: NOW, minReturns: 12 });
+    const m30 = sm(30), m7 = sm(7), m1 = sm(1);
+    say(`F3 hourly market prices (DefiLlama period=1h, ${hh.calls} calls${hh.lastError ? `, ${hh.lastError}` : ''}): ${desc(k0, p.t0?.sym)} · ${desc(k1, p.t1?.sym)}; the pool's path ${path ? path.length + ' hours' : 'none'}`);
+    say(`F3 σ from the market's hours alone: 30 d ${pc(m30?.sigma, 2)}/d (${m30?.n ?? 0} returns) · 7 d ${pc(m7?.sigma, 2)}/d · 24 h ${pc(m1?.sigma, 2)}/d · vs the pool's daily closes ${pc(ind?.sigmaPool, 2)}/d and DefiLlama's daily ${pc(ind?.sigmaMkt, 2)}/d (section I)`);
+    const series = windowSeries(snaps?.get(t.id) || snaps?.get(p.id));
+    const fr = (r) => r && r.fg0 != null && r.fg1 != null && r.L != null && r.sqrtPriceX96 != null;
+    const cur = series ? [...series.h].reverse().find(fr) : null;
+    if (!cur) { say('F3 stored rows: none to recompute from'); return; }
+    // the last 24 hours' replay from this script's own swaps, ending at the stored row's block
+    const DB = Math.round(86400 / CH.secPerBlock), rFrom = cur.block - DB + 1;
+    const meta = v4 ? { protocolFee: sNow.protocolFee } : { fee: key.fee, feeProtocol: sNow.feeProtocol, dex: 'uniswap' };
+    const timeOf = (b) => { const x = tsOfBlock ? tsOfBlock(b) : null; return isNum(x) ? x * 1000 : null; };
+    const rp = swaps && isNum(timeOf(rFrom)) ? replayOf(swaps.filter((s0) => s0.block >= rFrom && s0.block <= cur.block), (extras || []).filter((x) => x.block >= rFrom && x.block <= cur.block), meta, { timeOf, from: timeOf(rFrom), to: cur.t }) : null;
+    const ws = p.w || {}, why = ws['24h']?.gem?.why || ws['30d']?.gem?.why || {};
+    const N30 = isNum(ws['30d']?.rerangeDays) && ws['30d'].rerangeDays > 0 ? 365 / ws['30d'].rerangeDays : null;
+    const gemFlow = { markoutToFee: why.mk ?? null, traders7d: why.tr ?? null, tradersDays: why.td ?? null };
+    const base = {
+      feeTier: p.feeTier, routeTier: p.routeTier ?? null, lpKeeps: p.lpKeeps, d0, d1, usd0: u0, usd1: u1, tvlUsd: p.tvlUsd ?? p.mapUsd ?? null,
+      gasUsd: isNum(ws['30d']?.gas) && N30 ? (ws['30d'].gas * TICKET) / N30 : null, walls: p.shape?.walls ?? null, inactiveShare: null,
+      warnings: gemWarnings({ v: p.v, hooks: p.v === 4 ? (p.hooks ?? ZERO) : null, swaps24h: ws['24h']?.swaps ?? null, offMarket: p.offMarket ?? null }),
+      flowq: Object.fromEntries(Object.entries(ws).map(([k, w]) => [k, w?.flow || {}])), cex: p.cex || {},
+      flow: { '24h': { swaps: ws['24h']?.swaps ?? null, traders: ws['24h']?.traders ?? null, markout: ws['24h']?.markout ?? null, traders7d: why.tr ?? null, tradersDays: why.td ?? null, tradersFrom: why.tx ? 'txs' : null }, '7d': { gemFlow }, '30d': { gemFlow } },
+      inRangeUsd: band ? (r) => band(r) : undefined, market: path, exact: exNow,
+    };
+    const run = (pool, checkList) => allWindows({ series, cur, pool: { ...base, ...pool, checkList }, config: CONFIG0, chain: t.chain });
+    const liveChecks = (p.checks || []).map((c) => ({ ...c }));
+    const old = run({ marketH: null, replay: null }, liveChecks);
+    // the check the scan makes now (scripts/scan.mjs): the counters alone against the replay, within 10%, or explained by the
+    // fee identity (the swaps reproduce the counters along their price path) with a whole replay in the windows
+    const rpUsd = rp ? usdAt(rp.swaps.reduce((a, x) => a + x.raw[0], 0), rp.swaps.reduce((a, x) => a + x.raw[1], 0)) : null;
+    const wr = isNum(old['24h']?.lpFeesUsd) && rpUsd > 0 ? old['24h'].lpFeesUsd / rpUsd : null, fid = liveChecks.find((c) => c.id === 'fee-identity')?.ok ?? null;
+    const newChecks = liveChecks.map((c) => (c.id === 'window-vs-replay' ? { ...c, ok: wr == null ? null : Math.abs(wr - 1) <= 0.1 ? true : fid === true && rp != null } : c));
+    const neu = run({ marketH: path, replay: rp }, newChecks);
+    const g = (w) => (!w ? 'no window' : w.gem?.total ?? (w.gem?.warnings?.length ? `— (${w.gem.warnings.length} fail)` : '—'));
+    const fd = (w) => (isNum(w?.lpFeesUsd) && w.days > 0 ? w.lpFeesUsd / w.days : null);
+    say(`F3 stored rows: ${series.h.length} hours, ${series.d.length} days; the last row ${new Date(cur.t).toISOString().slice(5, 16)}; replay ${rp ? `${rp.swaps.length} fees over ${r2((rp.to - rp.from) / 3600e3, 1)} h, ${usd(rpUsd)}` : 'none (swaps unread)'}; 24 h counters ÷ replay × ${r2(wr, 3)}; fee identity ${fid}; window-vs-replay live ${liveChecks.find((c) => c.id === 'window-vs-replay')?.ok} → new ${newChecks.find((c) => c.id === 'window-vs-replay')?.ok}`);
+    for (const k of ['24h', '7d', '30d']) {
+      const L = ws[k], o = old[k], n = neu[k];
+      say(`F3 ${k}: σ live ${pc(L?.sigma, 2)} (${L?.sigBasis ?? '—'}) · old ${pc(o?.sigma, 2)} (${o?.sigBasis ?? '—'}) → new ${pc(n?.sigma, 2)} (${n?.sigBasis ?? '—'}) | r ±${pc(L?.range, 0)} · ±${pc(o?.range, 0)} → ±${pc(n?.range, 0)} | LP fees/d live ${usd(fd(L))} ${JSON.stringify(L?.feeSrc ?? null)} · old ${usd(fd(o))} ${JSON.stringify(o?.feeSrc ?? null)} → new ${usd(fd(n))} ${JSON.stringify(n?.feeSrc ?? null)} | fee APR ${pc(L?.feeApr, 0)} · ${pc(o?.feeApr, 0)} → ${pc(n?.feeApr, 0)} | LVR ${pc(L?.lvr, 0)} · ${pc(o?.lvr, 0)} → ${pc(n?.lvr, 0)} | net ${pc(L?.net, 0)} · ${pc(o?.net, 0)} → ${pc(n?.net, 0)} | gem ${L?.gem?.total ?? '—'} · ${g(o)} → ${g(n)}`);
+    }
+    fsum.push(`${t.label} | ${pc(ws['30d']?.sigma, 2)} / ${pc(old['30d']?.sigma, 2)} / ${pc(neu['30d']?.sigma, 2)} (${neu['30d']?.sigBasis ?? '—'}) / ${pc(ind?.sigmaPool, 2)} | ${usd(fd(ws['30d']))} / ${usd(fd(old['30d']))} / ${usd(fd(neu['30d']))} / ${usd(ind?.F)} | ${usd(fd(old['7d']))} / ${usd(fd(neu['7d']))} | ${pc(ws['30d']?.net, 0)} / ${pc(old['30d']?.net, 0)} / ${pc(neu['30d']?.net, 0)} | ${ws['24h']?.gem?.total ?? '—'} / ${g(old['24h'])} / ${g(neu['24h'])} | × ${r2(wr, 3)}, ${newChecks.find((c) => c.id === 'window-vs-replay')?.ok}`);
+
+    // ---- F4 the last 24 hours by hour: counters vs swaps ----
+    if (rp && swaps) {
+      const hrs = series.h.filter((r) => fr(r) && r.t >= cur.t - 25 * 3600e3 && r.t <= cur.t).sort((a, b) => a.t - b.t);
+      let shown = 0;
+      for (let i = 1; i < hrs.length; i++) {
+        const a = hrs[i - 1], b = hrs[i];
+        const [r0, r1] = WPARTS.poolRaw(WPARTS.deltaFg(a.fg0, b.fg0), WPARTS.deltaFg(a.fg1, b.fg1), WPARTS.intervalL(a.L, b.L));
+        const cu = usdAt(Number(r0), Number(r1));
+        const inside = swaps.filter((s0) => s0.block > a.block && s0.block <= b.block);
+        const raw = [0, 0]; for (const s0 of inside) if (s0.in != null) raw[s0.in] += (Number(s0.amountIn) * lpPipsOf(s0)) / 1e6;
+        const su = usdAt(raw[0], raw[1]);
+        if (!inside.length && !(cu > 0.01)) continue;
+        const Ls = inside.map((s0) => Number(s0.liquidity)).filter((x) => x > 0);
+        if (shown++ < 30) say(`F4 ${new Date(b.t).toISOString().slice(5, 13)}h | swaps ${String(inside.length).padStart(3)} | swaps ${usd(su).padStart(7)} | counters ${usd(cu).padStart(7)} ×${r2(su > 0 ? cu / su : null)} | L end÷start ${r2(Number(b.L) / Math.max(1, Number(a.L)))} | the swaps' liquidity max÷min ${r2(Ls.length ? Math.max(...Ls) / Math.min(...Ls) : null, 1)}, end-row L ÷ their median ${r2(Ls.length ? Number(b.L) / median(Ls) : null)}`);
+      }
+    }
+  }
+}
