@@ -15,7 +15,7 @@
 import { CHAINS } from '../lib/chains.mjs';
 import { ZERO } from '../lib/pools.mjs';
 import { makeBudget } from '../lib/budget.mjs';
-import { windowDays, exactFeesChain, chainIo, emptyCache, replayOf } from '../lib/exactfees.mjs';
+import { windowDays, exactFeesChain, chainIo, emptyCache, replayOf, existedBefore } from '../lib/exactfees.mjs';
 import { windowSeries } from '../lib/feehist.mjs';
 import { marketBook } from '../lib/sanity.mjs';
 import { allWindows, sigmaHours, gemWarnings, replayCheck, PARTS as WPARTS } from '../lib/windows.mjs';
@@ -73,6 +73,11 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
     }
     const fsrc = ['24h', '7d', '30d'].map((k) => `${k} ${JSON.stringify(p.w?.[k]?.feeSrc ?? null)}`).join(' · ');
     say(`F1 exact-day cache: ${e ? `${winDays.filter((d) => e.d.has(d)).length} of the window's ${winDays.length} days held (split ${kinds.split}, token1 total only ${kinds.q}, zero ${kinds.zero}); first possible day (s0) ${isNum(e.s0) ? day(e.s0) : 'none'}; held in all ${e.d.size} days, the oldest ${e.d.size ? day(Math.min(...e.d.keys())) : '—'}; last scanned ${isNum(e.t) ? new Date(e.t).toISOString().slice(0, 16) : '—'}` : 'NO ENTRY for this pool'}`);
+    // the pool's first stored state with a price (what the scan now passes the reader as seenAt)
+    const sr = snaps?.get(t.id) || snaps?.get(p.id);
+    let seenAt = null; for (const r of [...(sr?.d || []), ...(sr?.h || [])]) if (r.sqrtPriceX96 != null && BigInt(r.sqrtPriceX96) > 0n && isNum(r.t) && (seenAt == null || r.t < seenAt)) seenAt = r.t;
+    const contra = e && isNum(e.s0) ? existedBefore({ seenAt, createdAt: p.createdAt ?? null }, e, e.s0) : null;
+    say(`F1 the pool's first stored state ${isNum(seenAt) ? new Date(seenAt).toISOString().slice(0, 10) : '—'}; its first possible day (s0) ${e && isNum(e.s0) ? `${day(e.s0)}: ${contra ? 'CONTRADICTED (the reader now drops it and reads the days before)' : 'consistent'}` : 'none'}`);
     say(`F1 the windows count ${gate.kept} of them; left to the counters: no market reference ${gate.noRef}, pool price off market ${gate.off}, other ${gate.bad}; live feeSrc ${fsrc}`);
     say('F1 day  | cache | cache $ (pass prices) | windows | exact $ here (pass prices) | cache ÷ exact | stored counters $');
     for (const d of winDays) {
@@ -85,7 +90,7 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
       const cache = emptyCache();
       cache.b.set(CH.id, new Map(X.bound));
       const budget = makeBudget({ ms: 120e3, calls: 700 });
-      const st2 = await exactFeesChain({ chain: CH.id, pools: [{ id, v: t.v, dex: 'uniswap', fee: v4 ? null : key.fee, createdAt: null, w: null }], cache, now: NOW, io: chainIoOf(CH, { budget, head: X.head }), budget, days: NDAYS, stopAfter: 8 });
+      const st2 = await exactFeesChain({ chain: CH.id, pools: [{ id, v: t.v, dex: 'uniswap', fee: v4 ? null : key.fee, createdAt: null, seenAt, w: null }], cache, now: NOW, io: chainIoOf(CH, { budget, head: X.head }), budget, days: NDAYS, stopAfter: 8 });
       const e2 = cache.p.get(id);
       let both = 0, sumR = 0, sumI = 0, far = 0;
       for (const d of winDays) { const v = e2?.d.get(d); if (!v) continue; const u = isNum(v[3]) && isNum(v[4]) ? usdAt(v[3], v[4]) : usdAt(0, v[0]); const ex = iUsd(d); if (isNum(u) && isNum(ex)) { both++; sumR += u; sumI += ex; if (ex > 0 && Math.abs(u / ex - 1) > 0.02) far++; } }

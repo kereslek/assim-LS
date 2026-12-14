@@ -1167,7 +1167,10 @@ async function writeOutputs() {
     try {
       const budget = makeBudget({ ...(X.CH.caps?.exact || {}), ...(CAP_OVERRIDE[X.CH.id]?.exact || {}) });
       // w: each pool's swaps in the last 24 h (step 3), so a busy pool's day is a job of its own (lib/exactfees.mjs cutGroups)
-      const pools = out.filter((x) => x.chain === X.CH.id).map((x) => mById.get(x.id)).map((p) => ({ id: p.id, v: p.v, dex: p.dex, fee: p.fee, createdAt: isNum(p.createdAt) ? p.createdAt * 1000 : null, w: X.sums?.get(p.id)?.swaps ?? null }));
+      // seenAt: the pool's first stored state with a price (its snapshot rows): a "not there" read after it is a bad answer,
+      // never its creation (lib/exactfees.mjs existedBefore)
+      const seenAt = (id) => { let m = null; const s2 = snaps2.get(id); for (const r of [...(s2?.d || []), ...(s2?.h || [])]) if (r.sqrtPriceX96 != null && BigInt(r.sqrtPriceX96) > 0n && isNum(r.t) && (m == null || r.t < m)) m = r.t; return m; };
+      const pools = out.filter((x) => x.chain === X.CH.id).map((x) => mById.get(x.id)).map((p) => ({ id: p.id, v: p.v, dex: p.dex, fee: p.fee, createdAt: isNum(p.createdAt) ? p.createdAt * 1000 : null, seenAt: seenAt(p.id), w: X.sums?.get(p.id)?.swaps ?? null }));
       // a chain whose own 24 h swap read got no answer at all this pass waits (its log nodes are not serving); one
       // its swaps cap cut short still reads within its own cap
       // Base: no day past its archive nodes' reach (lib/chains.mjs archiveDays); those days stay null

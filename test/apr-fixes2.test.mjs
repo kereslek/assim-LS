@@ -179,6 +179,43 @@ test('B: a replay that starts before the last exact day\'s end counts only after
   assert.ok(w.lpFeesUsd + yd > 1.08 * tr7);
 });
 
+// a zeroed slot0 from one archive answer is not a creation: ETH/LCX v4's cache held its days only from a recent day on, as if
+// the pool was born then, though its own snapshot rows went back 90 days
+test('B: a "not there" state read against what is known (an earlier held day, the first stored state) leaves the day unread, never a creation; a first day set so before is dropped and the days before it read (planted fault: the read believed)', async () => {
+  const TODAY = Math.floor(NOW / DAY) * DAY, Q96 = 2n ** 96n, ID = '0x' + 'cd'.repeat(32);
+  const bounds = new Map(Array.from({ length: 13 }, (_, k) => [TODAY - k * DAY, 1e6 - k * 7200]));
+  const bad = bounds.get(TODAY - 5 * DAY) - 1; // the block before day D = 5 days ago: a node answers slot0 zeroed
+  const io = (zeroAt) => ({ head: 1e6 + 5000, spb: 12, clock: null, blockTs: async () => null, logs: async () => [],
+    state: async (ps, b) => new Map(ps.map((x) => [x.id, b === zeroAt ? false : { setting: 0, sqrtPriceX96: Q96 }])) });
+  const pass = async (pool, cache, zeroAt = bad, days = 10) => { cache.b.set('ethereum', new Map(bounds)); return X.exactFeesChain({ chain: 'ethereum', pools: [pool], cache, now: NOW, io: io(zeroAt), days, concurrency: 1 }); };
+  const pool = { id: ID, v: 4, dex: 'uniswap', fee: 0x800000, createdAt: null, seenAt: TODAY - 60 * DAY };
+  const before = (cache) => [...cache.p.get(ID).d.keys()].filter((d) => d < TODAY - 5 * DAY).length;
+  // the first stored state 60 days back. A pass whose plan reaches day D (5 days): D's zeroed start is unread ('state'), no
+  // first day is set; the next pass (10 days, honest nodes) reads D and the 5 days before it
+  let cache = X.emptyCache();
+  const st = await pass(pool, cache, bad, 5);
+  assert.ok(cache.p.get(ID).s0 === null && st.why.state === 1 && st.unborn === 0 && cache.p.get(ID).d.size === 4, JSON.stringify({ s0: cache.p.get(ID).s0, why: st.why }));
+  await pass(pool, cache, -1);
+  assert.ok(cache.p.get(ID).d.size === 10 && before(cache) === 5);
+  // a cache whose first day a bad read set to D (the code before): dropped at the next pass, and the days before D read
+  cache = X.emptyCache();
+  cache.p.set(ID, { c: 'ethereum', t: NOW - HOUR, d: new Map([0, 1, 2, 3].map((k) => [TODAY - (k + 1) * DAY, [0, 1]])), s0: TODAY - 5 * DAY });
+  const st2 = await pass(pool, cache, -1);
+  assert.ok(st2.healed === 1 && cache.p.get(ID).s0 === null && cache.p.get(ID).d.size === 10, JSON.stringify({ healed: st2.healed, n: cache.p.get(ID).d.size }));
+  // the same zeroed block ends day D-1: a day-end "not there" after a day-start that read the pool there is unread, never unborn
+  cache = X.emptyCache();
+  const st3 = await pass(pool, cache);
+  assert.ok(st3.unborn === 0 && st3.why.state === 2 && cache.p.get(ID).s0 === null && cache.p.get(ID).d.size === 8, JSON.stringify(st3.why));
+  // nothing known before (no first stored state, no creation time, no earlier day held): the read is a creation, as before
+  cache = X.emptyCache();
+  await pass({ ...pool, seenAt: null }, cache, bad, 5);
+  assert.equal(cache.p.get(ID).s0, TODAY - 5 * DAY);
+  // planted fault: a pool list without its first stored state (the reader believes the zeroed read): the days before D are
+  // never asked again, honest nodes or not
+  await pass({ ...pool, seenAt: null }, cache, -1);
+  assert.equal(before(cache), 0, 'believed: the days before D are lost');
+});
+
 test('B: replayOf books each swap\'s LP fee (the protocol\'s part out), v4 donations and v3 flash loans at their blocks\' moments; anything it can\'t work out → null', () => {
   const t0 = Date.UTC(2026, 11, 14), timeOf = (b) => t0 + (b - 100) * 12e3;
   // v4: fee 10,990 pips with 1,000 to the protocol each way (protocolFee 1000 | 1000 << 12)
