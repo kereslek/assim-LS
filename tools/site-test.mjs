@@ -39,6 +39,8 @@
 //                                                    orient (v0.9.0: one price orientation per pair: names, units, 1/x, [1/b, 1/a], % again, mirrored maps, CSV, search)
 //                                                    hooks (v0.9.0: no HOOK tag for a v4 pool whose hooks is the zero address; a real hook keeps it)
 //                                                    chips (v0.9.0: every chip a toggle, "this" too; one left: its own map, re-fitted; double-tap alone/all; History)
+//                                                    nextbest (v0.9.1: a find pays: Next best, the best find and the Top 10 leave out losing pools and say how many;
+//                                                    SPIKY and its note; one fee label for v3 and v4 (the whole fee, the split, dyn); the panel's line without the 3 biggest days)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
 //   node tools/site-test.mjs --repeat 3              run the chosen groups 3 times over (a timing fault shows up sooner)
@@ -81,7 +83,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim,orient,chips,hooks').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim,orient,chips,hooks,nextbest').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -9024,12 +9026,121 @@ async function testHooks(browser) {
     await t.ctx.close();
   }
 }
+// ---------- v0.9.1 · a find pays (Next best, the best find, the Top 10), SPIKY, one fee label for v3 and v4, the panel's line ----------
+// The rule worked out here from the made-up data (never the page's code). The tests' pages show every pool (stablecoin pairs on).
+const NB_WINS = ['24h', '7d', '30d'];
+const nbGem = (q, wk) => (q.w[wk] && q.w[wk].gem && typeof q.w[wk].gem.total === 'number' ? q.w[wk].gem.total : null);
+const nbNet = (q, wk) => (q.w[wk] && Number.isFinite(q.w[wk].net) ? q.w[wk].net : null);
+const nbPays = (q, wk) => (nbNet(q, wk) ?? 0) > 0;
+const nbLost = (ranked, wk, n) => { let kept = 0, lost = 0; for (const q of ranked) { if (kept >= n) break; if (nbPays(q, wk)) kept++; else lost++; } return lost; };
+function nbModel(wk) {
+  const P = FXD.live.pools, at = FXD.live.gemAt;
+  const rank = P.filter((q) => nbGem(q, wk) != null).sort((a, b) => (nbGem(b, wk) - nbGem(a, wk)) || ((nbNet(b, wk) ?? -Infinity) - (nbNet(a, wk) ?? -Infinity)));
+  const ten = rank.filter((q) => nbPays(q, wk)).slice(0, 10), tabs = [...ten.filter((q) => q.verified !== false), ...ten.filter((q) => q.verified === false)];
+  const best = tabs.find((q) => q.verified !== false && nbGem(q, wk) >= at) || null;
+  const order = P.filter((q) => q !== best && nbGem(q, wk) != null).sort((a, b) => nbGem(b, wk) - nbGem(a, wk));
+  return { tabs: tabs.map((q) => q.id), best: best && best.id, next: order.filter((q) => nbPays(q, wk)).slice(0, 5), lost: nbLost(order, wk, 5), topLost: nbLost(rank, wk, 10), order };
+}
+// the page's percent, as shown: 0 decimals from 9.95%, 1 from 0.095%, else 2; a true minus
+const nbPct = (x, dp) => { const v = x * 100, a = Math.abs(v), d = dp != null ? dp : a >= 9.95 ? 0 : a >= 0.095 ? 1 : 2, s = a.toFixed(d); return (v < 0 && Number(s) !== 0 ? '−' : '') + Number(s).toLocaleString('en-US', { maximumFractionDigits: d }) + '%'; };
+const nbFee = (q) => { // the fee label: the whole fee with a protocol part, "dyn" for a dynamic fee; old data: the tier
+  const sp = Number.isFinite(q.lpFeePct) && Number.isFinite(q.protoFeePct) && q.protoFeePct > 0;
+  return ((sp ? q.lpFeePct + q.protoFeePct : q.feeTier * 100).toFixed(2)) + '%' + (q.dynamicFee ? ' dyn' : '');
+};
+const nbSplit = (q) => (Number.isFinite(q.lpFeePct) && Number.isFinite(q.protoFeePct) && q.protoFeePct > 0 ? `${+q.lpFeePct.toFixed(4)}% LPs + ${+q.protoFeePct.toFixed(4)}% protocol` : null);
+const NB_READ = () => ({
+  rows: [...document.querySelectorAll('#next .nb-row')].map((r) => ({ id: r.dataset.id, spk: (() => { const s = r.querySelector('.tag.spk'); return s ? (s.dataset.xt || s.getAttribute('title') || '') : null; })(), meta: (r.querySelector('.nb-meta .lbl') || {}).textContent || '' })),
+  sub: (document.querySelector('#next .sub') || {}).textContent || '', empty: (document.querySelector('#next .empty') || {}).textContent || '',
+  tabs: [...document.querySelectorAll('#best [role="tab"]')].map((b) => b.dataset.id), best: (document.querySelector('#best .best-btns [data-act="detail"], #best .btns [data-act="detail"]') || {}).dataset?.id || null,
+  kick: (document.querySelector('#best > .lbl.acc') || {}).textContent || '', bestKick: (document.querySelector('#best .best-head .lbl.acc') || {}).textContent || '',
+});
+async function nbPanel(p, id) { // the pool's panel: its header, its fee facts, the line by the lead
+  await orPanel(p, id);
+  const r = await p.evaluate((f) => { const F = (new Function('return ' + f))(); const fz = document.querySelector('#sheet-meta .fz');
+    return { meta: (document.querySelector('#sheet-meta') || {}).textContent || '', tier: F('Fee tier'), split: F('Fee split'), ex3: (document.querySelector('#sheet [data-ex3]') || {}).textContent || null, fzNote: fz ? (fz.dataset.xt || fz.title) : null }; }, OR_FACT.toString());
+  await p.click('#sheet-close'); await sleep(200);
+  return r;
+}
+async function nbRow(p, q) { // the pool's row in All pools, found by its id
+  await fillQ(p, q.id.slice(0, 12)); await sleep(120);
+  const r = await p.evaluate((id) => { const tr = [...document.querySelectorAll('#all tbody tr.row')].find((x) => x.dataset.id === id), pm = tr && tr.querySelector('.pm'), fz = pm && pm.querySelector('.fz'); return pm ? { pm: pm.textContent.replace(/\s+/g, ' ').trim(), note: fz ? fz.dataset.xt || fz.title : null } : null; }, q.id);
+  await fillQ(p, '');
+  return r;
+}
+async function testNextBest(browser) {
+  const P = FXD.live.pools, by = (pair, f = () => true) => P.find((q) => q.pair === pair && f(q));
+  const spk = by('IXPAX/USDC'), ixor = by('IXOR/WETH'), goyo = by('GOYO/WETH'), jas = by('JASAX/WETH'), old = by('ORARX/USDC'), v3s = P.find((q) => q.v === 3 && q.protoFeePct > 0), brisk = by('BRISK/WETH'), numa4 = by('NUMA/USDC', (q) => q.v === 4);
+  const m24 = nbModel('24h'), loser = P.find((q) => q.pair === 'VELNA/WETH' && !nbPays(q, '24h') && nbGem(q, '24h') >= Math.min(...m24.next.map((x) => nbGem(x, '24h'))));
+  ok('nextbest: the fixtures hold a losing pool with a high gem, a spiky pool, a v4 pool with a 0.1% protocol fee, a dynamic fee, old-format pools',
+    !!loser && !!spk && spk.w['24h'].top3Share > 0.5 && Number.isFinite(spk.w['24h'].netEx3) && ixor && ixor.v === 4 && ixor.protoFeePct === 0.1 && goyo && goyo.lpFeePct === 1 && jas && jas.dynamicFee
+      && old && !('lpFeePct' in old) && !('top3Share' in old.w['24h']) && v3s && brisk && brisk.lpFeePct === null && numa4 && numa4.protoFeePct === 0,
+    JSON.stringify({ loser: !!loser, spk: !!spk, ixor: ixor && ixor.protoFeePct, jas: jas && jas.dynamicFee, old: old && Object.keys(old).includes('lpFeePct') }));
+  if (!loser || !spk || !ixor || !goyo || !jas || !old || !v3s || !brisk || !numa4) return;
+  const views = DEVICE ? [{ phone: true }, { width: 1440 }] : [{ width: 393 }, { width: 1440 }];
+  for (const o of views) {
+    const t = await openUnlocked(browser, 'default', { ...o, win: '24h' }), p = t.page, tag = o.phone || o.width < 700 ? 'phone' : 'laptop';
+    for (const wk of NB_WINS) {
+      if (wk !== '24h') await setWin(p, wk);
+      const m = nbModel(wk), a = await p.evaluate(NB_READ), ids = a.rows.map((r) => r.id), want = m.next.map((q) => q.id);
+      const gems = m.next.map((q) => nbGem(q, wk));
+      ok(`nextbest ${tag} ${wk}: Next best lists only pools that paid in the window, by gem (${ids.length} rows)`, ids.join() === want.join() && m.next.every((q) => nbPays(q, wk)) && gems.every((g, i) => !i || g <= gems[i - 1]),
+        JSON.stringify({ got: ids.map((id) => (P.find((q) => q.id === id) || {}).pair), want: m.next.map((q) => q.pair) }));
+      const lostRe = m.lost ? new RegExp(`· ${m.lost} losing pools? left out`) : /losing/;
+      ok(`nextbest ${tag} ${wk}: its sub line says how many losing pools it left out (${m.lost})`, m.lost ? lostRe.test(a.sub) : !lostRe.test(a.sub), a.sub);
+      ok(`nextbest ${tag} ${wk}: the best find and the Top 10 tabs leave out pools that lost too (${m.topLost} left out, said in the label)`, a.tabs.join() === m.tabs.join() && (m.best == null || a.tabs.includes(m.best)) && (m.topLost ? a.kick.includes(`${m.topLost} LOSING LEFT OUT`) : !/LOSING/.test(a.kick))
+        && (!m.best || /BEST FIND NOW/.test(a.bestKick)), JSON.stringify({ tabs: a.tabs.length, want: m.tabs.length, kick: a.kick.slice(0, 80), diff: a.tabs.filter((x, i) => x !== m.tabs[i]).length }));
+      const sp = a.rows.map((r) => { const q = P.find((x) => x.id === r.id), w = q.w[wk]; return { r, w, want: !!w && Number.isFinite(w.top3Share) && w.top3Share > 0.5 }; });
+      ok(`nextbest ${tag} ${wk}: SPIKY flags each row whose 3 biggest days paid over half its fees (${sp.filter((x) => x.want).length}), its note gives the share and the net without them`,
+        sp.every((x) => (x.want ? x.r.spk != null && x.r.spk.includes(nbPct(x.w.top3Share, 0) + ' of the fees came from the 3 biggest days') && x.r.spk.includes('net without them ' + (Number.isFinite(x.w.netEx3) ? nbPct(x.w.netEx3) : '—')) : x.r.spk == null)),
+        JSON.stringify(sp.map((x) => [x.want, x.r.spk])).slice(0, 220));
+      ok(`nextbest ${tag} ${wk}: each row's fee label is the whole fee a swap pays (old data: the tier)`, a.rows.every((r) => r.meta.startsWith(nbFee(P.find((q) => q.id === r.id)))), JSON.stringify(a.rows.map((r) => r.meta.slice(0, 18))));
+    }
+    await setWin(p, '24h');
+    const a = await p.evaluate(NB_READ);
+    ok(`nextbest ${tag}: the losing pool with a gem of ${nbGem(loser, '24h')} is in no list (Next best, the tabs)`, !a.rows.some((r) => r.id === loser.id) && !a.tabs.includes(loser.id), JSON.stringify({ rows: a.rows.length }));
+    ok(`nextbest ${tag}: ${spk.pair} is flagged SPIKY in the 24 h window`, a.rows.some((r) => r.id === spk.id && r.spk && r.spk.includes('72%')), JSON.stringify(a.rows.find((r) => r.id === spk.id)));
+    // the card on a hold (or a hover): SPIKY's note in it
+    const card = await p.evaluate(async (id) => { const s = [...document.querySelectorAll('#next .nb-row')].find((r) => r.dataset.id === id)?.querySelector('.tag.spk'); if (!s || !window.__lpsHooks.hxShow) return null; window.__lpsHooks.hxShow(s); await new Promise((r) => setTimeout(r, 120)); return { k: s.dataset.x, t: document.querySelector('#hx-t').textContent, v: document.querySelector('#hx-v').textContent }; }, spk.id);
+    await p.keyboard.press('Escape'); await sleep(150);
+    ok(`nextbest ${tag}: holding SPIKY opens its card: what it means, and this pool's share and net without the 3 days`, card && card.k === 'spiky' && card.t === 'Spiky' && /72% of the fees came from the 3 biggest days · net without them −22%/.test(card.v), JSON.stringify(card));
+    if (tag === 'laptop') {
+      await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); document.querySelector('#next').scrollIntoView({ block: 'center' }); }); await sleep(200);
+      const s = await p.$(`#next .nb-row[data-id="${spk.id}"] .tag.spk`);
+      if (s) { await s.hover(); await sleep(1000); }
+      const hv = await p.evaluate(() => ({ open: !document.querySelector('#hx').hidden, v: document.querySelector('#hx-v').textContent }));
+      await p.mouse.move(2, 2); await sleep(300);
+      ok('nextbest laptop: a hover on SPIKY shows the same card', hv.open && /72%/.test(hv.v), JSON.stringify(hv));
+    }
+    // fee labels: All pools' rows, the panel header and the pool facts
+    const want = [[ixor, '0.40%', '0.3% LPs + 0.1% protocol'], [goyo, '1.10%', '1% LPs + 0.1% protocol'], [v3s, nbFee(v3s), nbSplit(v3s)], [jas, nbFee(jas), null], [old, (old.feeTier * 100).toFixed(2) + '%', null], [brisk, (brisk.feeTier * 100).toFixed(2) + '%', null], [numa4, '0.30%', null]];
+    const got = [];
+    for (const [q, lbl, split] of want) {
+      const row = await nbRow(p, q), pan = await nbPanel(p, q.id);
+      const dyn = !!q.dynamicFee, note = [split, dyn ? 'dynamic' : null].filter(Boolean);
+      got.push({ pair: q.pair, lbl, row, pan, ok: !!row && row.pm.startsWith(lbl + ' ·') && pan.meta.startsWith(lbl + ' ·') && pan.tier && pan.tier.startsWith(lbl) && (split ? pan.split === split : pan.split === null)
+        && (note.length ? note.every((n) => (row.note || '').includes(n) && (pan.fzNote || '').includes(n)) && (!split || /whole fee a swap pays/.test(pan.tier)) : row.note == null && pan.fzNote == null) && (dyn ? /swap by swap/.test(pan.tier) : !/dyn|swap by swap/.test(pan.tier)) });
+    }
+    for (const g of got) ok(`feelabel ${tag}: ${g.pair} reads ${g.lbl} in its row, its panel header and its facts${g.pan.split ? ` (${g.pan.split})` : ''}`, g.ok, JSON.stringify({ row: g.row, pan: g.pan }).slice(0, 240));
+    const fc = await p.evaluate(async (id) => { const tr = document.createElement('div'); tr.innerHTML = ''; const b = [...document.querySelectorAll('#next .nb-row .fz, #all .pm .fz, #best .fz')][0]; if (!b || !window.__lpsHooks.hxShow) return null; window.__lpsHooks.hxShow(b); await new Promise((r) => setTimeout(r, 120)); return { k: b.dataset.x, t: document.querySelector('#hx-t').textContent, v: document.querySelector('#hx-v').textContent }; }, null);
+    await p.keyboard.press('Escape'); await sleep(150);
+    ok(`feelabel ${tag}: holding a fee label with a note opens the fee card with its split`, fc == null || (fc.k === 'fee' && fc.t === 'Fee tier' && /LPs \+ [\d.]+% protocol|dynamic/.test(fc.v)), JSON.stringify(fc));
+    // the panel's line: without the 3 biggest days, the σ basis; old data: none
+    const ex = {};
+    for (const [k, q] of [['spk', spk], ['ixor', ixor], ['goyo', goyo], ['old', old]]) ex[k] = (await nbPanel(p, q.id)).ex3;
+    const w = spk.w['24h'];
+    ok(`panel ${tag}: by "At $1,000", one line: "Without its 3 biggest days: net ${nbPct(w.netEx3)} · swings measured hourly"`, ex.spk === `Without its 3 biggest days: net ${nbPct(w.netEx3)} · swings measured hourly`, ex.spk);
+    ok(`panel ${tag}: a v4 pool's swings read daily, without the days' part where netEx3 is missing; old data has no line`, ex.ixor === `Without its 3 biggest days: net ${nbPct(ixor.w['24h'].netEx3)} · swings measured daily` && ex.goyo === 'Swings measured daily' && ex.old === null, JSON.stringify(ex));
+    ok(`nextbest ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    if (SHOTS) await snap(p, `nextbest-${tag}`);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim, orient: testOrient, chips: testChips, hooks: testHooks }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim, orient: testOrient, chips: testChips, hooks: testHooks, nextbest: testNextBest }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
 const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 // v0.8.9: the WebKit 2D job ends within seconds of its 60 minutes; the 3D job has about a quarter of an hour to spare: these run there
-const WK_3D_ONLY = new Set(['sim', 'orient', 'chips', 'hooks']); // v0.9.0: the WebKit 3D job has the time to spare
+const WK_3D_ONLY = new Set(['sim', 'orient', 'chips', 'hooks', 'nextbest']); // v0.9.0: the WebKit 3D job has the time to spare
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {

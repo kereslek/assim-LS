@@ -430,6 +430,44 @@ function makeWindow(r, spec, pool, wk, opts) {
   };
 }
 
+// ---------- v0.9.1 · the fee a swap pays, the 3 biggest days, the σ basis (the owner's "yes fix all", 14 Dec 2026) ----------
+// pool.lpFeePct and pool.protoFeePct (percent; null = not read): v3 splits its tier by lpKeeps, a v4 pool's protocol fee comes
+// on top of its LP fee. Per window: top3Share (0–1, the share of the window's fees from its 3 biggest days), netEx3 (net
+// APR without those days, the same units as net) and sigBasis ('1h' | '1d', what σ was measured on). No rng draw.
+// Planted: IXPAX/USDC spiky in every window (72% of its 24 h fees in its 3 biggest days, a loss without them); IXOR/WETH and
+// GOYO/WETH v4 with a 0.1% protocol fee on top (0.3% + 0.1%, 1% + 0.1%); JASAX/WETH a dynamic fee; ORARX/USDC and about a
+// quarter of the other pools in the old format, with none of the fields (the page shows what it showed before). VELNA/WETH
+// already carries the high-gem pool with a loss: gem 59 and a negative net in the 24 h window (never a find).
+export const V091 = { spiky: 'IXPAX/USDC', proto: ['IXOR/WETH', 'GOYO/WETH'], dyn: 'JASAX/WETH', old: 'ORARX/USDC', loser: 'VELNA/WETH', unread: 'BRISK/WETH' }; // unread: its protocol cut not read (null)
+const V091_24H = { 'IXPAX/USDC': 0.72, 'NUMA/USDC': 0.31, 'PRAXO/USDC': 0.44, 'VELNA/WETH': 0.58, 'XAIX/WETH': 0.38, 'SELT/USDC': 0.29, 'IXOR/WETH': 0.35 };
+export const v091Old = (p) => p.pair === V091.old || (!Object.values(V091).flat().includes(p.pair) && !(p.pair in V091_24H) && parseInt(String(p.id).slice(2, 6), 16) % 4 === 0);
+function addV091(pools) {
+  for (const p of pools) {
+    if (v091Old(p)) continue;
+    const keep = p.lpKeeps, pct = p.feeTier * 100;
+    if (p.v === 4) { p.lpFeePct = sig(pct, 6); p.protoFeePct = V091.proto.includes(p.pair) ? 0.1 : 0; }
+    else if (isNum(keep)) { p.lpFeePct = sig(pct * keep, 6); p.protoFeePct = sig(pct * (1 - keep), 6); }
+    else { p.lpFeePct = null; p.protoFeePct = null; } // the protocol cut not read
+    const daily = Array.isArray(p.daily) ? p.daily : [];
+    for (const wk of WINDOWS) {
+      const w = p.w[wk];
+      if (!w) continue;
+      w.sigBasis = isNum(w.sigma) ? (p.v === 3 ? '1h' : '1d') : null;
+      let s = null;
+      if (wk === '24h') s = V091_24H[p.pair] ?? null; // a day has no 3 biggest days: only the planted pools carry one
+      else {
+        const n = Math.round(w.days), v = daily.slice(-n).map((d) => (isNum(d.feesPer1k) ? d.feesPer1k : 0)), tot = v.reduce((a, x) => a + x, 0);
+        if (n >= 4 && tot > 0) s = v.slice().sort((a, b) => b - a).slice(0, 3).reduce((a, x) => a + x, 0) / tot;
+        if (p.pair === V091.spiky) s = Math.max(s ?? 0, 0.66);
+      }
+      w.top3Share = s == null ? null : sig(s, 3);
+      const ok = s != null && [w.feeApr, w.lvr, w.swapCost, w.gas].every(isNum);
+      const fe = ok ? (w.days > 3 ? (w.feeApr * (1 - s) * w.days) / (w.days - 3) : w.feeApr * (1 - s)) : null;
+      w.netEx3 = ok ? sig(fe - w.lvr - w.swapCost - w.gas, 5) : null;
+    }
+  }
+}
+
 // ---------- the whole pass ----------
 export function makeData({ now = Date.now(), seed = 7, mode = 'default' } = {}) {
   const r = rng(seed);
@@ -498,6 +536,7 @@ export function makeData({ now = Date.now(), seed = 7, mode = 'default' } = {}) 
   const r2 = rng(seed + 99);
   for (const p of pools) addDaily(r2, p, now);
   for (const p of pools) addWhy(p); // v0.8.x: "Why this pool?" (no rng draw)
+  addV091(pools); // v0.9.1: the fee split, the 3 biggest days and the σ basis (no rng draw)
   const r3 = rng(seed + 501); // its own stream: the published bins never shift the draws above
   for (const p of pools) publishDepth(r3, p);
   const byGem = (a, b) => (b.w[DEFAULT_WINDOW]?.gem?.total ?? -1) - (a.w[DEFAULT_WINDOW]?.gem?.total ?? -1);
@@ -734,7 +773,7 @@ export function longCase(data) {
       if (!w) continue;
       for (const k of ['volUsd', 'lpFeesUsd', 'protocolFeesUsd', 'inRangeUsd']) w[k] = money(w[k]);
       for (const k of ['swaps', 'traders']) if (isNum(w[k])) w[k] = w[k] * 1009;
-      for (const k of ['feeApr', 'net', 'aggApr']) if (isNum(w[k])) w[k] = sig(w[k] * 97, 5); // −4,567% and 12,345% APRs
+      for (const k of ['feeApr', 'net', 'aggApr', 'netEx3']) if (isNum(w[k])) w[k] = sig(w[k] * 97, 5); // −4,567% and 12,345% APRs
     }
     for (const c of p.checks) c.label = c.label + ' (long label)';
     p.daily = p.daily.map((d) => ({ ...d, feesPer1k: isNum(d.feesPer1k) ? sig(d.feesPer1k * 37, 4) : d.feesPer1k, net: isNum(d.net) ? sig(d.net * 97, 4) : d.net }));
