@@ -21,6 +21,8 @@ import { marketBook } from '../lib/sanity.mjs';
 import { allWindows, sigmaHours, gemWarnings, replayCheck, PARTS as WPARTS } from '../lib/windows.mjs';
 import { hourlyHistory, hourlyPath, dailyHistory, ratioAt } from '../lib/history.mjs';
 import { DEFAULTS as CONFIG0 } from '../lib/config.mjs';
+import { markouts } from '../lib/flow.mjs';
+import { swapFees } from '../lib/swaps.mjs';
 
 const DAY = 86400e3, TICKET = 1000;
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -65,9 +67,21 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
   }
   return fixCheck;
   async function fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band, tsOfBlock, ind }) {
-    const p = t.s;
     say(`--- F ${t.label} ---`);
-    if (!p) { say('F: not in the scanner\'s pass'); return; }
+    // a pool absent from the pass: its record from chain reads (section I): tokens, decimals, USD at this price, fee settings;
+    // no live windows or checks (the gem reads none of them, so its "not run" penalties are not applied)
+    const synth = () => {
+      if (!t.absent || !ind?.usd || !key) return null;
+      const [s0, s1] = String(t.want?.pair || '').split('/');
+      const whole = (i) => (v4 ? (pf[i] + sNow.lpFee - (pf[i] * sNow.lpFee) / 1e6) / 1e6 : key.fee / 1e6);
+      const keep = (i) => (v4 ? (sNow.lpFee * (1 - pf[i] / 1e6)) / 1e6 / whole(i) : nib[i] ? 1 - 1 / nib[i] : 1);
+      return { id, chain: t.chain, v: t.v, pair: t.want.pair, t0: { sym: s0, addr: lower(key.t0), dec: dec[0], usd: ind.usd[0] }, t1: { sym: s1, addr: lower(key.t1), dec: dec[1], usd: ind.usd[1] },
+        feeTier: whole(0), lpKeeps: (keep(0) + keep(1)) / 2, routeTier: null, hooks: v4 && !/^0x0{40}$/i.test(String(key.hooks || '')) ? key.hooks : null,
+        checks: [], w: {}, shape: { walls: null }, cex: {}, offMarket: null, tvlUsd: null, mapUsd: null, createdAt: null, synthetic: true };
+    };
+    const p = t.s ?? synth();
+    if (!p) { say('F: not in the scanner\'s pass, and no pool record made'); return; }
+    if (p.synthetic) say(`F the pool's record from chain reads: tier ${pc(p.feeTier, 4)}, LPs keep ${pc(p.lpKeeps, 1)}, ${p.t0.sym} ${usd(p.t0.usd)}, ${p.t1.sym} ${usd(p.t1.usd)}; no live windows or checks`);
     const d0 = p.t0?.dec, d1 = p.t1?.dec, u0 = p.t0?.usd, u1 = p.t1?.usd;
     const usdAt = (a0, a1) => (isNum(u0) && isNum(u1) && Number.isInteger(d0) && Number.isInteger(d1) && isNum(a0) && isNum(a1) ? (a0 / 10 ** d0) * u0 + (a1 / 10 ** d1) * u1 : null);
     const lpPipsOf = (s0) => (v4 ? Math.max(0, s0.fee - pf[s0.in]) : key.fee * (nib[s0.in] ? 1 - 1 / nib[s0.in] : 1));
@@ -160,13 +174,22 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
     const rp = swaps && isNum(timeOf(rFrom)) ? replayOf(swaps.filter((s0) => s0.block >= rFrom && s0.block <= cur.block), (extras || []).filter((x) => x.block >= rFrom && x.block <= cur.block), meta, { timeOf, from: timeOf(rFrom), to: cur.t }) : null;
     const ws = p.w || {}, why = ws['24h']?.gem?.why || ws['30d']?.gem?.why || {};
     const N30 = isNum(ws['30d']?.rerangeDays) && ws['30d'].rerangeDays > 0 ? 365 / ws['30d'].rerangeDays : null;
-    const gemFlow = { markoutToFee: why.mk ?? null, traders7d: why.tr ?? null, tradersDays: why.td ?? null };
+    // an absent pool's flow from this script's own reads: the last day's markouts (lib/flow.mjs, the scan's 5-minute horizon)
+    // and the week's distinct senders (section I)
+    let mk0 = null, n24 = null, tx24 = null;
+    if (p.synthetic && swaps) {
+      const day24 = swaps.filter((s0) => s0.block >= rFrom && s0.block <= cur.block);
+      n24 = day24.length; tx24 = new Set(day24.map((s0) => s0.tx)).size;
+      mk0 = markouts(day24, { horizon: Math.round(300 / CH.secPerBlock), endBlock: cur.block, feeOf: (s0) => swapFees(s0, meta)?.total ?? null })?.ratio ?? null;
+    }
+    const gemFlow = p.synthetic ? { markoutToFee: mk0, traders7d: ind?.traders7d ?? null, tradersDays: 7 } : { markoutToFee: why.mk ?? null, traders7d: why.tr ?? null, tradersDays: why.td ?? null };
     const base = {
       feeTier: p.feeTier, routeTier: p.routeTier ?? null, lpKeeps: p.lpKeeps, d0, d1, usd0: u0, usd1: u1, tvlUsd: p.tvlUsd ?? p.mapUsd ?? null,
-      gasUsd: isNum(ws['30d']?.gas) && N30 ? (ws['30d'].gas * TICKET) / N30 : null, walls: p.shape?.walls ?? null, inactiveShare: null,
-      warnings: gemWarnings({ v: p.v, hooks: p.v === 4 ? (p.hooks ?? ZERO) : null, swaps24h: ws['24h']?.swaps ?? null, offMarket: p.offMarket ?? null }),
+      gasUsd: isNum(ws['30d']?.gas) && N30 ? (ws['30d'].gas * TICKET) / N30 : ind?.gasUsd ?? null, walls: p.shape?.walls ?? null, inactiveShare: null,
+      warnings: gemWarnings({ v: p.v, hooks: p.v === 4 ? (p.hooks ?? ZERO) : null, swaps24h: p.synthetic ? n24 : ws['24h']?.swaps ?? null, offMarket: p.offMarket ?? null }),
       flowq: Object.fromEntries(Object.entries(ws).map(([k, w]) => [k, w?.flow || {}])), cex: p.cex || {},
-      flow: { '24h': { swaps: ws['24h']?.swaps ?? null, traders: ws['24h']?.traders ?? null, markout: ws['24h']?.markout ?? null, traders7d: why.tr ?? null, tradersDays: why.td ?? null, tradersFrom: why.tx ? 'txs' : null }, '7d': { gemFlow }, '30d': { gemFlow } },
+      flow: p.synthetic ? { '24h': { swaps: n24, traders: tx24, markout: mk0, traders7d: gemFlow.traders7d, tradersDays: 7, tradersFrom: 'senders' }, '7d': { gemFlow }, '30d': { gemFlow } }
+        : { '24h': { swaps: ws['24h']?.swaps ?? null, traders: ws['24h']?.traders ?? null, markout: ws['24h']?.markout ?? null, traders7d: why.tr ?? null, tradersDays: why.td ?? null, tradersFrom: why.tx ? 'txs' : null }, '7d': { gemFlow }, '30d': { gemFlow } },
       inRangeUsd: band ? (r) => band(r) : undefined, market: dailyPath ?? path, exact: exNow,
     };
     const run = (pool, checkList) => allWindows({ series, cur, pool: { ...base, ...pool, checkList }, config: CONFIG0, chain: t.chain });

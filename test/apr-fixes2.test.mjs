@@ -261,6 +261,49 @@ test('B: a job that runs past its own cap is left and goes behind the days never
   assert.equal(light(cache), 2, 'the planted fault: nothing behind the heavy day is read');
 });
 
+// the queue as the probe of 15 Dec 2026 found it (diag run 49380223659, F0): days of pools with no swap head it, their empty
+// log answers unconfirmed (one node serves logs), each job running to its cap unread; behind them a pool that never reads,
+// and an ETH/LCX-like pool missing 17 of its window's days
+test('B: a 0-swap day reads as 0 from the pool\'s own state, with no log read; the 17 missing days of a pool behind a queue of empty and failing days fill within 3 passes (planted fault: the state without its counters, newest first, no cap)', async () => {
+  const TODAY = Math.floor(NOW / DAY) * DAY, Q96 = 2n ** 96n, id = (c) => '0x' + c.repeat(32);
+  const QS = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map(id), S = '0x' + 'cc'.repeat(20), L = id('dd');
+  const bounds = new Map(Array.from({ length: 33 }, (_, k) => [TODAY - k * DAY, 2e6 - k * 7200]));
+  let T = 0; const clock = () => T;
+  const holds = (ks) => new Map(ks.map((k) => [TODAY - k * DAY, [0, 1]]));
+  const start = () => {
+    const c = X.emptyCache(); c.b.set('ethereum', new Map(bounds));
+    for (const q of QS) c.p.set(q, { c: 'ethereum', t: NOW, d: holds(Array.from({ length: 24 }, (_, i) => i + 7)), s0: null }); // missing the newest 6
+    c.p.set(L, { c: 'ethereum', t: NOW, d: holds(Array.from({ length: 13 }, (_, i) => i + 1)), s0: null }); // missing 14..30 days back
+    return c;
+  };
+  // state: the empty pools never move; the others move every block. Logs: the empty pools' and S's never answer within a
+  // pass (10 s a chunk, unread); L's answer at once
+  const io = (withFg) => ({ head: 2e6 + 5000, spb: 12, clock: null, blockTs: async () => null,
+    state: async (ps, b) => new Map(ps.map((x) => [x.id, { setting: 0, sqrtPriceX96: QS.includes(x.id) ? Q96 : Q96 + BigInt(b), ...(withFg ? { fg: QS.includes(x.id) ? [5n, 7n] : [BigInt(b), 7n] } : {}) }])),
+    logs: async (v, ids, a, z, o = {}) => { const slow = ids.some((x) => x !== L); for (let k = 0; k < (slow ? 100 : 1); k++) { if (o.budget && !o.budget.take()) return null; T += slow ? 10e3 : 1e3; } return slow ? null : []; } });
+  const pools = [...QS.map((q) => ({ id: q, v: 4, dex: 'uniswap', fee: null, createdAt: null, w: 0 })), { id: S, v: 3, dex: 'uniswap', fee: 3000, createdAt: null, w: 10 }, { id: L, v: 4, dex: 'uniswap', fee: null, createdAt: null, w: 30 }];
+  const pass = (cache, { withFg = true, ...opts } = {}) => {
+    const budget = makeBudget({ ms: 60e3, clock }), f = io(withFg);
+    return X.exactFeesChain({ chain: 'ethereum', pools, cache, now: NOW, io: { ...f, logs: (v, ids, a, z, o) => f.logs(v, ids, a, z, { budget: o?.budget ?? budget }) }, budget, days: 30, makeJobBudget: (o) => makeBudget({ ...o, clock }), ...opts });
+  };
+  const held = (c, x) => c.p.get(x).d.size;
+  // a quiet day: X.quietDay on the states, and the reader records it as a read 0 with no log asked
+  assert.equal(X.quietDay({ setting: 0, sqrtPriceX96: Q96, fg: [5n, 7n] }, { setting: 0, sqrtPriceX96: Q96, fg: [5n, 7n] }), true);
+  assert.equal(X.quietDay({ setting: 0, sqrtPriceX96: Q96, fg: [5n, 7n] }, { setting: 0, sqrtPriceX96: Q96, fg: [5n, 8n] }), false, 'a donation or a flash loan moved a counter');
+  assert.equal(X.quietDay({ setting: 0, sqrtPriceX96: Q96 }, { setting: 0, sqrtPriceX96: Q96 }), false, 'no counters read: not proven quiet');
+  let cache = start();
+  const st1 = await pass(cache);
+  assert.ok(QS.every((q) => cache.p.get(q).d.get(TODAY - DAY)?.[0] === 0), 'an empty day reads as 0 at once (the first pass\'s budget went to the pool that never reads)');
+  for (let k = 0; k < 2; k++) await pass(cache);
+  assert.ok(QS.every((q) => held(cache, q) === 30), `every empty day read: ${QS.map((q) => held(cache, q))}`);
+  assert.equal(held(cache, L), 30, `the pool behind the queue holds ${held(cache, L)} of its 30 window days after 3 passes`);
+  assert.ok(st1.long >= 1 && [...cache.u.keys()].every((k) => k.startsWith(S)), 'only the pool that never reads is remembered');
+  // planted fault: states without the counters, newest first alone, no cap: 3 passes, and the pool behind gains nothing
+  cache = start();
+  for (let k = 0; k < 3; k++) { await pass(cache, { withFg: false, jobMs: null, recent: 0 }); cache.u.clear(); }
+  assert.equal(held(cache, L), 13, 'the planted fault: the queue of empty and failing days holds every pass');
+});
+
 test('B: replayOf books each swap\'s LP fee (the protocol\'s part out), v4 donations and v3 flash loans at their blocks\' moments; anything it can\'t work out → null', () => {
   const t0 = Date.UTC(2026, 11, 14), timeOf = (b) => t0 + (b - 100) * 12e3;
   // v4: fee 10,990 pips with 1,000 to the protocol each way (protocolFee 1000 | 1000 << 12)

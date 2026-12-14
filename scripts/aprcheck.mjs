@@ -62,8 +62,8 @@ const TICKET = 1000;
 
 const DEFAULT = 'ETH/LCX 1.10 ethereum 4; ETH/API3 1.10 ethereum 4; ETH/WOO 0.35 ethereum 4; WETH/SURPLUS 1.20 base 4; LCX/WETH 1.00 ethereum 3';
 const WANT = String(process.env.APR_POOLS || DEFAULT).split(';').map((s) => s.trim()).filter(Boolean).map((s) => {
-  const [pair, fee, chain, v] = s.split(/\s+/);
-  return { pair, fee: Number(fee), chain: lower(chain), v: Number(v), label: `${pair} ${Number(fee).toFixed(2)}% ${chain} v${v}` };
+  const [pair, fee, chain, v, pid] = s.split(/\s+/); // pid (optional): the public pool id, for a pool not in the scanner's pass
+  return { pair, fee: Number(fee), chain: lower(chain), v: Number(v), id: /^0x[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$/.test(pid || '') ? lower(pid) : null, label: `${pair} ${Number(fee).toFixed(2)}% ${chain} v${v}` };
 }).filter((w) => w.pair && isNum(w.fee) && CHAINS[w.chain] && (w.v === 3 || w.v === 4));
 say(`APR audit: ${WANT.length} public pools, ${NDAYS} days; public market data only`);
 
@@ -81,23 +81,46 @@ const T = {
 // ================================================================================================================
 // S. The scanner's own numbers (sealed store, read-only, inside Actions)
 // ================================================================================================================
-let live = null, snaps = null, sx = null, gt = null;
+let live = null, snaps = null, sx = null, gt = null, passLog = null;
 if (process.env.LOCK_PASSPHRASE) {
   try {
     const { openStore } = await import('../lib/store.mjs');
     const { parseStore } = await import('../lib/snapshots.mjs');
     const store = openStore();
     live = store.get('live.json');
+    try { passLog = store.get('log.json'); } catch { /* the pass's log: optional (section D) */ }
     try { const o = store.get('snapshots.json'); snaps = parseStore(o); sx = unpackSx(o?.sx); gt = unpackGt(o?.gt); } catch (e) { say(`scanner snapshots: ${cat(e)}`); }
   } catch (e) { say(`scanner data: ${cat(e)}`); }
 }
 say(`scanner data: live.json ${live ? `read (pass ${new Date(live.t).toISOString().slice(0, 16)} UTC, ${live.pools?.length ?? 0} pools)` : 'not read'}; snapshot rows ${snaps ? 'read' : 'not read'}; exact-day cache ${sx ? `${sx.p.size} pools` : 'not read'}; candle cache ${gt ? `${gt.size} pools` : 'not read'}`);
 
+// D. Why a named pool is absent from the pass (public counts only): the pass's chains and unread maps, each named pool's
+// last stored row, and the pass's own count lines (its sealed log's maps, swaps and windows lines: counts by design)
+if (live) {
+  const iso = (t) => (isNum(t) ? new Date(t).toISOString().slice(5, 16) : '—');
+  say(`D the pass ${iso(live.t)}: ${(live.chains || []).map((c) => `${c.id} ${c.pools} pools, ${c.unread} unread (state or map)`).join('; ')}; maps-complete ${JSON.stringify((live.health?.checks || []).find((c) => c.id === 'maps-complete')?.ok ?? null)}`);
+  for (const w of WANT.filter((x) => x.id)) {
+    const sr = snaps?.get(w.id), e = sx?.p.get(w.id), rows = [...(sr?.h || [])].filter((r) => r.sqrtPriceX96 != null);
+    say(`D ${w.label}: in this pass ${(live.pools || []).some((x) => lower(x.id) === w.id) ? 'yes' : 'NO'}; its last stored hourly row ${iso(rows.at(-1)?.t)}, ${rows.filter((r) => r.t > live.t - DAY).length} rows in the pass's last 24 h; exact-day cache last scanned ${iso(e?.t)}`);
+  }
+  const keepL = (l) => /^(log )?(PASS|FAIL|N\/A) +(maps|swaps|windows|read caps|scan)\b/.test(l);
+  const clean = (l) => String(l).replace(/0x[0-9a-fA-F]{6,}/g, '0x…').replace(/\$\s?\d[\d.,]*[KMB]?/g, '$…').slice(0, 400);
+  const lines = Array.isArray(passLog?.lines) ? passLog.lines.filter(keepL) : [];
+  say(`D the pass's own count lines (${passLog ? `sealed log of ${iso(passLog.t)}` : 'no sealed log'}): ${lines.length ? '' : 'none'}`);
+  for (const l of lines.slice(0, 12)) say(`D   ${clean(l)}`);
+}
+
 const { PARTS } = await import('../lib/windows.mjs');
 const targets = [];
 for (const w of WANT) {
   const hits = (live?.pools || []).filter((p) => p.pair === w.pair && p.chain === w.chain && p.v === w.v && isNum(p.feeTier) && Math.abs(p.feeTier * 100 - w.fee) < 0.006);
-  if (!hits.length) { say(`S ${w.label}: not in the scanner's pass`); continue; }
+  if (!hits.length) {
+    // not in this pass: audited from its public id (section I) and run through the new code on its stored data (section F,
+    // its pool record made from chain reads), with no live figures to compare
+    say(`S ${w.label}: not in the scanner's pass${w.id ? '; audited from its public id, section F on its stored rows' : ''}`);
+    if (w.id) targets.push({ want: w, s: null, id: w.id, chain: w.chain, v: w.v, label: w.label, absent: true });
+    continue;
+  }
   if (hits.length > 1) say(`S ${w.label}: ${hits.length} pools match (each audited)`);
   for (const p of hits) targets.push({ want: w, s: p, id: lower(p.id), chain: p.chain, v: p.v, label: `${w.label}${hits.length > 1 ? ` [${p.id.slice(0, 10)}]` : ''}` });
 }
@@ -596,7 +619,11 @@ for (const t of targets) {
   const w30 = t.s?.w?.['30d'];
   summary.push({ label: t.label, s: w30 ? { tier: t.s.feeTier, sigma: w30.sigma, r: w30.range, V: w30.inRangeUsd, F: isNum(w30.lpFeesUsd) && w30.days > 0 ? w30.lpFeesUsd / w30.days : null, vol: isNum(w30.volUsd) && w30.days > 0 ? w30.volUsd / w30.days : null, feeApr: w30.feeApr, lvr: w30.lvr, net: w30.net, tvl: t.s.tvlUsd ?? t.s.mapUsd, gem: w30.gem?.total } : null,
     i: { tier, keyFee: key.fee, hook: v4 ? (/^0x0{40}$/i.test(key.hooks) ? 'none' : hookFlags(key.hooks).join('+') || 'no bits') : 'v3', sigma: sig, r, V: Vr, F: Fday, vol: volTot / span, feeApr: E?.feeApr, lvr: E?.lvr, net: E?.net, netOwn: E?.netOwn, cf: cfApr, netCf, tvl: v4 ? tvlPos : tvlBal, gtVol: gtVol > 0 ? gtVol / Math.max(1, gtDays) : null, top3: lpTot > 0 ? top3 / lpTot : null, senders: senders.length, top1: known > 0 && senders[0] ? senders[0].vol / known : null } });
-  try { await fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band, tsOfBlock, ind: { sigmaPool, sigmaMkt, F: Fday } }); } catch (e) { say(`F: ${cat(e)}`); }
+  // for a pool absent from the pass (section F makes its record from these): its tokens' USD at this price, gas, the week's
+  // distinct senders and the day's markouts' inputs
+  const b7 = X.bound.get(TODAY - 7 * DAY), s7 = new Set();
+  for (const s0 of swaps) if (s0.block >= b7) { const ti = txInfo.get(s0.tx); if (ti) s7.add(ti.from); }
+  try { await fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band, tsOfBlock, ind: { sigmaPool, sigmaMkt, F: Fday, usd: [0, 1].map((i) => usdPerRaw(i, sp, ethNow) * 10 ** dec[i]), gasUsd, traders7d: s7.size } }); } catch (e) { say(`F: ${cat(e)}`); }
 }
 
 printSummary();
