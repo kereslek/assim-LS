@@ -598,7 +598,8 @@ async function testPairs(browser) {
     ok(`pairs ${tag}: it follows the window switch`, b.body !== a.body && b.gold.length === 1 && b.gold[0].id !== a.gold[0].id);
     ok(`pairs ${tag}: …and in every window the best to enter is never unverified`, b.gold.length === 1 && !/UNVERIFIED/.test(b.gold[0].txt));
     // a row opens that pool in the best-find card
-    const pick = await p.evaluate(() => { const r = [...document.querySelectorAll('#sheet tr[data-act="pair-row"]')].find((x) => !x.classList.contains('gold') && /ETH · v3|ETH$/.test(x.children[0].textContent.replace(/History$/, '')) && /· ETH/.test(x.children[0].textContent.replace(/History$/, ''))); return r ? r.dataset.id : document.querySelector('#sheet tr[data-act="pair-row"]:not(.gold)').dataset.id; });
+    const pick = await p.evaluate(() => { const tx = (x) => { const c = x.children[0].cloneNode(true); c.querySelectorAll('.tag').forEach((e) => e.remove()); return c.textContent.replace(/History$/, ''); }; // v0.9.1: its tags left out (the v3 pool on Ethereum; the v4 one ends in "· ETH" too once its tags are gone)
+      const r = [...document.querySelectorAll('#sheet tr[data-act="pair-row"]')].find((x) => !x.classList.contains('gold') && /v3 · ETH$/.test(tx(x))); return r ? r.dataset.id : document.querySelector('#sheet tr[data-act="pair-row"]:not(.gold)').dataset.id; });
     await p.evaluate((id) => document.querySelector(`#sheet tr[data-id="${id}"]`).click(), pick);
     await sleep(1400);
     const c = await p.evaluate(() => ({ open: !document.querySelector('#sheet').hidden, full: document.querySelector('#best [data-act="detail"]').dataset.id, h: document.querySelector('#best h2').textContent, kick: document.querySelector('#best').innerText, top: document.querySelector('#best').getBoundingClientRect().top }));
@@ -7532,13 +7533,14 @@ async function testWhy(browser) {
   const SETS = BROWSER === 'webkit' ? [['phone', { phone: true }], ['w1440', { width: 1440 }]] : [['w393', { width: 393, height: 852 }], ['w1440', { width: 1440 }]];
   const pools = FXD.live.pools, gw = (q, wk) => q.w[wk] && q.w[wk].gem && q.w[wk].gem.why ? q.w[wk].gem : null;
   // the window's ranking, as the page reads it (stablecoin pairs on: the groups start with them shown)
-  const rank = (wk) => pools.filter((q) => q.verified !== false && q.w[wk] && Number.isFinite(q.w[wk].gem.total)).sort((a, b) => (b.w[wk].gem.total - a.w[wk].gem.total) || ((b.w[wk].net ?? -Infinity) - (a.w[wk].net ?? -Infinity)));
+  const rank = (wk) => pools.filter((q) => q.verified !== false && q.w[wk] && Number.isFinite(q.w[wk].gem.total) && q.w[wk].net > 0).sort((a, b) => (b.w[wk].gem.total - a.w[wk].gem.total) || ((b.w[wk].net ?? -Infinity) - (a.w[wk].net ?? -Infinity))); // v0.9.1: pools that paid in the window only (a find pays)
+  const rankAll = (wk) => pools.filter((q) => q.verified !== false && q.w[wk] && Number.isFinite(q.w[wk].gem.total)).sort((a, b) => (b.w[wk].gem.total - a.w[wk].gem.total) || ((b.w[wk].net ?? -Infinity) - (a.w[wk].net ?? -Infinity))); // the cases open from the pool panel: any scored pool
   const cases = {
     fail: pools.find((q) => gw(q, '30d') && q.verified === false && q.w['30d'].gem.why.sf.length && q.pair !== 'TALI/WETH'),
     cap: pools.find((q) => gw(q, '30d') && q.verified !== false && q.w['30d'].gem.why.sn.length && Number.isFinite(q.w['30d'].gem.total)),
     oneoff: pools.find((q) => gw(q, '24h') && q.w['24h'].gem.why.yx && q.w['24h'].gem.total < 60),
-    low: rank('30d').find((q) => gw(q, '30d') && !q.w['30d'].gem.why.sn.length && !q.w['30d'].gem.why.yx && q.w['30d'].gem.total < 60 && q.w['30d'].gem.total > 20),
-    dash: rank('30d').find((q) => gw(q, '30d') && q.w['30d'].gem.why.ps == null && !q.w['30d'].gem.why.sn.length && !q.w['30d'].gem.why.yx),
+    low: rankAll('30d').find((q) => gw(q, '30d') && !q.w['30d'].gem.why.sn.length && !q.w['30d'].gem.why.yx && q.w['30d'].gem.total < 60 && q.w['30d'].gem.total > 20),
+    dash: rankAll('30d').find((q) => gw(q, '30d') && q.w['30d'].gem.why.ps == null && !q.w['30d'].gem.why.sn.length && !q.w['30d'].gem.why.yx),
     miss: pools.find((q) => gw(q, '30d') && q.verified !== false && q.w['30d'].gem.total == null && !q.w['30d'].gem.why.sf.length && !q.w['30d'].gem.why.df.length),
   };
   ok('why: the fixtures hold each case (a failed check, a safety check not run, a one-off day, under the bar, staying power not measured, inputs not read)', Object.values(cases).every(Boolean), JSON.stringify(Object.fromEntries(Object.entries(cases).map(([k, v]) => [k, !!v]))));
