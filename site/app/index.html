@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-TolahzGtrr7q8PvhEgfM4oiMzYUBpInz9tE92aprzHg='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-f02Da4VJnsKGXCGRCsw67/gq8rkoMrJL5+AYVkGMB84='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -331,6 +331,7 @@ button.tile:hover{border-color:var(--line3)}
 .pd .pds{display:none}
 @media (max-width:400px){#all-tbl .pd .pdu{display:none}#all-tbl .pd .pds{display:inline}} /* Pool, Gem, Net APR and Why fit a 360 px phone */
 .lead{margin:6px 0 0;font:500 13px/1.45 var(--sans);color:var(--fg2)}
+.lead2{margin:3px 0 0;font:500 11.5px/1.4 var(--mono);color:var(--muted)}.lead2 b{color:var(--fg2);font-weight:600}.lead2 b.neg{color:var(--neg)} /* v0.9.1 */
 .lead b{color:var(--fg);font-weight:700}.lead b.neg{color:var(--neg)}
 .big .pd{font-size:12px}
 .mstrip .px .ps{font:500 10px/1 var(--mono);color:var(--muted);letter-spacing:0}
@@ -2694,7 +2695,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.9.0';
+const BUILD = 'v0.9.1';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -2896,6 +2897,9 @@ const pdTxt = (apr) => { const v = perDay(apr); return isNum(v) ? usd(v) + '/day
 const aprPd = (apr, o = {}) => (!isNum(apr) ? DASH : `<span class="apr-v" data-apr="${apr}">${pct(apr, o)}</span>`
   + (o.block ? `<span class="pd blk">${isNum(perDay(apr)) ? `${usd(perDay(apr))}<span class="pdu">/day</span><span class="pds">/d</span>` : DASH}</span>` : `<span class="pd"> (${pdTxt(apr)})</span>`)); // a narrow phone's table: "/d"
 // the lead line: what the example ticket earns a day, then the yearly rate
+// v0.9.1: one compact line by the lead in the pool panel: the net without the 3 biggest days (netEx3), what σ was measured on
+const SIG_BASIS = { '1h': 'hourly', '1d': 'daily' };
+const ex3Line = (w) => { const a = []; if (w && isNum(w.netEx3)) a.push(`Without its 3 biggest days: net <b class="${w.netEx3 < 0 ? 'neg' : ''}">${pct(w.netEx3)}</b>`); if (w && SIG_BASIS[w.sigBasis]) a.push(`${a.length ? 's' : 'S'}wings measured ${SIG_BASIS[w.sigBasis]}`); return a.length ? `<p class="lead2" data-ex3>${a.join(' · ')}</p>` : ''; };
 const leadLine = (w) => (w ? `At ${usdFull(ticketUsd())}: fees ≈ <b>${pdTxt(w.feeApr)}</b> · ${term('lvr', 'LVR')} <b>${pdTxt(isNum(w.lvr) ? -w.lvr : null)}</b> · net ≈ <b class="${w.net < 0 ? 'neg' : ''}">${pdTxt(w.net)}</b> (${pct(w.net)} a year)` : '');
 // ---------- v0.7.1 · APR up front (the owner's A+B+C+E+F, 20 Nov 2026) ----------
 // Net APR (fee APR − LVR − swaps − gas, at the example ticket) is the headline number wherever a pool shows. Missing is a dash,
@@ -3028,6 +3032,27 @@ const ageDays = (p) => (isNum(p.createdAt) ? (S.live.t - p.createdAt) / D : null
 const quoteSym = (p) => (p.t1 && p.t1.sym) || 'the quote token';
 // v0.9.0: a hook only where there is one: older passes (and their backups) wrote the zero address for an unhooked v4 pool
 const hasHook = (p) => !!(p && p.hooks && !/^0x0{40}$/i.test(String(p.hooks)));
+// v0.9.1 · one fee label for v3 and v4 (the owner's "yes fix all", 14 Dec 2026): live.json lpFeePct and protoFeePct (percent;
+// null = not read). With a protocol part the label is the whole fee a swap pays (the LPs' part + the protocol's), the split in
+// its note and the pool facts; "dyn" marks a dynamic fee. A pass without the fields (older data) shows the fee tier, as before
+const feeNum = (x) => String(+x.toFixed(4));
+const feeSplit = (p) => (p && isNum(p.lpFeePct) && isNum(p.protoFeePct) && p.protoFeePct > 0 && p.lpFeePct >= 0 ? { lp: p.lpFeePct, pr: p.protoFeePct } : null);
+const feeAll = (p) => { const s = feeSplit(p); return s ? (s.lp + s.pr - (p.v === 4 ? (s.lp * s.pr) / 100 : 0)) / 100 : p ? p.feeTier : null; }; // v4: the PoolManager's own sum (protocol + LP − their product)
+const feeLbl = (p) => (p ? feeTxt(feeAll(p)) + (p.dynamicFee ? ' dyn' : '') : DASH); // plain text: names, titles, labels
+const feeSplitTxt = (p) => { const s = feeSplit(p); return s ? `${feeNum(s.lp)}% LPs + ${feeNum(s.pr)}% protocol` : ''; };
+const feeNote = (p) => [feeSplitTxt(p), p && p.dynamicFee ? 'dynamic: its hook can change it swap by swap (the rate now)' : ''].filter(Boolean).join(' · ');
+const feeLong = (p) => { const n = feeNote(p); return feeLbl(p) + (n ? ` (${n})` : ''); }; // a tooltip's words
+const feeHtml = (p) => { const n = feeNote(p); return n ? `<span class="fz" title="${esc(n)}">${feeLbl(p)}</span>` : feeLbl(p); }; // its note on a hover or a hold
+// v0.9.1 · a find pays (the owner's "yes fix all"): a pool whose net in the window is 0 or less, or unread, is never the best
+// find, a Top 10 tab or in Next best, whatever its gem; the lists say how many they left out. The gem score itself stays
+const netW = (p, wk = S.win) => { const w = W(p, wk); return w && isNum(w.net) ? w.net : null; };
+const pays = (p, wk = S.win) => (netW(p, wk) ?? 0) > 0;
+const lostOut = (ranked, wk, n) => { let kept = 0, lost = 0; for (const p of ranked) { if (kept >= n) break; if (pays(p, wk)) kept++; else lost++; } return lost; }; // ranked above the list's last row (all of them when it runs short)
+const lostTxt = (n, up) => (n ? (up ? `${n} LOSING LEFT OUT` : `${n} losing pool${n === 1 ? '' : 's'} left out`) : '');
+const LOST_T = 'Pools whose net in this window is 0 or less, or not read: never a find, whatever their gem score. All pools lists them.';
+// v0.9.1 · spiky: over half the window's fees from its 3 biggest days (live.json top3Share), the net without them (netEx3)
+const spiky = (w) => !!(w && isNum(w.top3Share) && w.top3Share > 0.5);
+const spikyTip = (w) => `${pct(w.top3Share, { dp: 0 })} of the fees came from the 3 biggest days · net without them ${pct(w.netEx3)}`;
 
 function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   const t = [], x = (k, h) => (explain ? termB(k, h) : h);
@@ -3039,6 +3064,7 @@ function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   if (gt.includes('unchecked') && !(slim && p.verified === null)) t.push(x('unchecked', '<span class="tag amber" title="A safety check didn’t run: the gem is capped at 40">UNCHECKED</span>'));
   if (gt.includes('unconfirmed') && !slim) t.push(x('unconfirmed', '<span class="tag amber">UNCONFIRMED</span>'));
   if (gt.includes('one-off') && !slim) t.push(x('oneoff', '<span class="tag amber">ONE-OFF</span>'));
+  if (spiky(W(p, wk)) && !slim) t.push(x('spiky', `<span class="tag amber spk" title="${esc(spikyTip(W(p, wk)))}">SPIKY</span>`)); // v0.9.1
   if (hasHook(p)) t.push(x('hook', '<span class="tag amber">HOOK</span>'));
   if (p.offMarket && !slim) t.push(x('offmarket', '<span class="tag amber">OFF MARKET</span>'));
   const w = W(p, wk);
@@ -3050,7 +3076,7 @@ function tagsHtml(p, wk = S.win, slim = false, explain = false) {
 const DEX = { uniswap: ['Uni', 'Uniswap'], pancakeswap: ['Pancake', 'PancakeSwap'] };
 const dexOf = (p) => { const k = String((p && p.dex) || '').toLowerCase(); return DEX[k] || (k ? [esc(k.charAt(0).toUpperCase() + k.slice(1)), esc(k)] : null); };
 const dexV = (p, long = false) => { const d = dexOf(p); return d ? `${long ? d[1] : d[0]} v${esc(p.v)}` : `v${esc(p.v)}`; };
-const metaTxt = (p) => `${feeTxt(p.feeTier)} · ${chainShort(p.chain)} · ${dexV(p, true)}`;
+const metaTxt = (p) => `${feeHtml(p)} · ${chainShort(p.chain)} · ${dexV(p, true)}`;
 function gemPill(p, wk = S.win) {
   const g = gemOf(p, wk);
   if (p.verified === false) return `<span class="pill void" title="Unverified: never a gem">${g == null ? DASH : g}</span>`;
@@ -3060,7 +3086,9 @@ function gemPill(p, wk = S.win) {
 // ---------- explainable terms: one glossary, a short plain-words note for each (a tap opens it, a second tap or Esc closes) ----------
 const GLOSS = {
   hook: ['Hook', 'A hook is extra code attached to a Uniswap v4 pool. It can change fees or move tokens; unverified hooks are a risk.'],
-  fee: ['Fee tier', 'What every swap pays the pool, as a share of the trade: 0.30% means $3 on a $1,000 swap. The LPs in range split it, minus any protocol cut.'],
+  fee: ['Fee tier', 'What every swap pays the pool, as a share of the trade: 0.30% means $3 on a $1,000 swap. The LPs in range split it, minus any protocol cut. Where the protocol takes a part, the label is the whole fee a swap pays and its note splits it (1% LPs + 0.1% protocol); “dyn” marks a dynamic fee, which the pool’s hook can change swap by swap (the label shows the rate now).'],
+  feesplit: ['Fee split', 'How a swap’s fee divides between the pool’s LPs and the protocol. On v3 the protocol takes a share of the tier; on v4 its fee comes on top of the LPs’ fee. The fee label shows the whole fee a swap pays.'],
+  spiky: ['Spiky', 'More than half of the window’s fees came from its 3 biggest days, so a typical day earned much less. Its note gives the net APR without those 3 days.'],
   v3: ['Uniswap v3', 'Each LP picks a price range and earns fees only while the price is inside it. The classic concentrated-liquidity pool.'],
   v4: ['Uniswap v4', 'Works like v3, but every pool lives in one contract and a pool can carry a hook (extra code). Native ETH trades without wrapping.'],
   ethereum: ['Ethereum', 'The pool lives on Ethereum mainnet: the deepest markets, but every transaction costs more gas, so re-centring is dearer.'],
@@ -4119,14 +4147,14 @@ function mgTween(pid, cid, id, from, to) {
   T.raf = requestAnimationFrame(step);
 }
 function LTALL(id) { return SOLO || id === 'liq-ws'; } // a map taller than the page's own: its labels follow the bars by percent
-const mgLabel = (q) => `${feeTxt(q.feeTier)} · v${esc(q.v)}`;
+const mgLabel = (q) => `${feeLbl(q)} · v${esc(q.v)}`;
 function mgChips(p, peers) { // a row of chips over the chart: this pool, then the pair's other pools (fixed colours by place)
   const on = mgOn(p), self = mgSelf(p), n = (self ? 1 : 0) + peers.filter((q) => on.includes(q.id)).length, foc = mgFocus(p, peers);
   const tip = (isOn, what) => `${what}: ${isOn && n <= 1 ? 'the only pool on (at least one pool stays on) · double-tap to show every pool' : `tap to ${isOn ? 'take it off' : 'stack it on'} the chart · double-tap to keep it alone`}`;
   const fl = (id) => (S.fl && S.fl.for === p.id && S.fl.st.lit[id] ? ' fl-on' : '');
   return `<div class="mgchips" role="group" aria-label="The pair's pools on the chart: tap one to switch it off or on, double-tap to keep it alone; at least one stays on">`
-    + `<button type="button" class="mgc self" data-act="merge" data-id="${esc(p.id)}" style="--c:#16C784" aria-pressed="${self}" title="${esc(tip(self, `This pool · ${chainOf(p.chain).name} · ${feeTxt(p.feeTier)} · v${p.v}`))}">${chainMark(p.chain)}<span class="sq"></span>${mgLabel(p)} · this</button>`
-    + peers.map((q, k) => `<button type="button" class="mgc${fl(q.id)}" data-act="merge" data-id="${esc(q.id)}" style="--c:${MG_COL[k % MG_COL.length]}" aria-pressed="${on.includes(q.id)}" title="${esc(tip(on.includes(q.id), `${pairTxt(q)} · ${chainOf(q.chain).name} · ${feeTxt(q.feeTier)} · v${q.v}${q.verified === false ? ' · unverified' : ''}`))}">${chainMark(q.chain)}<span class="sq"></span>${mgLabel(q)}</button>`).join('')
+    + `<button type="button" class="mgc self" data-act="merge" data-id="${esc(p.id)}" style="--c:#16C784" aria-pressed="${self}" title="${esc(tip(self, `This pool · ${chainOf(p.chain).name} · ${feeLong(p)} · v${p.v}`))}">${chainMark(p.chain)}<span class="sq"></span>${mgLabel(p)} · this</button>`
+    + peers.map((q, k) => `<button type="button" class="mgc${fl(q.id)}" data-act="merge" data-id="${esc(q.id)}" style="--c:${MG_COL[k % MG_COL.length]}" aria-pressed="${on.includes(q.id)}" title="${esc(tip(on.includes(q.id), `${pairTxt(q)} · ${chainOf(q.chain).name} · ${feeLong(q)} · v${q.v}${q.verified === false ? ' · unverified' : ''}`))}">${chainMark(q.chain)}<span class="sq"></span>${mgLabel(q)}</button>`).join('')
     + (reduced() ? '' : `<button type="button" class="mgc mgr" data-act="flash" data-id="${esc(p.id)}" aria-label="Replay how the pair's tiers build up on the chart" title="Replay the build-up">▶ replay</button>`)
     + '<span class="sr mgsay" role="status" aria-live="polite"></span></div>'
     + (foc && foc !== p ? `<p class="mgfoc" data-mgfoc="${esc(foc.id)}">Showing <b>${mgLabel(foc)} · ${esc(chainOf(foc.chain).name)}</b> alone: its own price, map and range</p>` : '');
@@ -4252,7 +4280,7 @@ function flStart(id, auto, cid = 'liq-detail') {
 }
 function mgLineInner(parts) { // "Within ±9%:" each tier's share of the stack's value near the price, and the total
   const known = parts.every((x) => isNum(x.v9)), tot9 = known ? sum(parts.map((x) => x.v9)) : null;
-  return `Within ±9%: ${parts.map((x) => `<span><i class="sq" style="--c:${x.col}"></i>${chainMark(x.p.chain)}${feeTxt(x.p.feeTier)} v${esc(x.p.v)}${x.self ? ' this' : ''} ${parts.length > 1 ? (known && tot9 > 0 ? pct(x.v9 / tot9) : DASH) : usd(x.v9)}</span>`).join(' · ')}${parts.length > 1 ? ` · <span>total ${usd(tot9)}</span>` : ' · <span>tap a chip to stack another pool</span>'}`;
+  return `Within ±9%: ${parts.map((x) => `<span><i class="sq" style="--c:${x.col}"></i>${chainMark(x.p.chain)}${feeLbl(x.p)} v${esc(x.p.v)}${x.self ? ' this' : ''} ${parts.length > 1 ? (known && tot9 > 0 ? pct(x.v9 / tot9) : DASH) : usd(x.v9)}</span>`).join(' · ')}${parts.length > 1 ? ` · <span>total ${usd(tot9)}</span>` : ' · <span>tap a chip to stack another pool</span>'}`;
 }
 function liqChart(p, w, id) {
   // v0.9.0: the pair's other pools (their chips), and the one pool on when only one is: drawn as itself, at its own price
@@ -4503,12 +4531,15 @@ function sentence(outside, tvl, w, lps, perDay) {
   return a + b;
 }
 // the window's top 10 by gem, then net; unverified pools only after the others, always tagged
-function topTen(wk, raw = false) {
-  const all = S.live.pools.filter((p) => gemOf(p, wk) != null && (raw || !hideStable(p)))
-    .sort((a, b) => (gemOf(b, wk) - gemOf(a, wk)) || ((W(b, wk) && isNum(W(b, wk).net) ? W(b, wk).net : -Infinity) - (W(a, wk) && isNum(W(a, wk).net) ? W(a, wk).net : -Infinity)))
-    .slice(0, 10);
+function gemRank(wk, raw = false) {
+  return S.live.pools.filter((p) => gemOf(p, wk) != null && (raw || !hideStable(p)))
+    .sort((a, b) => (gemOf(b, wk) - gemOf(a, wk)) || ((W(b, wk) && isNum(W(b, wk).net) ? W(b, wk).net : -Infinity) - (W(a, wk) && isNum(W(a, wk).net) ? W(a, wk).net : -Infinity)));
+}
+function topTen(wk, raw = false) { // v0.9.1: pools that pay only (net above 0 in the window)
+  const all = gemRank(wk, raw).filter((p) => pays(p, wk)).slice(0, 10);
   return [...all.filter((p) => p.verified !== false), ...all.filter((p) => p.verified === false)];
 }
+const topLost = (wk) => lostOut(gemRank(wk), wk, 10); // the losing pools the Top 10 left out
 function tabTags(p) {
   return keptTag(p) + (p.verified === false ? '<span class="tag bad">UNVERIFIED</span>' : p.verified === null ? '<span class="tag amber">NOT CHECKED</span>' : '')
     + (hasHook(p) ? '<span class="tag amber">HOOK</span>' : '') + (p.young ? '<span class="tag amber">YOUNG</span>' : '');
@@ -4546,8 +4577,9 @@ function renderBest() {
   if (p) el.style.setProperty('--cc', chainOf(p.chain).c); else el.style.removeProperty('--cc');
   if (!p) {
     const hidTop = topTen(wk, true).filter(hideStable).length;
-    el.innerHTML = `<div class="lbl acc">BEST FIND NOW · TOP ${list.length} · ${WIN_LABEL[wk]}${hidTop ? `<span class="hidn"> · ${hidTxt(hidTop, true)}</span>` : ''}</div>${tabs}<h2 id="best-h" style="margin-top:6px;font:700 18px/1.3 var(--sans)">No gem in the ${WIN_WORD[wk]} window</h2>`
-      + `<p class="sub" style="font-size:13px">No verified pool reaches a gem score of ${gemAt()} in this window. Tap a pool above to look at it anyway, or try another window.</p>`;
+    const lost = topLost(wk);
+    el.innerHTML = `<div class="lbl acc">BEST FIND NOW · TOP ${list.length} · ${WIN_LABEL[wk]}${lost ? `<span class="hidn lost" title="${LOST_T}"> · ${lostTxt(lost, true)}</span>` : ''}${hidTop ? `<span class="hidn"> · ${hidTxt(hidTop, true)}</span>` : ''}</div>${tabs}<h2 id="best-h" style="margin-top:6px;font:700 18px/1.3 var(--sans)">No gem in the ${WIN_WORD[wk]} window</h2>`
+      + `<p class="sub" style="font-size:13px">No verified pool reaches a gem score of ${gemAt()} ${lost ? 'with a net above 0 ' : ''}in this window. Tap a pool above to look at it anyway, or try another window.</p>`;
     return;
   }
   const rank = list.indexOf(p) + 1;
@@ -4558,8 +4590,8 @@ function renderBest() {
   const lps = p.shape && p.shape.lpsAtPrice;
   const daysTxt = w.partial ? `${+w.days.toFixed(1)}-day` : WIN_WORD[wk];
   const lq = liqChart(p, w, 'liq-best');
-  const hidTop = topTen(wk, true).filter(hideStable).length;
-  el.innerHTML = `<div class="lbl acc">TOP ${list.length} · ${WIN_LABEL[wk]} · TAP A POOL${hidTop ? `<span class="hidn"> · ${hidTxt(hidTop, true)}</span>` : ''}</div>${tabs}<div class="best-head"><div class="grow">`
+  const hidTop = topTen(wk, true).filter(hideStable).length, lost = topLost(wk);
+  el.innerHTML = `<div class="lbl acc">TOP ${list.length} · ${WIN_LABEL[wk]} · TAP A POOL${lost ? `<span class="hidn lost" title="${LOST_T}"> · ${lostTxt(lost, true)}</span>` : ''}${hidTop ? `<span class="hidn"> · ${hidTxt(hidTop, true)}</span>` : ''}</div>${tabs}<div class="best-head"><div class="grow">`
     + `<div class="lbl acc">${kick} · ${esc(SHAPE_KICK[p.shape && p.shape.tag] || 'POOL')}</div>`
     + `<div class="ttl">${chainMark(p.chain)}<h2 id="best-h"><button type="button" class="best-h-btn" data-act="pair" data-key="${esc(pairKey(p))}" title="Every pool of this pair">${esc(pairTxt(p))}</button></h2>${starBtn(p)}</div>`
     + `<div class="lbl best-meta">${metaTerms(p)} · ${term('range', rangeTxt(w.range))}${tokAbout(p)}</div>`
@@ -4596,7 +4628,7 @@ const gemBox = (p, w) => { const g = gemNow(p, w); return g ? `<div class="best-
 const PATTERN_TXT = { steady: 'STEADY', bursty: 'BURSTY', emerging: 'EMERGING', fading: 'FADING', mixed: 'MIXED' };
 const patternChip = (p) => (PATTERN_TXT[p.pattern] ? termB(p.pattern, `<span class="chip p-${p.pattern}" title="How the fees arrived over 30 days">${PATTERN_TXT[p.pattern]}</span>`) : '');
 // fee tier · chain · version, each explaining itself
-const metaTerms = (p, long = true) => `${term('fee', feeTxt(p.feeTier))} · ${term(chainTerm(p.chain), long ? chainLong(p.chain) : chainShort(p.chain))} · ${term('v' + p.v, 'UNISWAP V' + esc(p.v))}`;
+const metaTerms = (p, long = true) => `${term('fee', feeHtml(p))} · ${term(chainTerm(p.chain), long ? chainLong(p.chain) : chainShort(p.chain))} · ${term('v' + p.v, 'UNISWAP V' + esc(p.v))}`;
 const liqCap = (id) => (PZ[id] && PZ[id].kind === 'liq' ? PZ[id].caps()[0] : DASH);
 // one-off: the scanner's tag, or most of the biggest day's fees from a single transaction
 const oneOff = (p, w) => !!((w && w.gem && Array.isArray(w.gem.tags) && w.gem.tags.includes('one-off')) || (p.burst && isNum(p.burst.oneTrader) && p.burst.oneTrader >= 0.5));
@@ -5468,8 +5500,9 @@ function shapeSpark(p, w) {
 }
 function renderNext() {
   const L = S.live, wk = S.win, pools = unhidden(L.pools), hid = L.pools.length - pools.length;
-  const best = pools.filter((p) => isGem(p, wk)).sort((a, b) => gemOf(b, wk) - gemOf(a, wk))[0];
-  const ranked = pools.filter((p) => p !== best && gemOf(p, wk) != null).sort((a, b) => gemOf(b, wk) - gemOf(a, wk)).slice(0, 5);
+  const best = topTen(wk).find((p) => isGem(p, wk)); // v0.9.1: the best find's own pool (it pays)
+  const order = pools.filter((p) => p !== best && gemOf(p, wk) != null).sort((a, b) => gemOf(b, wk) - gemOf(a, wk)); // the gem is the order
+  const ranked = order.filter((p) => pays(p, wk)).slice(0, 5), lost = lostOut(order, wk, 5); // a pool that lost in the window is no find
   const gems = pools.filter((p) => isGem(p, wk)).length;
   const watch = ranked.filter((p) => !isGem(p, wk)).length;
   const rows = ranked.map((p) => {
@@ -5477,8 +5510,8 @@ function renderNext() {
     return `<div class="nb-row chs" style="${chainCol(p.chain)}" role="button" tabindex="0" data-act="detail" data-id="${esc(p.id)}">${shapeSpark(p, w)}<span class="nb-main"><span class="pn">${esc(pairTxt(p))}</span>`
       + `<span class="nb-meta"><span class="lbl">${chainMark(p.chain)}${metaTxt(p)}</span>${tagsHtml(p, wk)}</span></span>${feeMini(p)}${gemPill(p, wk)}<span class="apr${w && w.net < 0 ? ' neg' : ''}">${aprBadge(p, wk, aprPd(w && w.net, { block: true }))}</span></div>`;
   }).join('');
-  $('#next').innerHTML = `<div class="sec-head"><h2 id="next-h">Next best</h2><span class="sub" style="margin:0">${int(gems)} gem${gems === 1 ? '' : 's'} ≥ ${gemAt()} · ${int(watch)} on watch · ${WIN_WORD[wk]} net at ${usdFull(ticketUsd())}${hid ? `<span class="hidn"> · ${hidTxt(hid)}</span>` : ''}</span></div>`
-    + (rows || `<p class="empty" style="margin:0 12px 12px">No other scored pool in the ${WIN_WORD[wk]} window.</p>`)
+  $('#next').innerHTML = `<div class="sec-head"><h2 id="next-h">Next best</h2><span class="sub" style="margin:0">${int(gems)} gem${gems === 1 ? '' : 's'} ≥ ${gemAt()} · ${int(watch)} on watch · ${WIN_WORD[wk]} net at ${usdFull(ticketUsd())}${lost ? `<span class="hidn lost" title="${LOST_T}"> · ${lostTxt(lost)}</span>` : ''}${hid ? `<span class="hidn"> · ${hidTxt(hid)}</span>` : ''}</span></div>`
+    + (rows || `<p class="empty" style="margin:0 12px 12px">${lost ? `No other scored pool paid in the ${WIN_WORD[wk]} window.` : `No other scored pool in the ${WIN_WORD[wk]} window.`}</p>`)
     + `<div class="foot"><button type="button" class="btn wide" data-act="jump" data-to="#all">All ${int(pools.length)} scored pools ▸</button></div>`;
 }
 
@@ -5514,7 +5547,7 @@ function dlLines(k, p, L) {
 }
 function dlCard(k, p, L, i) {
   const [extra, ...rest] = dlLines(k, p, L), w = W(p), net = w ? w.net : null;
-  const meta = `${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}${extra ? ' · ' + extra : ''}${keptStable(p) ? ` · <b class="stkm" title="${KEPT_T}">★ STABLE</b>` : ''}`;
+  const meta = `${chainMark(p.chain)}${feeHtml(p)} · ${dexV(p)}${extra ? ' · ' + extra : ''}${keptStable(p) ? ` · <b class="stkm" title="${KEPT_T}">★ STABLE</b>` : ''}`;
   return `<div class="dcw chs${p.verified === false ? ' uv' : ''}" style="--i:${i};${chainCol(p.chain)}"><button type="button" class="mc dc chs${p.verified === false ? ' uv' : ''}" data-act="detail" data-id="${esc(p.id)}" style="${chainCol(p.chain)}" aria-label="Open ${esc(pairTxt(p))}">`
     + `<span class="n">${esc(pairTxt(p))}</span><span class="m">${meta}</span>${rest.join('')}`
     + `<span class="nt${isNum(net) && net < 0 ? ' neg' : ''}"><span class="ntk">${WIN_LABEL[S.win] || ''} net </span>${aprBadge(p, S.win)}</span></button>${histBtn(p, { list: 'disc-' + k })}</div>`; // v0.6.0: its History under it, in the same frame
@@ -5602,7 +5635,7 @@ function renderTable() {
   }).join('') + '</tr>';
   const fresh = vis.filter(isNew).length;
   $('#all-tbl tbody').innerHTML = shown.map(({ p, w }) => `<tr class="row" data-act="detail" data-id="${esc(p.id)}" tabindex="0">`
-    + `<td class="pool chs" style="${chainCol(p.chain)}"><div class="pcell">${starBtn(p)}<div class="pcm"><span class="pn2" title="${esc(pairTxt(p))}">${isNew(p) ? '<i class="newdot" role="img" aria-label="New since your last visit" title="New since your last visit"></i>' : ''}${qHi(pairTxt(p))}</span><span class="pm">${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}</span><span class="tags">${tagsHtml(p, wk, true)}</span>${histBtn(p, { list: 'all', cls: 'sm pch' })}</div></div></td>`
+    + `<td class="pool chs" style="${chainCol(p.chain)}"><div class="pcell">${starBtn(p)}<div class="pcm"><span class="pn2" title="${esc(pairTxt(p))}">${isNew(p) ? '<i class="newdot" role="img" aria-label="New since your last visit" title="New since your last visit"></i>' : ''}${qHi(pairTxt(p))}</span><span class="pm">${chainMark(p.chain)}${feeHtml(p)} · ${dexV(p)}</span><span class="tags">${tagsHtml(p, wk, true)}</span>${histBtn(p, { list: 'all', cls: 'sm pch' })}</div></div></td>`
     + `<td>${gemPill(p, wk)}</td>`
     + COLS.slice(2).map((c) => { if (c.k === 'why') return `<td class="why">${whyCell(p, w)}</td>`; if (c.k === 'fees') return `<td class="fees">${feeMini(p)}</td>`; const v = c.v(p, w); return `<td${c.k === 'net' && isNum(v) && v < 0 ? ' class="neg"' : ''}>${c.k === 'net' ? aprBadge(p, S.win, c.f(v), v) : c.f(v)}</td>`; }).join('') + '</tr>').join('')
     || `<tr><td colspan="${COLS.length}" style="position:static;white-space:normal;padding:14px">No pool matches these filters.</td></tr>`;
@@ -5789,7 +5822,7 @@ function drawScatter(rows) {
       const gap = (e) => Math.hypot((m.X(e.x) - m.X(o.x)) * k, (m.Y(e.y) - m.Y(o.y)) * k);
       const also = pts2.filter((e) => e !== o && gap(e) <= 6).sort((a, b) => gap(a) - gap(b)).map((e) => esc(e.r.p ? pairTxt(e.r.p) : e.r.id));
       const alsoH = also.length ? `<span class="also">also here: ${also.slice(0, 8).join(', ')}${also.length > 8 ? ' +' + (also.length - 8) + ' more' : ''}</span>` : '';
-      return { x: best.x, y: best.y, h: `<span class="tt">${esc(q ? pairTxt(q) : o.r.id)}${q ? ' · ' + feeTxt(q.feeTier) + ' · ' + chainShort(q.chain) : ''}${o.r.bench ? ' · benchmark' : ''}</span>forecast <b>${aprPd(o.r.b.forecastNet)}</b> · backtest <b>${aprPd(o.r.b.net)}</b> · miss <b>${pts(o.r.b.net - o.r.b.forecastNet)}</b>${alsoH}` };
+      return { x: best.x, y: best.y, h: `<span class="tt">${esc(q ? pairTxt(q) : o.r.id)}${q ? ' · ' + feeLbl(q) + ' · ' + chainShort(q.chain) : ''}${o.r.bench ? ' · benchmark' : ''}</span>forecast <b>${aprPd(o.r.b.forecastNet)}</b> · backtest <b>${aprPd(o.r.b.net)}</b> · miss <b>${pts(o.r.b.net - o.r.b.forecastNet)}</b>${alsoH}` };
     },
     inner: () => {
       const zoomed = zget('scatter') > 1e-6;
@@ -6218,14 +6251,14 @@ function renderPair() {
   const name = pairName(S.pair);
   $('#sheet-kicker').textContent = `PAIR VIEW · ${WIN_LABEL[wk]}`;
   { const b = $('#sheet-pair'), bp = S.backTo && poolById(S.backTo);
-    if (bp) { b.hidden = false; b.dataset.act = 'pair-back'; b.textContent = `‹ Back to ${pairTxt(bp)} ${feeTxt(bp.feeTier)}`; } else b.hidden = true; }
+    if (bp) { b.hidden = false; b.dataset.act = 'pair-back'; b.textContent = `‹ Back to ${pairTxt(bp)} ${feeLbl(bp)}`; } else b.hidden = true; }
   $('#sheet-star').innerHTML = ''; renderSim(null);
   $('#sheet-ws').hidden = true; // v0.6.0: the pair's History (every tier combined) in the header, and each pool's in its row
   { const b = $('#sheet-hist'), q = pools[0] || every[0]; b.hidden = !q; if (q) { b.dataset.id = q.id; b.setAttribute('aria-label', `History of ${name}: every tier combined`); } }
   setTitleLinks($('#sheet-title'), pools[0] || every[0], name);
   sheetChain(null);
   $('#sheet-meta').textContent = `${rows.length} pool${rows.length === 1 ? '' : 's'} · ${[...new Set(pools.map((p) => chainLong(p.chain)))].join(' + ')} · ${usd(totVol)} ${WIN_WORD[wk]} volume${hid ? ' · ' + hidTxt(hid) : ''}`;
-  const label = (p) => `${feeTxt(p.feeTier)} · v${esc(p.v)} · ${chainShort(p.chain)}${p.t1 && p.t1.sym === 'ETH' ? ' · ETH' : ''}`;
+  const label = (p) => `${feeLbl(p)} · v${esc(p.v)} · ${chainShort(p.chain)}${p.t1 && p.t1.sym === 'ETH' ? ' · ETH' : ''}`;
   const bar = totVol > 0 ? `<div class="pv-bar" role="img" aria-label="How the pair's ${WIN_WORD[wk]} volume splits across its pools">`
     + rows.map((r, i) => (r.share ? `<div style="flex:${r.share.toFixed(4)} 1 0;background:${PV_COL[i % PV_COL.length]}" title="${label(r.p)}">${r.share > 0.12 ? pct(r.share, { dp: 0 }) : ''}</div>` : '')).join('') + '</div>'
     + `<div class="legend" style="margin-top:6px">${rows.map((r, i) => `<span><i class="sw" style="background:${PV_COL[i % PV_COL.length]}"></i>${label(r.p)} ${pct(r.share, { dp: 0 })}</span>`).join('')}</div>`
@@ -6453,7 +6486,7 @@ function fcDays(q) { // a pool's LP fees a UTC day: { m: day → { v, s, u }, y,
   const ks = [...m.keys()].sort((a, b) => a - b);
   return { m, y, yp: y && h.yp && typeof h.yp === 'object' ? h.yp : null, first: ks[0], last: ks[ks.length - 1] };
 }
-const fcName = (q) => `${feeTxt(q.feeTier)} v${esc(q.v)}`;
+const fcName = (q) => `${feeLbl(q)} v${esc(q.v)}`;
 function fcPools(p, mode) { // the pools the day chart shows, each with its days and colour (the pair's chips' colours)
   const self = { q: p, col: '#16C784', f: fcDays(p) };
   if (mode === 'this') return self.f ? [self] : [];
@@ -6644,10 +6677,10 @@ function renderDetail() {
   const hist = S.hist && S.hist.pools && S.hist.pools[p.id];
   const s2 = dShape(p) || {}; // v0.9.0: as shown (above and below follow the price shown)
   const tok = (t) => (t ? `${esc(t.sym)} · ${isNum(t.usd) ? '$' + px(t.usd) : DASH} · ${addrLink(p.chain, t.addr, 'token', 'Token ' + t.sym)}` : DASH);
-  const FACT_TERM = { 'Fee check': 'feecheck', 'Fee tier': 'fee', 'LPs keep': 'lpkeeps', Hook: 'hook', 'TVL · map · aggregator': 'tvl', 'Vs market': 'vsmarket', Shape: 'shape', 'LPs at the price': 'lpsat', Walls: 'walls' };
+  const FACT_TERM = { 'Fee check': 'feecheck', 'Fee tier': 'fee', 'Fee split': 'feesplit', 'LPs keep': 'lpkeeps', Hook: 'hook', 'TVL · map · aggregator': 'tvl', 'Vs market': 'vsmarket', Shape: 'shape', 'LPs at the price': 'lpsat', Walls: 'walls' };
   const facts = [
     ['Pool id', poolLinks(p)], ['Fee check', p.verified === true ? 'swaps match the fee counters' : p.verified === false ? 'unverified: never a gem' : 'not checked yet'],
-    ['Fee tier', feeTxt(p.feeTier) + (p.dynamicFee ? ' · dynamic' : '')], ['LPs keep', pct(p.lpKeeps)], ['Hook', hasHook(p) ? addrLink(p.chain, p.hooks, 'address', 'Hook contract') : 'none'],
+    ['Fee tier', feeLbl(p) + (feeSplit(p) ? ' · the whole fee a swap pays' : '') + (p.dynamicFee ? ' · its hook can change it swap by swap (the rate now)' : '')], ...(feeSplit(p) ? [['Fee split', feeSplitTxt(p)]] : []), ['LPs keep', pct(p.lpKeeps)], ['Hook', hasHook(p) ? addrLink(p.chain, p.hooks, 'address', 'Hook contract') : 'none'],
     ['Created', isNum(p.createdAt) ? dm(p.createdAt) + ' ' + new Date(p.createdAt).getUTCFullYear() + ' · ' + Math.round(ageDays(p)) + ' d old' : DASH],
     ['Pair age', isNum(p.pairAgeDays) ? int(p.pairAgeDays) + ' d' : DASH], ['First seen', full(p.firstSeen)],
     ['TVL · map · aggregator', `${usd(p.tvlUsd)} · ${usd(p.mapUsd)} · ${usd(p.aggUsd)}`],
@@ -6659,7 +6692,7 @@ function renderDetail() {
   const lq = liqChart(p, w, 'liq-detail'), slpK = slpKeep(), slpO = slpOld(p); // v0.8.9: the what-if card moves into the redrawn panel as it is; its control keeps the focus
   $('#sheet-main').innerHTML = `<div class="dsec chartbox" data-chartbox="liq-detail"><div class="pane-title"><span class="lbl">Liquidity around the price · ${term('logscale', 'log')} · <span class="pz-cap1">${liqCap('liq-detail')}</span></span>${ztools('liq-detail', p.id)}</div>${lq}</div>` // the shape first
     + `<div class="best-head"><div class="grow"><div class="tags">${tagsHtml(p, wk, false, true)}</div>`
-    + `<p class="sentence lead" data-lead style="margin-top:8px">${w ? `${leadLine(w)} · ${term('net', 'net APR')} ${WIN_LABEL[wk]}` : `No ${WIN_WORD[wk]} reading for this pool yet (${DASH}).`}</p></div>${gwRing(p, wk, ring(p.verified === false ? null : gemOf(p, wk), !isGem(p, wk)))}</div>`
+    + `<p class="sentence lead" data-lead style="margin-top:8px">${w ? `${leadLine(w)} · ${term('net', 'net APR')} ${WIN_LABEL[wk]}` : `No ${WIN_WORD[wk]} reading for this pool yet (${DASH}).`}</p>${ex3Line(w)}</div>${gwRing(p, wk, ring(p.verified === false ? null : gemOf(p, wk), !isGem(p, wk)))}</div>`
     + (w ? `<div class="dsec"><span class="lbl">Breakdown · ${WIN_LABEL[wk]}</span>${breakdown(w)}</div>` : '')
     + slpSlot(p, slpO) // v0.8.9: "Should I LP here?"
     + `<div class="dsec"><span class="lbl">Every window</span>${wt}</div>`
@@ -6696,7 +6729,7 @@ const WS = { open: false, id: null, tab: 'overview', list: [], opener: null, osi
 const HIST_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="6.5" width="2.4" height="4.5" rx=".6" fill="currentColor"/><rect x="4.8" y="3.5" width="2.4" height="7.5" rx=".6" fill="currentColor"/><rect x="8.6" y="1" width="2.4" height="10" rx=".6" fill="currentColor"/></svg>';
 const FS_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const wsSelf = () => (document.documentElement.classList.contains('m3d') ? '#5EE6C8' : '#16C784');
-const poolWord = (p) => `${pairTxt(p)} ${feeTxt(p.feeTier)} on ${chainOf(p.chain).name}`;
+const poolWord = (p) => `${pairTxt(p)} ${feeLbl(p)} on ${chainOf(p.chain).name}`;
 // the History button: the same everywhere; list names the list ‹ › walks through in the workspace
 function histBtn(p, { list = '', cls = '', word = 'History', src = '' } = {}) {
   return `<button type="button" class="hbtn${cls ? ' ' + cls : ''}" data-act="ws-hist" data-id="${esc(p.id)}"${list ? ` data-wsl="${list}"` : ''}${src ? ` data-src="${src}"` : ''} aria-label="${esc('History of ' + poolWord(p))}" title="History: fees, volume and TVL a day"><span>${HIST_SVG}${word}</span></button>`;
@@ -6893,7 +6926,7 @@ function wsRender(fresh = false) {
   $('#ws-ribbon').hidden = S.live.fixture !== true; // made-up data says so here too
   setTitleLinks($('#ws-title'), p, p ? undefined : 'Pool not found');
   $('#ws-cg').innerHTML = p ? chainMark(p.chain) : '';
-  $('#ws-chips').innerHTML = p ? `<span class="tag">${esc(chainOf(p.chain).name)}</span><span class="tag">${esc(dexV(p, true))}</span><span class="tag">${feeTxt(p.feeTier)}${p.dynamicFee ? ' · dyn' : ''}</span>` : '';
+  $('#ws-chips').innerHTML = p ? `<span class="tag">${esc(chainOf(p.chain).name)}</span><span class="tag">${esc(dexV(p, true))}</span><span class="tag">${feeHtml(p)}</span>` : '';
   $('#ws-gem').innerHTML = p ? termB('gem', gemPill(p, wk)) : '';
   $('#ws-apr').innerHTML = p ? aprChipHtml(p) : ''; $('#ws-apr').hidden = !p; // v0.7.1 · A
   $('#ws-star').innerHTML = p ? starBtn(p) : '';
@@ -6944,7 +6977,7 @@ function wsDeadHtml() {
 // idea 4: one line that says what the pool is doing
 function wsSummary(p, w) {
   const L = S.live, wk = S.win, g = gemOf(p, wk), fh = feeHist(p), s = p.shape || {};
-  const bits = [`<b>${esc(pairTxt(p))}</b> ${feeTxt(p.feeTier)} on ${esc(chainOf(p.chain).name)}`];
+  const bits = [`<b>${esc(pairTxt(p))}</b> ${feeLbl(p)} on ${esc(chainOf(p.chain).name)}`];
   bits.push(p.verified === false ? 'unverified: never a gem' : isNum(g) ? `gem <b>${g}</b>${isGem(p, wk) ? ' (a gem)' : ''}` : `gem ${DASH}`);
   if (w) bits.push(`net APR <b class="${w.net < 0 ? 'neg' : ''}">${pct(w.net)}</b> ${WIN_LABEL[wk]} at ${usdFull(ticketUsd())}`);
   if (fh && isNum(fh.day)) bits.push(`fees ${usd(fh.day)} a day${isNum(fh.ch) ? ` (${fh.ch >= 0 ? '▲' : '▼'} ${Math.round(Math.abs(fh.ch) * 100)}% on the week before)` : ''}`);
@@ -6969,7 +7002,7 @@ function wsKeys(p, w) {
 function wsTiers(p) { // the pair's tiers, this one first: each with its History
   const peers = mgPeers(p), all = [p, ...peers];
   if (!peers.length) return `<span class="lbl">Similar tiers</span><p class="sub" style="margin-top:6px">No other pool of this pair is in the scan. ${histBtn(p, { list: 'wstier', cls: 'sm' })}</p>`;
-  return `<span class="lbl">Similar tiers · ${all.length} pools of this pair</span><div class="ws-tiers" style="margin-top:8px">` + all.map((q) => `<div class="ws-tr${q.id === p.id ? ' self' : ''}">${chainMark(q.chain)}<span class="n">${feeTxt(q.feeTier)} · ${esc(dexV(q))}${q.id === p.id ? ' · this' : ''}</span><span class="m" title="${esc(`net APR · ${WIN_LABEL[S.win] || ''}`)}">${aprBadge(q, S.win)}</span>${histBtn(q, { list: 'wstier' })}</div>`).join('') + '</div>';
+  return `<span class="lbl">Similar tiers · ${all.length} pools of this pair</span><div class="ws-tiers" style="margin-top:8px">` + all.map((q) => `<div class="ws-tr${q.id === p.id ? ' self' : ''}">${chainMark(q.chain)}<span class="n">${feeHtml(q)} · ${esc(dexV(q))}${q.id === p.id ? ' · this' : ''}</span><span class="m" title="${esc(`net APR · ${WIN_LABEL[S.win] || ''}`)}">${aprBadge(q, S.win)}</span>${histBtn(q, { list: 'wstier' })}</div>`).join('') + '</div>';
 }
 function wsOverview(p) {
   const w = W(p), hd = S.hist && S.hist.pools && S.hist.pools[p.id], lq = liqChart(p, w, 'liq-ws');
@@ -7225,7 +7258,7 @@ function arFindHtml() {
   const mul = (r) => (!isNum(r.multiple) ? DASH : q === 'quietest' ? `${sdX(r.multiple)}× median` : `${sdX(r.multiple)}×`);
   const li = rows.slice(0, 60).map((r) => {
     const id = String(r.pool || '').toLowerCase(), t = arDay(r.day), pm = pools[r.pool] || pools[id] || {}, p = poolById(id), in1 = !!p && isNum(t);
-    const nm = p ? `${pairTxt(p)} ${feeTxt(p.feeTier)}` : `${esc(pm.symbol0 || '?')}/${esc(pm.symbol1 || '?')} ${feeTxt(pm.fee_tier)}`;
+    const nm = p ? `${pairTxt(p)} ${feeLbl(p)}` : `${esc(pm.symbol0 || '?')}/${esc(pm.symbol1 || '?')} ${feeTxt(pm.fee_tier)}`;
     const mk = r.mark === 'o' ? '<span class="sdc o">⚠</span>' : r.mark === 'h' ? '<span class="sdc h">★</span>' : r.mark === 'p' ? '<span class="ar-p" title="fewer days than the window">part</span>' : '';
     return `<li><button type="button" class="ar-row" data-act="ar-open" data-id="${esc(id)}" data-t="${isNum(t) ? t : ''}"${in1 ? '' : ' disabled'} aria-label="${esc(`${p ? poolWord(p) : nm}, ${isNum(t) ? hsDayTxt(t) : DASH}: ${val(r)}, ${mul(r)}${in1 ? ' · open in History' : ' · not in this scan'}`)}">`
       + `<span class="ar-n">${p ? esc(nm) : nm}${pm.chain ? ` <small>${esc(chainOf(pm.chain).name)}</small>` : ''}</span><span class="ar-d">${isNum(t) ? dm(t) : DASH}</span><span class="ar-v">${val(r)}</span><span class="ar-x">${mk}${mul(r)}</span>${in1 ? '' : '<span class="ar-off">not in this scan</span>'}</button></li>`;
@@ -7343,7 +7376,7 @@ function hsAgg(xs, k) { // a day's total: undefined where no pool was there; nul
   for (const x of xs) { if (!x) continue; n++; if (isNum(x[k])) v += x[k]; else un++; }
   return !n ? undefined : un ? null : v;
 }
-const hsTierName = (e) => `${feeTxt(e.q.feeTier)} v${e.q.v}`;
+const hsTierName = (e) => `${feeLbl(e.q)} v${e.q.v}`;
 function hsMissTxt(e, t, k) { // why a tier's value is missing on day t (a partial day's card)
   const x = hsAt(e, t);
   const why = hsBad(x, k) ? 'unreadable' : k === 'tv' ? ({ v4: 'not recorded', archive: 'past the archive' }[hsTvNote(e, t)] || 'not read') : k === 'f' && hsFeeNote(e, t) ? 'past the archive' : 'not read';
@@ -7686,12 +7719,12 @@ function hsHtml(p) {
   if (!S.hist) return `<div class="hs-empty" role="status"><b>History isn’t read yet.</b> ${S.missing && S.missing.hist ? 'The history file isn’t published yet.' : 'The history file hasn’t loaded; it is read again every minute.'} <button type="button" class="linkbtn" data-act="ws-tab" data-v="overview">Overview</button></div>`;
   const m = hsModel(p);
   if (!m.tiers.length) return `<div class="hs-empty" role="status"><b>No history read for this pool yet.</b> The scanner hasn’t recorded a day of it. <button type="button" class="linkbtn" data-act="ws-tab" data-v="overview">Overview</button> · <button type="button" class="linkbtn" data-act="ws-close">Go to the dashboard</button></div>`;
-  const chips = m.all.length > 1 ? `<div class="hs-tiers" role="group" aria-label="The pair's tiers: tap one to switch it off or on, double-tap to keep it alone; at least one stays on">${m.all.map((e) => `<button type="button" class="hs-chip" data-act="ws-tier" data-v="${esc(e.q.id)}" style="--c:${e.col}" aria-pressed="${m.tiers.includes(e)}" aria-label="${esc(poolWord(e.q))} v${esc(e.q.v)}${e.q.id === p.id ? ' (this pool)' : ''}: ${m.tiers.includes(e) ? (m.comb ? 'on, tap to switch off' : 'the only tier on (at least one stays on)') : 'off, tap to switch on'} · double-tap to keep it alone${m.tiers.includes(e) && !m.comb ? ', or every tier back' : ''}"><span><i class="sq"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}${e.q.id === p.id ? ' · this' : ''}<span class="hs-ca" data-ca="${isNum(hsTierApr(m).v.get(e.q.id)) ? hsTierApr(m).v.get(e.q.id) : ''}" title="fee APR over the days in view">${pct(hsTierApr(m).v.get(e.q.id))}</span>${hsTierApr(m).best === e.q.id ? '<span class="hs-best">BEST</span>' : ''}</span></button>`).join('')}`
+  const chips = m.all.length > 1 ? `<div class="hs-tiers" role="group" aria-label="The pair's tiers: tap one to switch it off or on, double-tap to keep it alone; at least one stays on">${m.all.map((e) => `<button type="button" class="hs-chip" data-act="ws-tier" data-v="${esc(e.q.id)}" style="--c:${e.col}" aria-pressed="${m.tiers.includes(e)}" aria-label="${esc(poolWord(e.q))} v${esc(e.q.v)}${e.q.id === p.id ? ' (this pool)' : ''}: ${m.tiers.includes(e) ? (m.comb ? 'on, tap to switch off' : 'the only tier on (at least one stays on)') : 'off, tap to switch on'} · double-tap to keep it alone${m.tiers.includes(e) && !m.comb ? ', or every tier back' : ''}"><span><i class="sq"></i>${chainMark(e.q.chain, true)}${feeLbl(e.q)} v${esc(e.q.v)}${e.q.id === p.id ? ' · this' : ''}<span class="hs-ca" data-ca="${isNum(hsTierApr(m).v.get(e.q.id)) ? hsTierApr(m).v.get(e.q.id) : ''}" title="fee APR over the days in view">${pct(hsTierApr(m).v.get(e.q.id))}</span>${hsTierApr(m).best === e.q.id ? '<span class="hs-best">BEST</span>' : ''}</span></button>`).join('')}`
     + `<button type="button" class="hs-chip" data-act="ws-tier" data-v="all" style="--c:#E6EDF3" aria-pressed="${m.tiers.length === m.all.length}" aria-label="${m.tiers.length === m.all.length ? 'All tiers combined, on: tap to show only this pool' : 'All tiers combined, off: tap to show every tier stacked'}" title="${m.tiers.length === m.all.length ? 'Show only this pool' : 'Show all tiers combined'}"><span><i class="sq" style="background:linear-gradient(90deg,${m.all.map((e) => e.col).join(',')})"></i>All combined${m.tiers.length === m.all.length ? ' ✓' : ''}</span></button><span class="sr hssay" role="status" aria-live="polite"></span></div>` : '';
   const one = m.comb ? null : m.tiers[0], dd = m.tiers.map((e) => e.d);
   const notes = [];
   for (const e of m.tiers) {
-    const tp = e.d.ytp, nm = m.comb ? `${feeTxt(e.q.feeTier)} v${esc(e.q.v)}: ` : '';
+    const tp = e.d.ytp, nm = m.comb ? `${feeLbl(e.q)} v${esc(e.q.v)}: ` : '';
     if (!e.d.y) notes.push(`${nm}no fee history yet: the bars are its daily rows, volume and TVL ${DASH}`);
     else {
       if (!e.d.hasV) notes.push(`${nm}volume not recorded yet (${DASH})`);
@@ -7701,7 +7734,7 @@ function hsHtml(p) {
     }
   }
   const prog = one && one.d.yp ? (() => { const yp = one.d.yp, vp = one.d.yvp, tp = one.d.ytp; return `exact fees <b>${int(yp.exact)}</b>${isNum(yp.age) ? ` of <b>${int(yp.age)}</b>` : ''} days${yp.est ? ` · ${int(yp.est)} estimated` : ''}${vp ? ` · volume ${int((vp.s || 0) + (vp.g || 0))} days (${int(vp.s || 0)} swaps, ${int(vp.g || 0)} candles)` : ''}${tp ? ` · TVL ${int((tp.b || 0) + (tp.r || 0) + (tp.m || 0))} days` : ''}`; })() : '';
-  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span class="hs-one" data-one="${esc(one.q.id)}"><i style="background:${one.col}"></i>${chainMark(one.q.chain, true)}<b>${feeTxt(one.q.feeTier)} v${esc(one.q.v)}${one.q.id === p.id ? ' · this pool' : ` · ${esc(chainOf(one.q.chain).name)}`}</b></span><span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}${m.rows.some((r) => r.mv) ? `<span class="hs-mvk">${termB('hsmv', '<i class="mv"></i>≈ valued at market')}</span>` : ''}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.ub) ? `<span class="hs-bk" title="${esc(HS_BTXT)}"><i class="nr"></i>unreadable: off any scale (a data error)</span>` : ''}${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}<span data-x="hsDay"><i class="mk"></i>the day picked</span>${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
+  const leg = `<div class="hs-leg">${m.comb ? m.tiers.map((e) => `<span><i style="background:${e.col}"></i>${chainMark(e.q.chain, true)}${feeLbl(e.q)} v${esc(e.q.v)}</span>`).join('') + (m.rows.some((r) => r.p) ? '<span class="hs-ptk"><i class="pt"></i>partial: only the tiers read</span>' : '') : `<span class="hs-one" data-one="${esc(one.q.id)}"><i style="background:${one.col}"></i>${chainMark(one.q.chain, true)}<b>${feeLbl(one.q)} v${esc(one.q.v)}${one.q.id === p.id ? ' · this pool' : ` · ${esc(chainOf(one.q.chain).name)}`}</b></span><span><i style="background:${one.col}"></i>exact</span><span><i class="e" style="background:${one.col}"></i>≈ estimated</span>`}${m.rows.some((r) => r.mv) ? `<span class="hs-mvk">${termB('hsmv', '<i class="mv"></i>≈ valued at market')}</span>` : ''}<span><i class="nr"></i>not read (never 0)</span>${m.rows.some((r) => r.ub) ? `<span class="hs-bk" title="${esc(HS_BTXT)}"><i class="nr"></i>unreadable: off any scale (a data error)</span>` : ''}${m.rows.some((r) => r.tvNa) ? '<span><i class="na"></i>not readable</span>' : ''}<span data-x="hsDay"><i class="mk"></i>the day picked</span>${m.rows.some((r) => hsUn(r)) ? `<span class="hs-uk" title="${esc(HS_UTXT)}"><i class="uc"></i>⚠ unconfirmed: no matching volume found yet · <b>▲</b> off the scale</span>` : ''}</div>`;
   WS.mod = m;
   return `<div class="hs" data-ms="" data-rows="${m.rows.length}" data-mode="${m.comb ? (m.tiers.length === m.all.length ? 'all' : 'some') : 'one'}" data-ph="end"><div class="hs-main">`
     + `<div class="hs-ctl">${hsRangeSeg()}${hsAprHead(m)}${hsQualHtml(m)}${chips}</div>`
@@ -7815,7 +7848,7 @@ function hsCardHtml(m, r) {
     const naV = (v === null && ((k === 'tv' && r.tvNa) || (k === 'f' && r.fNa))) || r.pre, bad = v === null && !naV && r.ub && r.ub[k];
     return `<span class="hs-dv${uq && isNum(v) ? ' uc' : ''}" data-k="${k}"${bad ? ` data-bad="1" title="${esc(HS_BTXT)}"` : ''}><span class="lbl">${label}</span><b class="${isNum(v) ? '' : 'nr'}">${naV ? DASH : bad ? 'unreadable' : hsMoney(v, k === 'f' && r.fe)}</b><span class="q${naV ? ' na' : ''}${mvq ? ' mvq' : ''}" title="${esc(tt || q)}">${esc(q)}</span></span>`;
   };
-  return `<span class="hs-dd" data-x="hsDay">${hsDayTxt(r.t)}${m.sd ? sdChip(m.sd.by.get(r.t)) : ''}<small>${m.comb ? `${m.tiers.length} tiers combined` : esc(feeTxt(m.tiers[0].q.feeTier) + ' · ' + chainOf(m.tiers[0].q.chain).name)}</small></span>`
+  return `<span class="hs-dd" data-x="hsDay">${hsDayTxt(r.t)}${m.sd ? sdChip(m.sd.by.get(r.t)) : ''}<small>${m.comb ? `${m.tiers.length} tiers combined` : esc(feeLbl(m.tiers[0].q) + ' · ' + chainOf(m.tiers[0].q.chain).name)}</small></span>`
     + dv('f', 'Fees') + dv('v', 'Volume') + dv('tv', 'TVL') + hsAprDv(m, r) + `<span class="hs-dv" data-k="r"><span class="lbl">Fee ÷ vol</span><b>${hsRate(r)}</b><span class="q">${isNum(r.f) && isNum(r.v) ? 'the fee the LPs kept' : DASH}</span></span>`
     + (r.mv && !r.pre ? `<span class="hs-mvl" data-mv="${esc(hsOffTxt(r.mvk) || '')}">${esc(m.comb ? 'A pool’s own price was more than 10% off the market that day, so its tokens are valued at the market price from deeper pools.' : `This pool’s own price was ${hsOffTxt(r.mvk) ? hsOffTxt(r.mvk) + ' ' : ''}off the market that day, so its tokens are valued at the market price from deeper pools.`)}</span>` : '')
     + (r.pre ? `<span class="hs-pre">${(() => { const bt = hsBorn(m); return bt ? `before the pool existed (created ${dm(bt)}): nothing to read, never 0` : 'before the pool existed: nothing to read, never 0'; })()}</span>` : '')
@@ -7831,7 +7864,7 @@ function hsDayHtml(p) {
   const z = WS.tab === 'history' && S.hist ? hsModel(p).sd.by.get(t) : null; // v0.7.7: the day's mark in the History view it came from
   return `<div class="card hs-day"><h3 class="lbl acc" id="ws-day-h">${hsDayTxt(t)} · every pool of ${esc(pairTxt(p))}${sdChip(z)}</h3>`
     + `<div class="tbl-box" style="margin:0"><table><thead><tr><th>Pool</th><th>Fees</th><th>Volume</th><th>TVL</th><th>Fee ÷ vol</th></tr></thead><tbody>`
-    + rows.map(({ e, x }) => `<tr><td><i class="sq" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:${e.col}"></i>${chainMark(e.q.chain)}${feeTxt(e.q.feeTier)} v${esc(e.q.v)}${e.q.id === p.id ? ' · this' : ''}</td>${cell(x, 'f', e)}${cell(x, 'v', e)}${cell(x, 'tv', e)}<td>${x && isNum(x.f) && isNum(x.v) && x.v > 0 ? pct(x.f / x.v, { dp: 2 }) : DASH}</td></tr>`).join('')
+    + rows.map(({ e, x }) => `<tr><td><i class="sq" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:${e.col}"></i>${chainMark(e.q.chain)}${feeLbl(e.q)} v${esc(e.q.v)}${e.q.id === p.id ? ' · this' : ''}</td>${cell(x, 'f', e)}${cell(x, 'v', e)}${cell(x, 'tv', e)}<td>${x && isNum(x.f) && isNum(x.v) && x.v > 0 ? pct(x.f / x.v, { dp: 2 }) : DASH}</td></tr>`).join('')
     + `<tr><td><b>All combined</b></td><td><b>${hsMoney(tot('f'))}</b></td><td><b>${hsMoney(tot('v'))}</b></td><td><b>${hsMoney(tot('tv'))}</b></td><td>${DASH}</td></tr></tbody></table></div>`
     + `<p class="hs-note">A total counts only when every pool that was there was read: a day with any pool not read is a gap, never a smaller total.</p></div>`;
 }
@@ -8028,7 +8061,7 @@ function lnModel(pools, cols) {
 }
 function lnCardHtml(lm, i) {
   const t = lm.rows[i];
-  const one = (s) => { const x = s.at(t); const f = (k) => (x === undefined ? DASH : !isNum(x[k]) ? (k === 'tv' && s.e && hsTvNote(s.e, t) ? DASH : 'not read') : (k === 'f' && x.fs === 'e' ? '≈ ' : '') + usd(x[k])); return `<span class="hs-dv${hsUf(x) ? ' uc' : ''}"${hsUf(x) ? ` title="${esc(HS_UTXT)}"` : ''}><span class="lbl"><i class="sq" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:${s.col}"></i>${esc(pairTxt(s.q))} ${feeTxt(s.q.feeTier)}</span><b>${f('f')}</b><span class="q">${hsUf(x) ? '⚠ unconfirmed · ' : ''}vol ${f('v')} · TVL ${f('tv')} · fee APR ${x === undefined ? DASH : isNum(x.a) ? pct(x.a) : 'not read'}</span></span>`; };
+  const one = (s) => { const x = s.at(t); const f = (k) => (x === undefined ? DASH : !isNum(x[k]) ? (k === 'tv' && s.e && hsTvNote(s.e, t) ? DASH : 'not read') : (k === 'f' && x.fs === 'e' ? '≈ ' : '') + usd(x[k])); return `<span class="hs-dv${hsUf(x) ? ' uc' : ''}"${hsUf(x) ? ` title="${esc(HS_UTXT)}"` : ''}><span class="lbl"><i class="sq" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:${s.col}"></i>${esc(pairTxt(s.q))} ${feeLbl(s.q)}</span><b>${f('f')}</b><span class="q">${hsUf(x) ? '⚠ unconfirmed · ' : ''}vol ${f('v')} · TVL ${f('tv')} · fee APR ${x === undefined ? DASH : isNum(x.a) ? pct(x.a) : 'not read'}</span></span>`; };
   return `<span class="hs-dd">${hsDayTxt(t)}<small>fees · volume · TVL · fee APR</small></span>` + lm.series.map(one).join('');
 }
 function lnBlock(lm, label) {
@@ -8041,7 +8074,7 @@ function wsCompare(p) {
   WS.cmp = WS.cmp.filter((id) => poolById(id)).slice(0, 3);
   if (!WS.cmp.length) WS.cmp = [p.id];
   const pools = WS.cmp.map(poolById), cols = CMP_COL();
-  const chips = pools.map((q, i) => `<span class="ws-cc" style="--c:${cols[i]}"><i class="sq"></i>${chainMark(q.chain)}<span class="n">${pairLinks(q)}</span><span class="m">${feeTxt(q.feeTier)} · ${esc(dexV(q))}</span>${aprMini(q)}${histBtn(q, { list: 'wscmp', cls: 'sm' })}${pools.length > 1 ? `<button type="button" class="ws-rm" data-act="ws-cmp-rm" data-id="${esc(q.id)}" aria-label="${esc('Remove ' + poolWord(q) + ' from the comparison')}" title="Remove">✕</button>` : ''}</span>`).join('');
+  const chips = pools.map((q, i) => `<span class="ws-cc" style="--c:${cols[i]}"><i class="sq"></i>${chainMark(q.chain)}<span class="n">${pairLinks(q)}</span><span class="m">${feeHtml(q)} · ${esc(dexV(q))}</span>${aprMini(q)}${histBtn(q, { list: 'wscmp', cls: 'sm' })}${pools.length > 1 ? `<button type="button" class="ws-rm" data-act="ws-cmp-rm" data-id="${esc(q.id)}" aria-label="${esc('Remove ' + poolWord(q) + ' from the comparison')}" title="Remove">✕</button>` : ''}</span>`).join('');
   const add = pools.length < 3 ? `<button type="button" class="btn" data-act="ws-cmp-add" aria-label="Add a pool to compare">+ Add a pool</button>` : '<span class="lbl">3 of 3 pools</span>';
   WS.mod = null;
   return `<div class="ws-cmp" role="group" aria-label="Pools compared">${chips}${add}</div>` + lnBlock(lnModel(pools, cols), `Fees, volume and TVL a day: ${pools.map((q) => pairTxt(q)).join(', ')}`);
@@ -8057,7 +8090,7 @@ function wsSugHtml(p, q0) {
   list.sort((a, b) => ((peer.has(b.id) - peer.has(a.id)) || ((gemOf(b) ?? -1) - (gemOf(a) ?? -1)) || ((W(b) && isNum(W(b).volUsd) ? W(b).volUsd : -1) - (W(a) && isNum(W(a).volUsd) ? W(a).volUsd : -1))));
   list = list.slice(0, 8);
   if (!list.length) return `<li role="presentation"><span class="pk" style="cursor:default">No pool matches “${esc(q0)}”.</span></li>`;
-  return list.map((x) => `<li role="option" aria-selected="false"><button type="button" class="pk" data-act="ws-cmp-pick" data-id="${esc(x.id)}" aria-label="${esc('Compare ' + poolWord(x))}">${chainMark(x.chain)}${qMatch(x, q) && q ? esc(pairTxt(x)) : esc(pairTxt(x))}<span class="m">${feeTxt(x.feeTier)} · ${esc(dexV(x))} · gem ${gemOf(x) ?? DASH}${peer.has(x.id) ? ' · same pair' : ''}</span>${aprMini(x)}</button>${histBtn(x, { list: 'wssug', cls: 'sm' })}</li>`).join('');
+  return list.map((x) => `<li role="option" aria-selected="false"><button type="button" class="pk" data-act="ws-cmp-pick" data-id="${esc(x.id)}" aria-label="${esc('Compare ' + poolWord(x))}">${chainMark(x.chain)}${qMatch(x, q) && q ? esc(pairTxt(x)) : esc(pairTxt(x))}<span class="m">${feeLbl(x)} · ${esc(dexV(x))} · gem ${gemOf(x) ?? DASH}${peer.has(x.id) ? ' · same pair' : ''}</span>${aprMini(x)}</button>${histBtn(x, { list: 'wssug', cls: 'sm' })}</li>`).join('');
 }
 function wsPair(p) {
   const key = pairKey(p), wk = S.win, pools = [p, ...mgPeers(p)], pr = PAIRS() && PAIRS()[key];
@@ -8069,7 +8102,7 @@ function wsPair(p) {
   });
   const tot = sum(rows.map((r) => r.vol)), cols = [wsSelf(), ...MG_COL];
   const tbl = `<div class="tbl-box" style="margin:0"><table class="ws-pt"><thead><tr><th>Pool</th><th>Volume share</th><th>LP fees / day</th><th>Per $1k / day</th><th>Net APR</th><th>TVL</th><th>History</th></tr></thead><tbody>`
-    + rows.map((r) => `<tr class="${r.q.id === p.id ? 'self' : ''}"><td><i class="sq" style="--c:${cols[r.i % cols.length]}"></i>${chainMark(r.q.chain)}${feeTxt(r.q.feeTier)} · ${esc(dexV(r.q))}${r.q.id === p.id ? ' · this' : ''}</td><td>${tot > 0 && r.vol != null ? pct(r.vol / tot, { dp: 0 }) : DASH}</td><td>${usd(r.perDay)}</td><td>${usd2(r.per1k)}</td><td class="${r.net < 0 ? 'neg' : ''}">${aprBadge(r.q, wk, aprPd(r.net, { block: true }), r.net)}</td><td>${usd(r.q.tvlUsd)}</td><td>${histBtn(r.q, { list: 'wspair', cls: 'sm' })}</td></tr>`).join('') + '</tbody></table></div>';
+    + rows.map((r) => `<tr class="${r.q.id === p.id ? 'self' : ''}"><td><i class="sq" style="--c:${cols[r.i % cols.length]}"></i>${chainMark(r.q.chain)}${feeLbl(r.q)} · ${esc(dexV(r.q))}${r.q.id === p.id ? ' · this' : ''}</td><td>${tot > 0 && r.vol != null ? pct(r.vol / tot, { dp: 0 }) : DASH}</td><td>${usd(r.perDay)}</td><td>${usd2(r.per1k)}</td><td class="${r.net < 0 ? 'neg' : ''}">${aprBadge(r.q, wk, aprPd(r.net, { block: true }), r.net)}</td><td>${usd(r.q.tvlUsd)}</td><td>${histBtn(r.q, { list: 'wspair', cls: 'sm' })}</td></tr>`).join('') + '</tbody></table></div>';
   WS.mod = null;
   return `<div class="card"><span class="lbl">${esc(pairName(key))} · every pool of the pair · ${WIN_LABEL[wk]}</span><div style="margin-top:8px">${tbl}</div></div>` + lnBlock(lnModel(pools, cols), `Fees, volume and TVL a day: every pool of ${pairName(key)}`);
 }
@@ -8594,7 +8627,7 @@ function mcVal(p, mi) {
   const cls = mi === 0 && isNum(v) && v < 0 ? ' neg' : mi === 2 && isGem(p) ? ' gold' : '';
   return `<span class="v${cls}">${mi === 0 ? aprBadge(p, S.win, fmt(v), v) : fmt(v)}</span><span class="k">${k}</span>`;
 }
-const mcMeta = (p) => `${chainMark(p.chain)}${feeTxt(p.feeTier)} · ${dexV(p)}${keptStable(p) ? ` · <b class="stkm" title="${KEPT_T}">★ STABLE</b>` : ''}`;
+const mcMeta = (p) => `${chainMark(p.chain)}${feeHtml(p)} · ${dexV(p)}${keptStable(p) ? ` · <b class="stkm" title="${KEPT_T}">★ STABLE</b>` : ''}`;
 function miniCard(p, { mode = 'sim', self = false, rel = null, mi = 0, i = 0 } = {}) {
   const uv = p.verified === false, meta = mcMeta(p);
   const name = self ? `<div class="mc-name" title="${esc(pairTxt(p))}"><span class="n">${esc(pairTxt(p))}</span><span class="m">${meta}</span></div>`
@@ -8754,7 +8787,7 @@ function qRender() {
     inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); qBar(); return;
   }
   ul.innerHTML = Q.items.map((it, i) => `<li role="option" id="qo-${i}" class="qopt" data-act="q-pick" data-i="${i}" aria-selected="${i === Q.act}"><span class="qk">${it.k === 'pair' ? 'PAIR' : it.k === 'token' ? 'TOKEN' : 'POOL'}</span>`
-    + `<span class="qt">${it.k === 'pool' ? esc(it.label) : hiMatch(it.label, Q.q)}</span>${it.k === 'pool' ? aprMini(it.p) : aprBest(it.apr)}<span class="qm">${it.k === 'pool' ? `${feeTxt(it.p.feeTier)} · ${chainShort(it.p.chain)}` : `${it.n} pool${it.n === 1 ? '' : 's'}${it.vol > 0 ? ' · ' + usd(it.vol) + '/d' : ''}`}</span></li>`).join('')
+    + `<span class="qt">${it.k === 'pool' ? esc(it.label) : hiMatch(it.label, Q.q)}</span>${it.k === 'pool' ? aprMini(it.p) : aprBest(it.apr)}<span class="qm">${it.k === 'pool' ? `${feeLbl(it.p)} · ${chainShort(it.p.chain)}` : `${it.n} pool${it.n === 1 ? '' : 's'}${it.vol > 0 ? ' · ' + usd(it.vol) + '/d' : ''}`}</span></li>`).join('')
 ;
   ul.hidden = false; inp.setAttribute('aria-expanded', 'true');
   if (Q.act >= 0) { inp.setAttribute('aria-activedescendant', 'qo-' + Q.act); const o = $('#qo-' + Q.act); if (o) o.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
@@ -9453,7 +9486,7 @@ function gwSum(g, y) {
 // the window's ranking, as the best-find tabs read it: verified pools with a score, best first (net APR breaks a tie)
 function gwRank(wk) {
   const nt = (x) => { const w = W(x, wk); return w && isNum(w.net) ? w.net : -Infinity; };
-  return S.live.pools.filter((x) => x.verified !== false && gemOf(x, wk) != null && !hideStable(x)).sort((a, b) => (gemOf(b, wk) - gemOf(a, wk)) || (nt(b) - nt(a)));
+  return S.live.pools.filter((x) => x.verified !== false && gemOf(x, wk) != null && !hideStable(x) && pays(x, wk)).sort((a, b) => (gemOf(b, wk) - gemOf(a, wk)) || (nt(b) - nt(a))); // v0.9.1: pools that pay
 }
 // what each part read, in one plain sentence
 function gwReason(k, y, p) {
@@ -9561,7 +9594,7 @@ function gwVs(p, wk, g, y) {
   const dedOf = (q) => { const gq = W(q, wk) && W(q, wk).gem, c = gwParts(gq, null).map((x) => x.c); return gq && isNum(gq.total) && c.every(isNum) ? gq.total - sum(c) : null; };
   const A = first ? partsOf(first) : null, M = med ? partsOf(med) : null;
   const meDed = st === 'fail' ? null : dedOf(p), aDed = first ? dedOf(first) : null, mDed = med ? dedOf(med) : null;
-  const short = (q) => `${esc(pairTxt(q))} ${feeTxt(q.feeTier)}`;
+  const short = (q) => `${esc(pairTxt(q))} ${feeLbl(q)}`;
   const bar = (lab, v, mx, cls) => `<div class="gy-cb"><span>${lab}</span><span class="gy-tr"><i class="${cls}" style="width:${isNum(v) ? clamp((Math.max(0, v) / mx) * 100, 0, 100).toFixed(0) : 0}%"></i></span><span>${isNum(v) ? v : DASH}</span></div>`;
   const dtx = (v) => (isNum(v) ? (v < 0 ? MINUS + Math.abs(v) : '0') : DASH);
   const lA = isTop ? '#2' : '#1';
@@ -9591,13 +9624,13 @@ function gwVs(p, wk, g, y) {
     }
   }
   return `<div class="lbl">This pool vs ${isTop ? '#2' : '#1'} vs the median pool · ${WIN_LABEL[wk]}</div>${legend}<div class="gy-box gy-cmp" data-gyvs>${rows}</div><div class="gy-verdict${isTop ? ' ok' : ''}" data-verdict="vs">${vd}</div>`
-    + (me < 0 && st !== 'fail' && isNum(meT) ? `<p class="gy-note">This pool is not in the ranking in view (stablecoin pairs are off).</p>` : '');
+    + (me < 0 && st !== 'fail' && isNum(meT) ? `<p class="gy-note">${pays(p, wk) ? 'This pool is not in the ranking in view (stablecoin pairs are off).' : `This pool is not in the ranking: its net in the ${WIN_WORD[wk]} window is ${isNum(netW(p, wk)) ? pct(netW(p, wk)) : 'not read'}, so it is no find.`}</p>` : '');
 }
 function gwRender() {
   const p = poolById(GW.id), y = p ? gwOf(p, GW.wk) : null;
   if (!p || !y) { gwClose(); return; }
   const wk = GW.wk, g = W(p, wk).gem, st = gwState(p, g, y);
-  $('#gemwhy-h').textContent = `Why ${pairTxt(p)} ${feeTxt(p.feeTier)} · ${chainOf(p.chain).name}`;
+  $('#gemwhy-h').textContent = `Why ${pairTxt(p)} ${feeLbl(p)} · ${chainOf(p.chain).name}`;
   const tags = (Array.isArray(g.tags) ? g.tags : []).map((t) => ({ 'one-off': 'ONE-OFF', unconfirmed: 'UNCONFIRMED', unchecked: 'UNCHECKED' }[t])).filter(Boolean);
   const top = `<div class="gy-top"><span class="gy-score"><b data-gyscore>${st === 'fail' || !isNum(g.total) ? DASH : g.total}</b><span class="of">/100 · ${WIN_LABEL[wk]}</span>`
     + `<span class="gy-chip ${st === 'gem' || (st === 'oneoff' && g.total >= gemAt()) ? 'gem">GEM' : 'no">NOT A GEM'}</span>${PATTERN_TXT[p.pattern] ? `<span class="gy-chip p">${PATTERN_TXT[p.pattern]}</span>` : ''}${tags.map((t) => `<span class="gy-chip tg">${t}</span>`).join('')}</span>`
@@ -10144,6 +10177,10 @@ for (const k of Object.keys(GLOSS)) {
   const [t, txt] = GLOSS[k], i = txt.search(/[.!?](\s|$)/), one = i > 0 ? txt.slice(0, i + 1) : txt;
   XG[key] = { title: t, meaning: one, how: txt.slice(one.length).trim(), valueLine: (el) => xNum(el) };
 }
+// v0.9.1: a fee label's note (the split, dyn) and SPIKY's (the share, the net without the 3 days) on the card
+const xInTip = (el) => xTip(el) || (el && el.querySelector ? xTip(el.querySelector('[data-xt]')) : '');
+XG.fee.valueLine = (el) => xJoin(xNum(el), xInTip(el));
+XG.spiky.valueLine = (el) => xInTip(el);
 // XT: which elements explain what (a rule after another wins); the explainable words (data-act="term") explain themselves
 const XT = [
   ['#best .bignum', 'netApr'], ['.aprh .aprh-big', 'netApr'], ['.aprh-bar', 'netApr'], ['.aprh-cap', 'netApr'], ['.aprb', 'netApr'], ['.aprm', 'netApr'],
@@ -10167,6 +10204,7 @@ const XT = [
   ['.shw .sh th button[data-k="gem"]', 'gem'], ['.shw .sh th button[data-k="net"]', 'netApr'], ['.shw .sh th button[data-k="vol"]', 'volDay'], ['.shw .sh th button[data-k="tvl"]', 'tvlNow'], ['.shw .sh th button[data-k="feeApr"]', 'feeApr'],
   ['#all-tbl tbody td:nth-child(6)', 'volDay'], ['#all-tbl tbody td:nth-child(7)', 'tvlNow'], ['#all-tbl tbody td:nth-child(9)', 'feeApr'],
 ];
+XT.push(['.fz', 'fee'], ['.tag.spk', 'spiky']); // v0.9.1
 XT.push(['.hs-dv.ar-bk', 'arBacks'], ['.ar-ap', 'arBacks'], ['#ar-bkn', 'arBacks'], ['.ar-st', 'arch'], ['.ar-fh > .lbl', 'arFind'], ['.ar-q button', 'arFind']); // v0.8.3
 XT.push(...[['yield', 'gwyield'], ['thinness', 'gwthin'], ['flow', 'gwflow'], ['staying', 'gwstay']].map(([p, k]) => [`.gy-row[data-part="${p}"] .gy-ph > span`, k])); // the gem's why: each part's points
 // a native tooltip on an explained element (or inside one) moves to data-xt: the card shows it, never two tooltips at once
