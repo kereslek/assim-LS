@@ -137,12 +137,18 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
       cache.b.set(CH.id, new Map(X.bound));
       if (e) cache.p.set(id, { c: CH.id, t: NOW, d: new Map(e.d), s0: e.s0 ?? null });
       const missing = winDays.filter((d) => !e?.d?.has(d)).length;
-      const budget = makeBudget({ ms: 90e3, calls: 600 });
-      const st2 = await exactFeesChain({ chain: CH.id, pools: [{ id, v: t.v, dex: 'uniswap', fee: v4 ? null : key.fee, createdAt: null, seenAt, w: null }], cache, now: NOW, io: chainIoOf(CH, { budget, head: X.head }), budget, days: NDAYS, stopAfter: 8 });
-      const e2 = cache.p.get(id);
+      // passes of the live loop's size (lib/chains.mjs caps.exact), the tries carried from one to the next as sx u carries them
+      const passes = Number(process.env.APR_F2_PASSES) > 0 ? Number(process.env.APR_F2_PASSES) : 4, per = [];
       let both = 0, sumR = 0, sumI = 0, far = 0, oldest = null;
+      for (let k = 0; k < passes; k++) {
+        const budget = makeBudget({ ...(CH.caps?.exact || { ms: 60e3, calls: 600 }) });
+        const st2 = await exactFeesChain({ chain: CH.id, pools: [{ id, v: t.v, dex: 'uniswap', fee: v4 ? null : key.fee, createdAt: null, seenAt, w: null }], cache, now: NOW, io: chainIoOf(CH, { budget, head: X.head }), budget, days: NDAYS });
+        per.push(`+${st2.added} (${st2.long} past the cap, ${st2.unread} unread, ${budget.note()})`);
+      }
+      const e2 = cache.p.get(id);
       for (const d of winDays) { if (e?.d?.has(d)) continue; const v = e2?.d.get(d); if (!v) continue; oldest = oldest == null ? d : Math.min(oldest, d); const u = isNum(v[3]) && isNum(v[4]) ? usdAt(v[3], v[4]) : usdAt(0, v[0]); const ex = iUsd(d); if (isNum(u) && isNum(ex)) { both++; sumR += u; sumI += ex; if (ex > 0 && Math.abs(u / ex - 1) > 0.02) far++; } }
-      say(`F2 the reader on this pool's ${missing} missing window days: ${st2.added} read in ${st2.read} of ${st2.jobs} jobs (${st2.unread} unread${Object.keys(st2.why).length ? `: ${Object.entries(st2.why).map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}; ${st2.left} left${st2.stopped ? ` by ${st2.stopped}` : ''}${st2.long ? `, ${st2.long} past the job cap` : ''}); the oldest read ${oldest == null ? '—' : day(oldest)} (${oldest == null ? '—' : Math.round((TODAY - oldest) / DAY)} days back); reader ${usd(sumR)} vs this script ${usd(sumI)} on ${both} days (× ${r2(sumI > 0 ? sumR / sumI : null, 3)}), days off by > 2%: ${far}; ${budget.note()}`);
+      const got = winDays.filter((d) => !e?.d?.has(d) && e2?.d?.has(d)).length;
+      say(`F2 the reader on this pool's ${missing} missing window days, ${passes} passes of the loop's size: ${per.join(' · ')}; ${got} of ${missing} read; the oldest ${oldest == null ? '—' : day(oldest)}; reader ${usd(sumR)} vs this script ${usd(sumI)} on ${both} days (× ${r2(sumI > 0 ? sumR / sumI : null, 3)}), days off by > 2%: ${far}`);
     }
 
     // ---- F3 σ from the market's hours, and the windows recomputed ----

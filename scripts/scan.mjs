@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import { makeRpc, mapLimit, getJson as rawGetJson } from '../lib/rpc.mjs';
 import { makeMulticall } from '../lib/multicall.mjs';
 import { encodeCall } from '../lib/abi.mjs';
-import { ZERO, DYNAMIC_FEE, TOPICS, decodeModifyLiquidity, readV3Slot0, readV4Slot0, readUint, v4Slot0Call, poolPrice, extremeFee, PANCAKE_V3, UNISWAP_V3_SPACING, feeSettings } from '../lib/pools.mjs';
+import { ZERO, DYNAMIC_FEE, TOPICS, decodeModifyLiquidity, readV3Slot0, readV4Slot0, readUint, v4Slot0Call, poolPrice, extremeFee, PANCAKE_V3, UNISWAP_V3_SPACING, feeSettings, carryStale } from '../lib/pools.mjs';
 import { readMaps, wordsFor, feeGrowthCalls, readFeeGrowth } from '../lib/maps.mjs';
 import { sqrtX96ToSqrt, ticksForLog } from '../lib/v3math.mjs';
 import { hollowness, shapeTag, bandStats, depthHistogram, nearestWalls, depthProfile, depthFields } from '../lib/shape.mjs';
@@ -130,6 +130,8 @@ if (SEALED) {
 // The owner's watch list now (lib/watch.mjs; guests.json, private key): which of the pool list's watched pools stay watched.
 // null = not read (no lock, or it would not open): the pool list's own copy stands. Never printed: counts only.
 const watchNow = store ? readWatchList({ store }) : null;
+// each pool's size as the last pass knew it (live.json): choosePools' fallback for a size unread this pass (never 0)
+const lastSize = (() => { try { return new Map((store?.get('live.json')?.pools || []).map((x) => [x.id, x.tvlUsd ?? x.mapUsd ?? x.aggUsd ?? null])); } catch { return new Map(); } })();
 const B = (x) => (x == null ? null : BigInt(x));
 const nowSec = Math.floor(Date.now() / 1000);
 const tsCall = { target: MULTICALL3, data: encodeCall('getCurrentBlockTimestamp()') };
@@ -220,7 +222,7 @@ async function scanChain(CH, list) {
   const wc = choosePools([
     ...list.v3.map((p) => ({ ...p, v: 3, dex: p.dex ?? 'uniswap' })).map((p) => ({ ...p, tickSpacing: spacingOf(p) })).filter((p) => p.tickSpacing),
     ...list.v4.filter((p) => !extremeFee(p.fee)).map((p) => ({ ...p, v: 4, dex: 'uniswap' })),
-  ], { base: floors, watched: (p) => isWatched(p, ws), gone: (p) => ws.gone.has(p.t0) || ws.gone.has(p.t1),
+  ], { base: floors, watched: (p) => isWatched(p, ws), gone: (p) => ws.gone.has(p.t0) || ws.gone.has(p.t1), lastValue: (p) => lastSize.get(p.id) ?? null,
     maxWords: Math.round(CH.maxWords * WATCH_WORDS_SHARE), wordsOf: (p) => wordsFor(p.tickSpacing).length });
   const pick = wc.pick;
   let words = 0, skipped = 0, beyondTop = 0;
@@ -1107,6 +1109,11 @@ async function writeOutputs() {
       ...(p.watch ? { watch: 1 } : {}),
     });
   }
+  // a pool chosen this pass whose state or map came back unread keeps its last entry, marked stale, under 2 hours old
+  // (lib/pools.mjs carryStale): a missed read never makes a tracked pool vanish from the page
+  const carried = carryStale(out, { chosen: ctxs.flatMap((X) => (X.chosen || []).map((p) => p.id)), prev, now: passT });
+  out.push(...carried);
+  pub(`stale: ${carried.length} pools carried from the last pass (their state or map unread this pass)`);
   const gemOf = (x) => x.w[defaultWindow]?.gem?.total ?? -1;
   out.sort((a, b) => gemOf(b) - gemOf(a) || (b.tvlUsd ?? b.mapUsd ?? 0) - (a.tvlUsd ?? a.mapUsd ?? 0));
 

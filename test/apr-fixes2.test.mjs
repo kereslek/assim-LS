@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 import * as W from '../lib/windows.mjs';
 import * as X from '../lib/exactfees.mjs';
 import * as H from '../lib/history.mjs';
+import * as P from '../lib/pools.mjs';
+import * as WATCH from '../lib/watch.mjs';
 import { swapFees } from '../lib/swaps.mjs';
 import { HOUR, DAY, merge, emptySeries } from '../lib/snapshots.mjs';
 import { initLock } from '../lib/lock.mjs';
@@ -304,6 +306,45 @@ test('B: a 0-swap day reads as 0 from the pool\'s own state, with no log read; t
   assert.equal(held(cache, L), 13, 'the planted fault: the queue of empty and failing days holds every pass');
 });
 
+// the probe of 15 Dec 2026 (diag run 49387230587, F2): ETH/LCX v4's missing days read slower than the 25 s cap (6 of 7 cut),
+// so a fixed cap cut each of them at the same point every pass, and they never filled
+test('B: a day slower than the 25 s cap gets 60 s, then 120 s, on its later tries: 17 days that each take 35 s to read fill (planted fault: a fixed 25 s cap)', async () => {
+  const TODAY = Math.floor(NOW / DAY) * DAY, Q96 = 2n ** 96n, L = '0x' + 'dd'.repeat(32), F = '0x' + 'ee'.repeat(20), B = '0x' + 'ff'.repeat(20);
+  const bounds = new Map(Array.from({ length: 33 }, (_, k) => [TODAY - k * DAY, 2e6 - k * 7200]));
+  let T = 0; const clock = () => T;
+  // L: a few swaps a day, 7 chunks of 5 s each (35 s a day); F: a fresh light pool missing its newest 5 days, 1 s a day;
+  // B: a pool whose reads never come back (10 s a chunk, unread)
+  const io = { head: 2e6 + 5000, spb: 12, clock: null, blockTs: async () => null,
+    state: async (ps, b) => new Map(ps.map((x) => [x.id, { setting: 0, sqrtPriceX96: Q96 + BigInt(b), fg: [BigInt(b), 7n] }])),
+    logs: async (v, ids, a, z, o = {}) => {
+      const kind = ids.includes(B) ? 'b' : ids.includes(L) ? 'l' : 'f', n = kind === 'b' ? 100 : kind === 'l' ? 7 : 1;
+      for (let k = 0; k < n; k++) { if (o.budget && !o.budget.take()) return null; T += kind === 'f' ? 1e3 : kind === 'l' ? 5e3 : 10e3; }
+      return kind === 'b' ? null : [];
+    } };
+  const pools = [{ id: B, v: 3, dex: 'uniswap', fee: 3000, createdAt: null, w: 50 }, { id: F, v: 3, dex: 'uniswap', fee: 3000, createdAt: null, w: 20 }, { id: L, v: 4, dex: 'uniswap', fee: null, createdAt: null, w: 50 }];
+  const holds = (ks) => new Map(ks.map((k) => [TODAY - k * DAY, [0, 1]]));
+  const start = () => {
+    const c = X.emptyCache(); c.b.set('ethereum', new Map(bounds));
+    c.p.set(L, { c: 'ethereum', t: NOW, d: holds(Array.from({ length: 13 }, (_, i) => i + 1)), s0: null }); // missing 14..30 days back
+    c.p.set(F, { c: 'ethereum', t: NOW, d: holds(Array.from({ length: 25 }, (_, i) => i + 6)), s0: null });  // missing the newest 5
+    c.p.set(B, { c: 'ethereum', t: NOW, d: holds(Array.from({ length: 30 }, (_, i) => i + 1)), s0: null }); // missing none in the window...
+    c.p.get(B).d.delete(TODAY - 2 * DAY); // ...but one day it never reads
+    return c;
+  };
+  const pass = (cache, opts = {}) => { const budget = makeBudget({ ms: 60e3, clock }); return X.exactFeesChain({ chain: 'ethereum', pools, cache, now: NOW, io: { ...io, logs: (v, ids, a, z, o) => io.logs(v, ids, a, z, { budget: o?.budget ?? budget }) }, budget, days: 30, concurrency: 1, makeJobBudget: (o) => makeBudget({ ...o, clock }), ...opts }); };
+  const held = (c) => c.p.get(L).d.size;
+  let cache = start(), passes = 0;
+  while (held(cache) < 30 && passes < 30) { await pass(cache); passes++; }
+  assert.equal(held(cache), 30, `ETH/LCX-like: ${held(cache)} of 30 days after ${passes} passes`);
+  assert.ok(passes <= 20, `${passes} passes (one 60 s pass, one slot, a 35 s day each)`);
+  assert.equal(cache.p.get(F).d.size, 30, 'the fresh light days too');
+  assert.ok((cache.u.get(`${B}|${TODAY - 2 * DAY}`) ?? 0) >= X.EXACT.chronic, 'the day that never reads ends behind everything');
+  // planted fault: a fixed 25 s cap cuts every 35 s day at the same point, every pass
+  cache = start();
+  for (let k = 0; k < 30; k++) await pass(cache, { jobCaps: [25e3] });
+  assert.equal(held(cache), 13, 'the planted fault: none of the 17 slow days fills');
+});
+
 test('B: replayOf books each swap\'s LP fee (the protocol\'s part out), v4 donations and v3 flash loans at their blocks\' moments; anything it can\'t work out → null', () => {
   const t0 = Date.UTC(2026, 11, 14), timeOf = (b) => t0 + (b - 100) * 12e3;
   // v4: fee 10,990 pips with 1,000 to the protocol each way (protocolFee 1000 | 1000 << 12)
@@ -402,4 +443,50 @@ test('C: the scan reads the market\'s hourly prices and the 24 h replay into eve
   const w24 = live.pools.map((p) => p.w['24h']).filter((w) => w && w.feeSrc);
   assert.ok(w24.length && w24.every((w) => w.feeSrc.s >= 0.9), JSON.stringify(w24.map((w) => w.feeSrc)));
   assert.ok(fs.existsSync(path.join(dir, 'out', 'cache', 'history-1h.json')), 'the hourly prices are kept for the next pass');
+});
+
+// ---- D. a tracked pool never vanishes for a figure or a read missing -------------------------------------------------------
+test('D: a chosen pool whose state or map is unread keeps its last entry, marked stale, under 2 hours old (planted fault: dropped)', () => {
+  const t0 = Date.UTC(2026, 11, 14, 18, 9), prev = { t: t0, pools: [{ id: 'a', pair: 'A/B', w: { '30d': { net: -0.3 } } }, { id: 'b', pair: 'B/C' }, { id: 'c', pair: 'C/D', stale: t0 - 60 * 60e3 }, { id: 'd', pair: 'D/E', stale: t0 - 100 * 60e3 }] };
+  const out = [{ id: 'b', pair: 'B/C' }];
+  const got = P.carryStale(out, { chosen: ['a', 'b', 'c', 'd', 'e'], prev, now: t0 + 30 * 60e3 });
+  assert.deepEqual(got.map((x) => [x.id, x.stale]), [['a', t0], ['c', t0 - 60 * 60e3]], 'a: carried (its read 30 min old; a losing pool too); b: read this pass; c: carried again (90 min); d: 130 min, left out; e: never seen');
+  assert.equal(got[0].w['30d'].net, -0.3, 'its figures as they were');
+  assert.deepEqual(P.carryStale(out, { chosen: ['a'], prev, now: t0 + 3 * 3600e3 }), [], 'older than 2 hours: left out as before');
+  assert.deepEqual(P.carryStale(out, { chosen: [], prev, now: t0 + 60e3 }), [], 'not chosen this pass (left the list): not carried');
+  // planted fault: no carry (an age limit of 0, the code before) drops the pool the pass chose and could not read
+  assert.deepEqual(P.carryStale(out, { chosen: ['a'], prev, now: t0 + 30 * 60e3, maxAgeMs: 0 }), []);
+});
+
+test('D: the scan keeps a pool whose map read failed this pass, marked stale, and says how many in the public log (fake world; the code before drops it: the test fails on 23e94eb)', () => {
+  const DUMMY = 'apr fixes 2 stale test dummy passphrase, not a secret';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-scan-'));
+  initLock({ dir: path.join(dir, 'lock'), passphrase: DUMMY, iterations: 1000 });
+  const pass = (extra = {}) => spawnSync(process.execPath, [path.join(ROOT, 'tools', 'fakes', 'fake-scan.mjs')], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCK_PASSPHRASE: DUMMY, ...extra } });
+  const store = openStore({ lockDir: path.join(dir, 'lock'), outDir: path.join(dir, 'out', 'data'), env: { LOCK_PASSPHRASE: DUMMY } });
+  const ID = '0x' + 'a'.repeat(40);
+  assert.ok(pass().stdout.includes('PASS sealed outputs'));
+  const first = store.get('live.json');
+  assert.ok(first.pools.some((x) => x.id === ID && x.stale == null));
+  const r = pass({ FAKE_MAP_UNREAD: ID });
+  assert.ok(r.stdout.includes('PASS sealed outputs'), r.stdout + r.stderr);
+  const live = store.get('live.json'), x = live.pools.find((q) => q.id === ID);
+  assert.ok(x && x.stale === first.t && x.pair === first.pools.find((q) => q.id === ID).pair, 'still there, marked stale with its last read');
+  assert.ok(live.pools.filter((q) => q.id !== ID).every((q) => q.stale == null), 'the others read fresh');
+  assert.ok(r.stdout.split('\n').some((l) => /^stale: 1 pools carried/.test(l)), 'the public line counts it');
+});
+
+test('D: choosePools never takes a pool of unknown size as 0: it keeps its last known size, or with none is kept ahead of the cap (planted fault: unknown as 0)', () => {
+  const W8 = '0x' + '42'.repeat(20), TOKW = '0x' + '77'.repeat(20);
+  const ws = { pools: new Set(), tokens: new Set([TOKW]), gone: new Set() };
+  // 24 watched pools below the floors, of known size $20k..$43k, and one whose size this pass did not read
+  const known = Array.from({ length: 24 }, (_, i) => ({ v: 3, id: '0x' + (i + 1).toString(16).padStart(40, '0'), t0: TOKW, t1: W8, tvl: 20000 + 1000 * i }));
+  const unknown = { v: 4, id: '0x' + 'cd'.repeat(32), t0: '0x' + '0'.repeat(40), t1: TOKW, aggReserveUsd: null };
+  const floors = (p) => (p.v === 3 ? p.tvl >= 300000 : p.aggReserveUsd >= 100000);
+  const pick = (o = {}) => WATCH.choosePools([...known, unknown], { base: floors, watched: (p) => WATCH.isWatched(p, ws), ...o }).pick.map((p) => p.id);
+  assert.ok(pick().includes(unknown.id), 'no size known at all: kept (ahead of the cap), never the first cut');
+  assert.ok(pick({ lastValue: (p) => (p.id === unknown.id ? 49500 : null) }).includes(unknown.id), 'its size the last pass knew ($49.5K) keeps it');
+  assert.ok(!pick({ lastValue: (p) => (p.id === unknown.id ? 5000 : null) }).includes(unknown.id), 'a last size below all the others: cut by the cap as before');
+  // planted fault: unknown taken as 0 (the code before) cuts it first
+  assert.ok(!pick({ value: (p) => p.tvl ?? p.aggReserveUsd ?? 0 }).includes(unknown.id));
 });

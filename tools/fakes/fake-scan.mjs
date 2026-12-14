@@ -71,6 +71,7 @@ function answer(target, data, tag) {
   if (sel === S.s0) return W(sqrtX96(p, tag)) + W(p.tick) + W(0) + W(1) + W(1) + W(p.id === A('a') && process.env.FAULT !== 'protocol' ? 0x44 : 0) + W(1);
   if (sel === S.s4) return W(sqrtX96(p, tag)) + W(p.tick) + W(0) + W(p.fee);
   if (sel === S.liq || sel === S.l4) return W(p.L);
+  if ((sel === S.bm3 || sel === S.bm4) && process.env.FAKE_MAP_UNREAD === p.id) return null; // a pass whose read of this pool's map fails (tests)
   if (sel === S.bm3 || sel === S.bm4) { let bm = 0n; for (const k of p.net.keys()) { const c = k / p.ts, wi = Math.floor(c / 256); if (wi === arg()) bm |= 1n << BigInt(c - wi * 256); } return W(bm); }
   if (sel === S.t3 || sel === S.t4) { const n = p.net.get(arg()) || 0n; return W(n < 0n ? -n : n) + W(n) + (sel === S.t3 ? W(0).repeat(6) : ''); }
   return null;
