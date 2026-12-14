@@ -276,7 +276,8 @@ test('v0.9.1: the fee split, the 3 biggest days and the σ basis follow the cont
   assert.ok(withFee > 80 && old > 10 && spiky > 3, JSON.stringify({ withFee, old, spiky }));
   const by = (pair) => live.pools.find((p) => p.pair === pair);
   assert.equal(by('IXOR/WETH').protoFeePct, 0.1); assert.equal(by('GOYO/WETH').lpFeePct, 1); assert.ok(by('JASAX/WETH').dynamicFee);
-  assert.ok(by('IXPAX/USDC').w['24h'].top3Share > 0.5 && by('IXPAX/USDC').w['24h'].netEx3 < 0, 'planted: a spiky pool that loses without its 3 biggest days');
+  assert.ok(by('IXPAX/USDC').w['7d'].top3Share > 0.5 && by('IXPAX/USDC').w['30d'].top3Share > 0.5 && by('IXPAX/USDC').w['30d'].netEx3 < 0, 'planted: a spiky pool that loses without its 3 biggest days');
+  assert.ok(live.pools.every((p) => !p.w['24h'] || p.w['24h'].top3Share == null && p.w['24h'].netEx3 == null), 'docs/DATA.md: no 3 biggest days in a day');
   assert.ok(!('lpFeePct' in by('ORARX/USDC')) && by('BRISK/WETH').lpFeePct === null, 'an old-format pool, an unread protocol cut');
   const velna = live.pools.filter((p) => p.pair === 'VELNA/WETH' && p.w['24h'] && p.w['24h'].net < 0 && p.w['24h'].gem.total >= 55);
   assert.ok(velna.length >= 1, 'a losing pool with a high gem in the default window');

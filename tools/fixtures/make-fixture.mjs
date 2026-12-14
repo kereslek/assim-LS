@@ -434,13 +434,13 @@ function makeWindow(r, spec, pool, wk, opts) {
 // pool.lpFeePct and pool.protoFeePct (percent; null = not read): v3 splits its tier by lpKeeps, a v4 pool's protocol fee comes
 // on top of its LP fee. Per window: top3Share (0–1, the share of the window's fees from its 3 biggest days), netEx3 (net
 // APR without those days, the same units as net) and sigBasis ('1h' | '1d', what σ was measured on). No rng draw.
-// Planted: IXPAX/USDC spiky in every window (72% of its 24 h fees in its 3 biggest days, a loss without them); IXOR/WETH and
+// As docs/DATA.md has them: top3Share and netEx3 null in the 24h window (a day has no 3 biggest days) and with under 4 days.
+// Planted: IXPAX/USDC spiky in the 7d and 30d windows (66% of its fees in its 3 biggest days or more); IXOR/WETH and
 // GOYO/WETH v4 with a 0.1% protocol fee on top (0.3% + 0.1%, 1% + 0.1%); JASAX/WETH a dynamic fee; ORARX/USDC and about a
 // quarter of the other pools in the old format, with none of the fields (the page shows what it showed before). VELNA/WETH
 // already carries the high-gem pool with a loss: gem 59 and a negative net in the 24 h window (never a find).
-export const V091 = { spiky: 'IXPAX/USDC', proto: ['IXOR/WETH', 'GOYO/WETH'], dyn: 'JASAX/WETH', old: 'ORARX/USDC', loser: 'VELNA/WETH', unread: 'BRISK/WETH' }; // unread: its protocol cut not read (null)
-const V091_24H = { 'IXPAX/USDC': 0.72, 'NUMA/USDC': 0.31, 'PRAXO/USDC': 0.44, 'VELNA/WETH': 0.58, 'XAIX/WETH': 0.38, 'SELT/USDC': 0.29, 'IXOR/WETH': 0.35 };
-export const v091Old = (p) => p.pair === V091.old || (!Object.values(V091).flat().includes(p.pair) && !(p.pair in V091_24H) && parseInt(String(p.id).slice(2, 6), 16) % 4 === 0);
+export const V091 = { spiky: 'IXPAX/USDC', proto: ['IXOR/WETH', 'GOYO/WETH'], dyn: 'JASAX/WETH', old: 'ORARX/USDC', loser: 'VELNA/WETH', unread: 'BRISK/WETH', keep: ['NUMA/USDC', 'PRAXO/USDC', 'XAIX/WETH', 'SELT/USDC', 'KOVA/WETH', 'MIRRA/USDC'] }; // keep: never old-format // unread: its protocol cut not read (null)
+export const v091Old = (p) => p.pair === V091.old || (!Object.values(V091).flat().includes(p.pair) && parseInt(String(p.id).slice(2, 6), 16) % 4 === 0);
 function addV091(pools) {
   for (const p of pools) {
     if (v091Old(p)) continue;
@@ -454,8 +454,7 @@ function addV091(pools) {
       if (!w) continue;
       w.sigBasis = isNum(w.sigma) ? (p.v === 3 ? '1h' : '1d') : null;
       let s = null;
-      if (wk === '24h') s = V091_24H[p.pair] ?? null; // a day has no 3 biggest days: only the planted pools carry one
-      else {
+      if (wk !== '24h') { // a day has no 3 biggest days
         const n = Math.round(w.days), v = daily.slice(-n).map((d) => (isNum(d.feesPer1k) ? d.feesPer1k : 0)), tot = v.reduce((a, x) => a + x, 0);
         if (n >= 4 && tot > 0) s = v.slice().sort((a, b) => b - a).slice(0, 3).reduce((a, x) => a + x, 0) / tot;
         if (p.pair === V091.spiky) s = Math.max(s ?? 0, 0.66);

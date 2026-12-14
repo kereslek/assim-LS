@@ -9074,7 +9074,7 @@ async function testNextBest(browser) {
   const spk = by('IXPAX/USDC'), ixor = by('IXOR/WETH'), goyo = by('GOYO/WETH'), jas = by('JASAX/WETH'), old = by('ORARX/USDC'), v3s = P.find((q) => q.v === 3 && q.protoFeePct > 0), brisk = by('BRISK/WETH'), numa4 = by('NUMA/USDC', (q) => q.v === 4);
   const m24 = nbModel('24h'), loser = P.find((q) => q.pair === 'VELNA/WETH' && !nbPays(q, '24h') && nbGem(q, '24h') >= Math.min(...m24.next.map((x) => nbGem(x, '24h'))));
   ok('nextbest: the fixtures hold a losing pool with a high gem, a spiky pool, a v4 pool with a 0.1% protocol fee, a dynamic fee, old-format pools',
-    !!loser && !!spk && spk.w['24h'].top3Share > 0.5 && Number.isFinite(spk.w['24h'].netEx3) && ixor && ixor.v === 4 && ixor.protoFeePct === 0.1 && goyo && goyo.lpFeePct === 1 && jas && jas.dynamicFee
+    !!loser && !!spk && spk.w['7d'].top3Share > 0.5 && Number.isFinite(spk.w['7d'].netEx3) && spk.w['24h'].top3Share === null && ixor && ixor.v === 4 && ixor.protoFeePct === 0.1 && goyo && goyo.lpFeePct === 1 && jas && jas.dynamicFee
       && old && !('lpFeePct' in old) && !('top3Share' in old.w['24h']) && v3s && brisk && brisk.lpFeePct === null && numa4 && numa4.protoFeePct === 0,
     JSON.stringify({ loser: !!loser, spk: !!spk, ixor: ixor && ixor.protoFeePct, jas: jas && jas.dynamicFee, old: old && Object.keys(old).includes('lpFeePct') }));
   if (!loser || !spk || !ixor || !goyo || !jas || !old || !v3s || !brisk || !numa4) return;
@@ -9098,20 +9098,24 @@ async function testNextBest(browser) {
       ok(`nextbest ${tag} ${wk}: each row's fee label is the whole fee a swap pays (old data: the tier)`, a.rows.every((r) => r.meta.startsWith(nbFee(P.find((q) => q.id === r.id)))), JSON.stringify(a.rows.map((r) => r.meta.slice(0, 18))));
     }
     await setWin(p, '24h');
-    const a = await p.evaluate(NB_READ);
+    let a = await p.evaluate(NB_READ);
     ok(`nextbest ${tag}: the losing pool with a gem of ${nbGem(loser, '24h')} is in no list (Next best, the tabs)`, !a.rows.some((r) => r.id === loser.id) && !a.tabs.includes(loser.id), JSON.stringify({ rows: a.rows.length }));
-    ok(`nextbest ${tag}: ${spk.pair} is flagged SPIKY in the 24 h window`, a.rows.some((r) => r.id === spk.id && r.spk && r.spk.includes('72%')), JSON.stringify(a.rows.find((r) => r.id === spk.id)));
+    ok(`nextbest ${tag}: no SPIKY in the 24 h window (a day has no 3 biggest days: top3Share null there)`, a.rows.every((r) => r.spk == null), JSON.stringify(a.rows.map((r) => r.spk)));
+    await setWin(p, '7d');
+    a = await p.evaluate(NB_READ);
+    const s7 = spk.w['7d'], spTxt = `${nbPct(s7.top3Share, 0)} of the fees came from the 3 biggest days · net without them ${nbPct(s7.netEx3)}`;
+    ok(`nextbest ${tag}: ${spk.pair} is flagged SPIKY in the 7 d window`, a.rows.some((r) => r.id === spk.id && r.spk && r.spk.includes(spTxt)), JSON.stringify(a.rows.find((r) => r.id === spk.id)));
     // the card on a hold (or a hover): SPIKY's note in it
     const card = await p.evaluate(async (id) => { const s = [...document.querySelectorAll('#next .nb-row')].find((r) => r.dataset.id === id)?.querySelector('.tag.spk'); if (!s || !window.__lpsHooks.hxShow) return null; window.__lpsHooks.hxShow(s); await new Promise((r) => setTimeout(r, 120)); return { k: s.dataset.x, t: document.querySelector('#hx-t').textContent, v: document.querySelector('#hx-v').textContent }; }, spk.id);
     await p.keyboard.press('Escape'); await sleep(150);
-    ok(`nextbest ${tag}: holding SPIKY opens its card: what it means, and this pool's share and net without the 3 days`, card && card.k === 'spiky' && card.t === 'Spiky' && /72% of the fees came from the 3 biggest days · net without them −22%/.test(card.v), JSON.stringify(card));
+    ok(`nextbest ${tag}: holding SPIKY opens its card: what it means, and this pool's share and net without the 3 days`, card && card.k === 'spiky' && card.t === 'Spiky' && card.v.includes(spTxt), JSON.stringify(card));
     if (tag === 'laptop') {
       await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); document.querySelector('#next').scrollIntoView({ block: 'center' }); }); await sleep(200);
       const s = await p.$(`#next .nb-row[data-id="${spk.id}"] .tag.spk`);
       if (s) { await s.hover(); await sleep(1000); }
       const hv = await p.evaluate(() => ({ open: !document.querySelector('#hx').hidden, v: document.querySelector('#hx-v').textContent }));
       await p.mouse.move(2, 2); await sleep(300);
-      ok('nextbest laptop: a hover on SPIKY shows the same card', hv.open && /72%/.test(hv.v), JSON.stringify(hv));
+      ok('nextbest laptop: a hover on SPIKY shows the same card', hv.open && hv.v.includes(spTxt), JSON.stringify(hv));
     }
     // fee labels: All pools' rows, the panel header and the pool facts
     const want = [[ixor, '0.40%', '0.3% LPs + 0.1% protocol'], [goyo, '1.10%', '1% LPs + 0.1% protocol'], [v3s, nbFee(v3s), nbSplit(v3s)], [jas, nbFee(jas), null], [old, (old.feeTier * 100).toFixed(2) + '%', null], [brisk, (brisk.feeTier * 100).toFixed(2) + '%', null], [numa4, '0.30%', null]];
@@ -9127,11 +9131,12 @@ async function testNextBest(browser) {
     await p.keyboard.press('Escape'); await sleep(150);
     ok(`feelabel ${tag}: holding a fee label with a note opens the fee card with its split`, fc == null || (fc.k === 'fee' && fc.t === 'Fee tier' && /LPs \+ [\d.]+% protocol|dynamic/.test(fc.v)), JSON.stringify(fc));
     // the panel's line: without the 3 biggest days, the σ basis; old data: none
-    const ex = {};
-    for (const [k, q] of [['spk', spk], ['ixor', ixor], ['goyo', goyo], ['old', old]]) ex[k] = (await nbPanel(p, q.id)).ex3;
-    const w = spk.w['24h'];
-    ok(`panel ${tag}: by "At $1,000", one line: "Without its 3 biggest days: net ${nbPct(w.netEx3)} · swings measured hourly"`, ex.spk === `Without its 3 biggest days: net ${nbPct(w.netEx3)} · swings measured hourly`, ex.spk);
-    ok(`panel ${tag}: a v4 pool's swings read daily, without the days' part where netEx3 is missing; old data has no line`, ex.ixor === `Without its 3 biggest days: net ${nbPct(ixor.w['24h'].netEx3)} · swings measured daily` && ex.goyo === 'Swings measured daily' && ex.old === null, JSON.stringify(ex));
+    const ex = {}, ex24 = {};
+    for (const [k, q] of [['spk', spk], ['ixor', ixor], ['old', old]]) ex[k] = (await nbPanel(p, q.id)).ex3; // the 7-day window
+    await setWin(p, '24h');
+    for (const [k, q] of [['spk', spk], ['ixor', ixor], ['old', old]]) ex24[k] = (await nbPanel(p, q.id)).ex3;
+    ok(`panel ${tag}: by "At $1,000", one line: "Without its 3 biggest days: net ${nbPct(s7.netEx3)} · swings measured hourly" (7D)`, ex.spk === `Without its 3 biggest days: net ${nbPct(s7.netEx3)} · swings measured hourly`, ex.spk);
+    ok(`panel ${tag}: a v4 pool's swings read daily; in the 24 h window (no netEx3) the line says the σ basis alone; old data has no line`, ex.ixor === `Without its 3 biggest days: net ${nbPct(ixor.w['7d'].netEx3)} · swings measured daily` && ex24.spk === 'Swings measured hourly' && ex24.ixor === 'Swings measured daily' && ex.old === null && ex24.old === null, JSON.stringify({ ex, ex24 }));
     ok(`nextbest ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
     if (SHOTS) await snap(p, `nextbest-${tag}`);
     await t.ctx.close();
