@@ -197,13 +197,20 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
   flowDaily: [[<UTC day ms>, <retailShare|null>, <lpFeesUsd|null>, <routing|null>]],   // up to 30 days, carried pass to
                                 // pass; the 7d and 30d windows' retailShare and routing read it
   checks: [{ id: "<id>", label: "<short>", ok: true|false|null }],   // the per-pool checklist, e.g. "12/12 checks pass"
+       // window-vs-replay (a data check: false blocks the gem): the 24h window's LP fees from the counters alone ÷ the day's
+       //   swap replay within 10%; from 15 Dec 2026, a larger gap passes when the swaps reproduce the pool's own fee counters
+       //   along their price path (fee-identity true: the counters' growth is right, their one liquidity figure an interval is
+       //   what is off) and the replay is whole (the windows count it in the counters' place: Window lpFeesUsd); else false as
+       //   before (lib/windows.mjs replayCheck). The public line `window vs replay` still counts the counters' own ratio
   gemFirstAt: <ms|null>,        // first pass where the default window's gem reached gemAt ("new since you last looked")
   daily: [{ t, feesPer1k, net, src }],   // up to 30 days: USD a day for $1,000 at the price after dilution at the ticket,
                                     // and net of LVR and re-range costs (the record the default window's yield reads: for the
                                     // 24h window the 7d window's, its dilution and costs); the latest entry is the last
                                     // 24 hours. src: 's' = the settled UTC day's own swaps (lib/exactfees.mjs, the exact fees
                                     // history.json shows; t = the next day's 00:00), 'x' = the fee counters over the daily
-                                    // rows (or, for the last entry, the hourly ones). From 14 Dec 2026; older data has no src
+                                    // rows (or, for the last entry, the hourly ones). From 14 Dec 2026; older data has no src.
+                                    // From 15 Dec 2026 the last entry is the day's swap replay ('s') when it covers 20 of
+                                    // the last 24 hours (Window lpFeesUsd), else the hourly counters ('x')
   pattern: "steady"|"bursty"|"emerging"|"fading"|"mixed"|null,
   burst: { maxDay, medianDay, burstDays, oneTrader: <share of the biggest day's fees from its largest tx|null> },
   watch?: 1                     // on the owner's watch list ("Watch list" below). Owner-only: with key slots it moves to
@@ -224,16 +231,32 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
        //   were read for in place of the counters over it (the APR audit of 14 Dec 2026: the counters misread a day the
        //   active liquidity jumped, ETH/LCX v4 13-20% low). A day held only as a token1 total (read before 11 Dec 2026) counts
        //   only when the pool's own price that day was within 10% of the market (lib/exactfees.mjs windowDays); a day not read
-       //   is the counters', never 0. traders = the window's distinct transactions (24h only), as before
-  feeSrc: { s: <days from the swaps>, x: <days from the counters> }|null,   // how lpFeesUsd was made (null with no fees)
-  sigma: <daily volatility>, sigBasis: "1h"|"1d"|null, range: <half-width r, log>, rerangeDays: <n|null>,
-       // sigma (from 14 Dec 2026): hourly log returns of the pool's own price in every window (the hourly snapshot rows
-       //   inside it: the 14 days the hourly tier keeps, so the 30d window's σ reads its last 14 days), σ² = Σ r² / Σ Δt in
-       //   days; an hour counts only when the pool's price was within 10% of the market's at that moment (the token prices'
-       //   history; log-linear between its points; an hour with no market price near enough counts), else it is left out
-       //   and the next return bridges it. Too few hourly returns (under 12, or spanning under half of the window's covered
-       //   days or 14 days, the shorter): the daily closes, gated the same way. sigBasis says which ('1h' | '1d'; null: no
-       //   σ). Before: the 30d window read daily closes and missed the intraday swings whose fees it still counted
+       //   is the counters', never 0. From 15 Dec 2026 (the APR audit's follow-up) the last 24 hours' swap replay (the scan's
+       //   own read of the day's swaps, each swap's LP fee less the protocol's part, v3 flash and v4 donation fees to the LPs,
+       //   at its block's moment: lib/exactfees.mjs replayOf, Window pool.replay) stands in for the counters from the window's
+       //   last exact day's end (or the replay's start, the later) to now: the 24h window is the replay almost whole, the 7d
+       //   and 30d windows count it for today so far. ETH/LCX v4's price sits at one LP's range edge and crosses it within
+       //   the hour, so the counters read its 24 hours 35% low even from the hourly rows. A replay that does not end at this
+       //   state (within an hour), or that the scan could not read whole (a fee or a moment it can't work out), is absent:
+       //   the counters stand. traders = the window's distinct transactions (24h only), as before
+  feeSrc: { s: <days from the swaps>, x: <days from the counters> }|null,   // how lpFeesUsd was made (null with no fees);
+       //   s counts the exact days and the replay's stretch (in days, 2 decimals), x the rest
+  sigma: <daily volatility>, sigBasis: "1h"|"1h-pool"|"1d"|null, range: <half-width r, log>, rerangeDays: <n|null>,
+       // sigma (from 15 Dec 2026, the APR audit's follow-up): hourly log returns of the MARKET's price first: the two tokens'
+       //   hourly USD prices from DefiLlama's chart at period=1h (an aggregator's price; lib/history.mjs hourlyHistory, kept
+       //   in out/cache/history-1h.json, each token read on from its last hour every 2 hours), token1 per token0 at token0's
+       //   points (lib/history.mjs hourlyPath); each return between two market points at most 3 hours apart, over the
+       //   window's whole span (the 30d window its 30 days). Why: a thin, high-fee pool's own price bounces inside the
+       //   arbitrage band (± its fee) every hour and comes back; its own hourly returns read that bounce as risk (ETH/LCX v4
+       //   7.9% a day against 4.6% from the daily closes; LCX/WETH v3 8.1% vs 5.1%), and LVR is about the external price.
+       //   A stretch the market leaves (no point for over 3 hours, or after its last point) is filled from the pool's own
+       //   hourly rows inside it (the 14 days the hourly tier keeps), an hour counting only when the pool's price was within
+       //   10% of the market's at that moment (an hour with no market price near enough counts; an off-market hour is left
+       //   out and the next return bridges it); a pool return that overlaps a market return is never counted twice.
+       //   σ² = Σ r² / Σ Δt in days over both. Too few hourly returns (under 12, or spanning under half of the window's
+       //   covered days or 14 days, the shorter): the pool's daily closes, gated the same way. sigBasis: '1h' = hourly, the
+       //   market's hours carrying at least half of the days; '1h-pool' = hourly, the pool's own hours carrying more (no
+       //   market hours for its tokens, as every pool before 15 Dec 2026's '1h'); '1d' = daily closes; null: no σ
   inRangeUsd: <value already inside ±r: the "V" in fee APR = 365·F/(V+S); shown as ROOM>,
   feeApr, lvr, swapCost, gas, net, edge,               // annualised fractions at the ticket; edge = feeApr ÷ lvr
        // swapCost = re-ranges a year × ½ × (the pool's routeTier + 0.05% impact): the pair's cheapest liquid pool, else the

@@ -1,0 +1,280 @@
+// The APR audit's follow-up (15 Dec 2026), on made-up pools (MOCKUP · MADE-UP NUMBERS) from a small simulator: a market price
+// walks, the pool's own price follows it inside the arbitrage band (± the fee) and retail trades bounce it around in there;
+// passes snapshot the pool's state, and the swap list is the independent answer.
+//   A  σ from the MARKET's hourly prices first ('1h'), the pool's own gated hours only where the market has none ('1h-pool'),
+//      the daily closes when the hours are too few ('1d'): a thin 1% pool's own hours read the band's bounce as risk
+//   B  the last 24 hours' swap replay counts after the window's last exact day: a pool whose price crosses a large range's
+//      edge within the hour reads 30% low on the counters (one liquidity figure an interval) even from hourly rows; the
+//      window-vs-replay check is explained by the fee identity instead of blocking the gem
+//   C  the market's hourly prices: DefiLlama's chart at period=1h (the host the daily history reads), in chunks, kept and
+//      read on from the last hour held; the scan feeds them and the replay to the windows
+// Every test fails on 23e94eb (the code before; namespace imports, so a function the old code lacks fails its own test only),
+// and each runs a planted fault.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import * as W from '../lib/windows.mjs';
+import * as X from '../lib/exactfees.mjs';
+import * as H from '../lib/history.mjs';
+import { swapFees } from '../lib/swaps.mjs';
+import { HOUR, DAY, merge, emptySeries } from '../lib/snapshots.mjs';
+import { initLock } from '../lib/lock.mjs';
+import { openStore } from '../lib/store.mjs';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const NOW = Date.UTC(2026, 11, 14, 18, 40);
+const D0 = 18, D1 = 6, USD0 = 2.5, USD1 = 1;           // token0 18 decimals at $2.50, token1 6 decimals at $1
+const POOL = { feeTier: 0.01, lpKeeps: 1, d0: D0, d1: D1, usd0: USD0, usd1: USD1, tvlUsd: 5e5, gasUsd: 0.06 };
+const CONFIG = { ticket: 1000, holdDays: { ethereum: 14 }, toxicMarkout: 0.6, minPairAgeDays: 180, windows: ['24h', '7d', '30d'] };
+const FLOW = { '24h': { swaps: 72, traders: 72, markout: 0.2, traders7d: 150, tradersDays: 7 }, '7d': { gemFlow: { markoutToFee: 0.2, traders7d: 150, tradersDays: 7 } }, '30d': { gemFlow: { markoutToFee: 0.2, traders7d: 150, tradersDays: 7 } } };
+const sqrtX96 = (p) => BigInt(Math.round(Math.sqrt(p * 10 ** (D1 - D0)) * 2 ** 96));
+const tickOf = (p) => Math.floor(Math.log(p * 10 ** (D1 - D0)) / Math.log(1.0001));
+const usdRaw = (a, side) => (Number(a) / 10 ** (side === 0 ? D0 : D1)) * (side === 0 ? USD0 : USD1);
+const near = (a, b, rel) => Number.isFinite(a) && Number.isFinite(b) && (a === b || Math.abs(a / b - 1) <= rel);
+function mulberry32(a) {
+  return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const gauss = (rnd) => { const u = Math.max(1e-12, rnd()), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+
+// ---- the simulator --------------------------------------------------------------------------------------------------------
+// 5-minute steps over `days`: the market's log price walks at sigmaDay; the pool's log price stays within ±band of it (the
+// arbitrage band) and a retail trade every 20 minutes pushes it by ±bounce inside the band. A pass every passMin minutes at
+// offsetMin past snapshots the pool (price, liquidity at the price, fee counters); the market's hourly points sit 1 minute
+// past each hour. Swaps: one every 5 minutes, usd(t) each, alternating sides, a 1% fee the LPs keep whole, booked against
+// the liquidity at the price then (L(t)). The exact days and the replay come from the swap list itself.
+function sim({ days = 32, sigmaDay = 0.04, band = 0.01, bounce = 0.006, seed = 7, passMin = 30, offsetMin = 5, usd = () => 400, L = () => 10n ** 18n } = {}) {
+  const rnd = mulberry32(seed), from = NOW - days * DAY, n = days * 288, step = sigmaDay / Math.sqrt(288);
+  let m = 0, p = 0, side = 0;
+  const fg = [5n << 128n, 9n << 128n], rows = [], swaps = [], market = [];
+  for (let i = 0; i <= n; i++) {
+    const t = from + i * 300e3;
+    if (i > 0) m += step * gauss(rnd);
+    if (i % 4 === 0) p += (rnd() < 0.5 ? -1 : 1) * bounce; // a retail trade
+    p = Math.min(m + band, Math.max(m - band, p)); // arbitrage keeps the pool inside the band
+    if (t >= NOW) break;
+    const px = 2.5 * Math.exp(p);
+    // a pass, then the swap of this step
+    const mm = Math.round((t % HOUR) / 60e3);
+    if ((mm - offsetMin + 60) % passMin === 0) rows.push({ t, block: 20_000_000 + i * 25, sqrtPriceX96: sqrtX96(px), tick: tickOf(px), L: L(t), fg0: fg[0], fg1: fg[1], parked: 0.3 });
+    if (mm === 0) market.push({ t: t + 60e3, px: 2.5 * Math.exp(m) });
+    side ^= 1;
+    const tt = t + 150e3, dd = side === 0 ? D0 : D1, uu = side === 0 ? USD0 : USD1;
+    const amountIn = BigInt(Math.round((usd(tt) / uu) * 10 ** Math.min(dd, 15))) * 10n ** BigInt(Math.max(0, dd - 15));
+    const lp = (amountIn * 10000n) / 1000000n;
+    fg[side] = BigInt.asUintN(256, fg[side] + (lp << 128n) / L(tt));
+    swaps.push({ t: tt, side, lp, block: 20_000_000 + i * 25 + 12 });
+  }
+  rows.push({ t: NOW, block: 20_000_000 + n * 25, sqrtPriceX96: sqrtX96(2.5 * Math.exp(p)), tick: tickOf(2.5 * Math.exp(p)), L: L(NOW), fg0: fg[0], fg1: fg[1], parked: 0.3 });
+  const exact = new Map();
+  for (const s of swaps) { const d = Math.floor(s.t / DAY) * DAY; if (d + DAY > NOW) continue; const a = exact.get(d) || [0, 0]; a[s.side] += Number(s.lp); exact.set(d, a); }
+  const replay = { from: NOW - DAY, to: NOW, swaps: swaps.filter((s) => s.t >= NOW - DAY && s.t <= NOW).map((s) => ({ t: s.t, raw: s.side === 0 ? [Number(s.lp), 0] : [0, Number(s.lp)] })) };
+  return { rows, cur: rows.at(-1), swaps, exact, replay, market, series: merge(emptySeries(), rows, { now: NOW }) };
+}
+const truth = (swaps, from, to) => swaps.filter((s) => s.t > from && s.t <= to).reduce((a, s) => a + usdRaw(s.lp, s.side), 0);
+const realized = (market, from, to) => { const m = market.filter((x) => x.t >= from && x.t <= to); let s2 = 0, dt = 0; for (let i = 1; i < m.length; i++) { const r = Math.log(m[i].px / m[i - 1].px); s2 += r * r; dt += (m[i].t - m[i - 1].t) / DAY; } return Math.sqrt(s2 / dt); };
+const run = (s, w, { pool = {}, series = s.series, cur = s.cur, parts } = {}) =>
+  W.windowMetrics({ window: w, series, cur, pool: { ...POOL, flow: FLOW, ...pool }, config: CONFIG, chain: 'ethereum' }, parts ? { parts: { ...W.PARTS, ...parts } } : undefined);
+
+// ---- A. σ from the market's hours -------------------------------------------------------------------------------------------
+test('A: σ reads the market\'s hourly prices first (sigBasis 1h): a thin 1% pool\'s band bounce, 1.4× in its own hours, is no price risk (planted fault: the market\'s hours ignored)', () => {
+  const s = sim({ sigmaDay: 0.04, seed: 11, bounce: 0.01 });
+  const ws = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, market: s.market, marketH: s.market }, config: CONFIG, chain: 'ethereum' });
+  const own = W.allWindows({ series: s.series, cur: s.cur, pool: { ...POOL, flow: FLOW, market: s.market }, config: CONFIG, chain: 'ethereum' });
+  const truth30 = realized(s.market, NOW - 30 * DAY, NOW);
+  // the precondition: the pool's own hours (the code before) read the bounce, the daily closes much less of it
+  assert.equal(own['30d'].sigBasis, '1h-pool');
+  assert.ok(own['30d'].sigma > 1.25 * truth30, `the pool's own hours ${own['30d'].sigma} vs the market's ${truth30}`);
+  for (const k of ['24h', '7d', '30d']) assert.equal(ws[k].sigBasis, '1h', k);
+  assert.ok(near(ws['30d'].sigma, truth30, 0.03), `30d σ ${ws['30d'].sigma} vs the market's own ${truth30}`);
+  assert.ok(near(ws['7d'].sigma, realized(s.market, NOW - 7 * DAY, NOW), 0.03));
+  assert.ok(near(ws['30d'].sigma, 0.04, 0.15), 'the walk\'s own σ');
+  // LVR ∝ σ²: the cost falls with σ, the fees do not move
+  assert.ok(ws['30d'].lvr < 0.8 * own['30d'].lvr && ws['30d'].net > own['30d'].net && ws['30d'].lpFeesUsd === own['30d'].lpFeesUsd);
+  // planted fault: the market's hours ignored reads the pool's own bounce again
+  const faulty = run(s, '30d', { pool: { market: s.market, marketH: s.market }, parts: { marketHours: () => [] } });
+  assert.ok(faulty.sigma > 1.25 * truth30 && faulty.sigBasis === '1h-pool');
+});
+
+test('A: an hour the market lacks is filled from the pool\'s own gated hours, never counted twice; the pool\'s hours carrying most → 1h-pool; too few hours → the daily closes (planted fault: no market return kept)', () => {
+  const s = sim({ sigmaDay: 0.03, seed: 23, days: 12 });
+  const from = NOW - 10 * DAY, gap = [NOW - 6 * DAY, NOW - 3 * DAY], rows = s.rows.filter((r) => r.t >= from); // the window's rows
+  const holed = s.market.filter((x) => !(x.t > gap[0] && x.t < gap[1]));
+  const keep = () => true;
+  const a = W.sigmaHours({ market: holed, rows, keep, from, to: NOW });
+  assert.equal(a.basis, '1h');
+  assert.ok(Math.abs(a.marketDays - 7) < 0.1 && Math.abs(a.poolDays - 3) < 0.1, JSON.stringify(a));
+  assert.ok(Math.abs(a.days - (a.marketDays + a.poolDays)) < 1e-9 && a.days <= 10 + 1e-9, 'every moment once');
+  // a market that covers everything leaves the pool's rows out (no return counted twice), but for the minutes after its last
+  // point (18:01 here; the pool's 18:05, 18:35 and now)
+  const full = W.sigmaHours({ market: s.market, rows, keep, from, to: NOW });
+  assert.ok(full.poolDays < HOUR / DAY && full.basis === '1h' && Math.abs(full.days - 10) < 0.05, JSON.stringify(full));
+  // the market for 3 of the 10 days: the pool's hours carry most
+  const short = s.market.filter((x) => x.t >= NOW - 3 * DAY);
+  assert.equal(W.sigmaHours({ market: short, rows, keep, from, to: NOW }).basis, '1h-pool');
+  // an off-market pool row inside the gap is left out and bridged (its neighbours' return spans both hours)
+  const off = rows.find((r) => r.t > gap[0] + DAY && r.t < gap[1] - DAY);
+  const gated = W.sigmaHours({ market: holed, rows, keep: (r) => r !== off, from, to: NOW });
+  assert.ok(Math.abs(gated.poolDays - a.poolDays) < 1e-9 && gated.n === a.n - 1, 'one return fewer, the same days');
+  // too few: under 12 returns → null; in a window, the daily closes ('1d')
+  assert.equal(W.sigmaHours({ market: s.market.slice(-6), rows: [], keep, from, to: NOW }), null);
+  const thin = { h: s.series.h.filter((r) => r.t >= NOW - 3 * HOUR), d: s.series.d };
+  const w = run(s, '30d', { series: thin, pool: { market: s.market, marketH: s.market.slice(-3) } });
+  assert.ok(w.sigBasis === '1d' && w.sigma > 0, JSON.stringify(w && [w.sigBasis, w.sigma]));
+  // planted fault: market returns never kept (a gap limit of 0) → the pool's hours carry it all
+  assert.equal(W.sigmaHours({ market: s.market, rows, keep, from, to: NOW, mktGapMs: 0 }).basis, '1h-pool');
+});
+
+// ---- B. the 24 h swap replay -----------------------------------------------------------------------------------------------
+// over the last two days the price crosses into a large LP's range 20 to 40 minutes past every hour (ten times the liquidity
+// there); every pass, at 5 past, sees only the thin side, so the counters book those 20 minutes' fees at a tenth. Before
+// that the liquidity is steady (the counters are right there, so a window's head before its first exact day is too).
+const crossFrom = (t0) => (t) => { const mm = (t % HOUR) / 60e3; return t >= t0 && mm >= 20 && mm < 40 ? 10n ** 19n : 10n ** 18n; };
+test('B: the 24 h window counts the swap replay where the counters read 30% low from the hourly rows; the 7d and 30d windows after their last exact day (planted fault: the replay ignored)', () => {
+  const s = sim({ L: crossFrom(NOW - 2 * DAY), passMin: 60, bounce: 0, sigmaDay: 0.01, seed: 3 });
+  const plain = run(s, '24h', { pool: { exact: s.exact } }), rep = run(s, '24h', { pool: { exact: s.exact, replay: s.replay } });
+  const tr24 = truth(s.swaps, NOW - rep.days * DAY, NOW);
+  assert.ok(plain.lpFeesUsd < 0.8 * tr24, `precondition: the counters alone read ${(plain.lpFeesUsd / tr24).toFixed(3)}`);
+  assert.ok(near(rep.lpFeesUsd, tr24, 0.01), `${(rep.lpFeesUsd / tr24).toFixed(4)} of the swaps over ${rep.days} d`);
+  assert.ok(rep.feeSrc.s >= 0.95 && rep.feeSrc.x <= 0.1, JSON.stringify(rep.feeSrc));
+  // the daily record's last entry (the last 24 hours) is the replay's, src 's'
+  const last = rep.daily.at(-1), V = rep.inRangeUsd ?? null;
+  assert.equal(last.src, 's');
+  if (V != null) assert.ok(near((last.feesPer1k * (V + CONFIG.ticket)) / 1000, truth(s.swaps, s.replay.from - 1, NOW), 0.002));
+  // the 7d window: its exact days, then the replay from the last one's end (no moment twice); the counters only before
+  const w7 = run(s, '7d', { pool: { exact: s.exact, replay: s.replay } }), w7x = run(s, '7d', { pool: { exact: s.exact } });
+  const first7 = s.series.h.filter((r) => r.t >= NOW - 7 * DAY - HOUR)[0].t, tr7 = truth(s.swaps, first7, NOW);
+  assert.ok(near(w7.lpFeesUsd, tr7, 0.004), `7d ${(w7.lpFeesUsd / tr7).toFixed(4)} of the swaps`);
+  assert.ok(w7x.lpFeesUsd < 0.98 * tr7, `precondition: the counters after the last exact day read ${(w7x.lpFeesUsd / tr7).toFixed(4)}`);
+  assert.ok(Math.abs(w7.feeSrc.s - (6 + 18 / 24 + 40 / 1440)) < 0.02, JSON.stringify(w7.feeSrc));
+  const w30 = run(s, '30d', { pool: { exact: s.exact, replay: s.replay } }), first30 = s.series.d.filter((r) => r.t >= NOW - 31 * DAY)[0].t;
+  assert.ok(near(w30.lpFeesUsd, truth(s.swaps, first30, NOW), 0.004));
+  // a replay that does not end at this state (3 hours stale) is not counted; none at all: the counters, never 0
+  assert.equal(run(s, '24h', { pool: { exact: s.exact, replay: { ...s.replay, to: NOW - 3 * HOUR } } }).lpFeesUsd, plain.lpFeesUsd);
+  assert.ok(plain.lpFeesUsd > 0);
+  // planted fault: a window maths that ignores the replay reads the counters' shortfall again
+  assert.ok(run(s, '24h', { pool: { exact: s.exact, replay: s.replay }, parts: { replay: () => null } }).lpFeesUsd < 0.8 * tr24);
+});
+
+test('B: a replay that starts before the last exact day\'s end counts only after it (planted fault: the whole replay on top of the day)', () => {
+  // 05:00 UTC: yesterday is an exact day, and the replay reaches back to 05:00 yesterday
+  const at = Date.UTC(2026, 11, 14, 5, 0), shift = NOW - at;
+  const s0 = sim({ L: crossFrom(at + shift - 2 * DAY), passMin: 60, bounce: 0, sigmaDay: 0.01, seed: 5, days: 33 });
+  const mv = (x) => ({ ...x, t: x.t - shift });
+  const rows = s0.rows.map(mv).filter((r) => r.t <= at), swaps = s0.swaps.map(mv).filter((x) => x.t <= at);
+  const series = merge(emptySeries(), rows, { now: at }), cur = rows.at(-1);
+  const exact = new Map();
+  for (const x of swaps) { const d = Math.floor(x.t / DAY) * DAY; if (d + DAY > at) continue; const a = exact.get(d) || [0, 0]; a[x.side] += Number(x.lp); exact.set(d, a); }
+  const replay = { from: at - DAY, to: at, swaps: swaps.filter((x) => x.t >= at - DAY).map((x) => ({ t: x.t, raw: x.side === 0 ? [Number(x.lp), 0] : [0, Number(x.lp)] })) };
+  const w = W.windowMetrics({ window: '7d', series, cur, pool: { ...POOL, flow: FLOW, exact, replay }, config: CONFIG, chain: 'ethereum' });
+  const first7 = series.h.filter((r) => r.t >= at - 7 * DAY - HOUR)[0].t, tr7 = truth(swaps, first7, at);
+  assert.ok(exact.has(Math.floor(at / DAY) * DAY - DAY), 'yesterday is exact');
+  assert.ok(near(w.lpFeesUsd, tr7, 0.004), `7d ${(w.lpFeesUsd / tr7).toFixed(4)} of the swaps`);
+  assert.ok(Math.abs(w.feeSrc.s - (6 + 5 / 24)) < 0.02, JSON.stringify(w.feeSrc));
+  // planted fault: the whole replay on top of yesterday's exact day counts its last 19 hours twice
+  const yd = truth(swaps, at - DAY, Math.floor(at / DAY) * DAY);
+  assert.ok(w.lpFeesUsd + yd > 1.08 * tr7);
+});
+
+test('B: replayOf books each swap\'s LP fee (the protocol\'s part out), v4 donations and v3 flash loans at their blocks\' moments; anything it can\'t work out → null', () => {
+  const t0 = Date.UTC(2026, 11, 14), timeOf = (b) => t0 + (b - 100) * 12e3;
+  // v4: fee 10,990 pips with 1,000 to the protocol each way (protocolFee 1000 | 1000 << 12)
+  const meta4 = { protocolFee: 1000 | (1000 << 12) };
+  const s4 = [{ v: 4, in: 0, amountIn: 10n ** 18n, fee: 10990, block: 101 }, { v: 4, in: 1, amountIn: 5_000_000n, fee: 10990, block: 103 }, { v: 4, in: null, amountIn: 0n, fee: 10990, block: 104 }];
+  const d4 = [{ kind: 'donate', v: 4, paid: [7n, 0n], block: 102 }];
+  const r = X.replayOf(s4, d4, meta4, { timeOf, from: t0, to: t0 + DAY });
+  assert.deepEqual(r.swaps.map((x) => x.t), [timeOf(101), timeOf(102), timeOf(103)]);
+  assert.deepEqual(r.swaps.map((x) => x.raw), [[Number(swapFees(s4[0], meta4).lp), 0], [7, 0], [0, Number(swapFees(s4[1], meta4).lp)]]);
+  assert.equal(r.swaps[0].raw[0], Number((10n ** 18n * 9990n) / 1000000n));
+  // v3: a 1% tier, the protocol 1/4 of token0's side, a flash loan paying 400 and 80
+  const meta3 = { fee: 10000, feeProtocol: 4, dex: 'uniswap' };
+  const r3 = X.replayOf([{ v: 3, dex: 'uniswap', in: 0, amountIn: 1_000_000n, block: 110 }], [{ kind: 'flash', v: 3, paid: [400n, 80n], block: 111 }], meta3, { timeOf, from: t0, to: t0 + DAY });
+  assert.deepEqual(r3.swaps.map((x) => x.raw), [[7500, 0], [300, 80]]);
+  // not whole → null (the counters stand): a fee setting unread, a moment unknown, no read at all
+  assert.equal(X.replayOf(s4, [], { protocolFee: null }, { timeOf, from: t0, to: t0 + DAY }), null);
+  assert.equal(X.replayOf(s4, [], meta4, { timeOf: (b) => (b === 103 ? null : timeOf(b)), from: t0, to: t0 + DAY }), null);
+  assert.equal(X.replayOf(null, [], meta4, { timeOf, from: t0, to: t0 + DAY }), null);
+  // a read with no swaps is a real zero: an empty replay, not null
+  assert.deepEqual(X.replayOf([], [], meta4, { timeOf, from: t0, to: t0 + DAY }).swaps, []);
+  // planted fault: the whole fee (the protocol's part kept in) books 10,990 pips, not 9,990
+  assert.notEqual(r.swaps[0].raw[0], Number((10n ** 18n * 10990n) / 1000000n));
+});
+
+test('B: window-vs-replay passes within 10%, or where the swaps reproduce the counters along their path and the replay is whole; else it fails as before (planted fault: any gap explained)', () => {
+  assert.equal(W.replayCheck(1.05), true);
+  assert.equal(W.replayCheck(0.65), false, 'unexplained: a fail, the gem blocked as before');
+  assert.equal(W.replayCheck(0.65, { feeIdentity: true, replay: true }), true, 'ETH/LCX v4\'s case');
+  assert.equal(W.replayCheck(0.65, { feeIdentity: true, replay: false }), false, 'no whole replay: the windows still count the counters');
+  assert.equal(W.replayCheck(0.65, { feeIdentity: null, replay: true }), false);
+  assert.equal(W.replayCheck(0.65, { feeIdentity: false, replay: true }), false);
+  assert.equal(W.replayCheck(null, { feeIdentity: true, replay: true }), null);
+  // planted fault: a rule that lets any gap through with a replay passes the unexplained one
+  const loose = (r, o) => (Number.isFinite(r) ? Math.abs(r - 1) <= 0.1 || !!o.replay : null);
+  assert.notEqual(loose(0.65, { feeIdentity: null, replay: true }), W.replayCheck(0.65, { feeIdentity: null, replay: true }));
+});
+
+// ---- C. the market's hourly prices ------------------------------------------------------------------------------------------
+test('C: hourlyHistory reads DefiLlama at period=1h in chunks, batches coins, splits a refused batch, stops at the budget; the cache reads on from the last hour; hourlyPath is token1 per token0 (planted fault: daily points)', async () => {
+  const now = Math.floor(Date.UTC(2026, 11, 14, 18) / 1000), urls = [];
+  const px = (k, t) => (k.endsWith('a') ? 3000 : 0.03) * (1 + 0.01 * Math.sin(t / 7200));
+  const getJson = async (u) => {
+    urls.push(u);
+    const q = new URL(u), keys = decodeURIComponent(q.pathname.split('/chart/')[1]).split(','), start = Number(q.searchParams.get('start')), span = Number(q.searchParams.get('span'));
+    if (keys.includes('ethereum:0xbad')) throw new Error('HTTP 400');
+    return { coins: Object.fromEntries(keys.map((k) => [k, { prices: Array.from({ length: span }, (_, i) => ({ timestamp: start + i * 3600 + 30, price: px(k, start + i * 3600) })).filter((p) => p.timestamp <= now) }])) };
+  };
+  const keys = ['ethereum:0xa', 'ethereum:0xb'];
+  const r = await H.hourlyHistory(getJson, keys, { now, spacingMs: 0 });
+  assert.ok(urls.every((u) => /period=1h/.test(u) && /coins\.llama\.fi\/chart\//.test(u)), 'the daily history\'s host, hourly');
+  assert.equal(urls.length, Math.ceil((31 * 24) / H.HOURLY.span), 'one call a chunk, both coins in it');
+  assert.ok(urls.every((u) => Number(new URL(u).searchParams.get('span')) <= H.HOURLY.span));
+  const a = r.series.get('ethereum:0xa');
+  assert.ok(a.length >= 31 * 24 - 2 && a.every((p, i) => i === 0 || p.t - a[i - 1].t === 3600), `${a.length} hourly points, ascending, no duplicates at the chunks' seams`);
+  // a refused batch is split in halves: the good coin is read, the bad one unread
+  urls.length = 0;
+  const r2 = await H.hourlyHistory(getJson, ['ethereum:0xa', 'ethereum:0xbad'], { now, spacingMs: 0, hours: 48 });
+  assert.ok(r2.series.has('ethereum:0xa') && !r2.series.has('ethereum:0xbad') && r2.unread.includes('ethereum:0xbad'));
+  // the budget: once spent, the keys left are skipped (asked on a later pass), never an empty series
+  let calls = 0;
+  const budget = { take: () => ++calls <= 1, over: () => calls >= 1, left: () => 0 };
+  const r3 = await H.hourlyHistory(getJson, ['ethereum:0xa', ...Array.from({ length: 9 }, (_, i) => `ethereum:0xc${i}`)], { now, spacingMs: 0, hours: 24, batch: 8, budget });
+  assert.ok(r3.skipped.length === 2 && r3.series.size === 8, JSON.stringify([r3.skipped, r3.series.size]));
+  // the cache: due when never asked or 2 hours on; reads on from the last hour held; trims to its 32 days
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-hourly-')), file = path.join(dir, 'h.json');
+  const c = H.makeHourlyCache(file, { now: now * 1000 });
+  assert.equal(c.due('ethereum:0xa'), true);
+  c.put('ethereum:0xa', a); c.save();
+  const c2 = H.makeHourlyCache(file, { now: now * 1000 + HOUR });
+  assert.ok(!c2.due('ethereum:0xa') && c2.last('ethereum:0xa') === a.at(-1).t && c2.get('ethereum:0xa').length === a.length);
+  assert.ok(H.makeHourlyCache(file, { now: now * 1000 + 2 * HOUR }).due('ethereum:0xa'));
+  urls.length = 0;
+  await H.hourlyHistory(getJson, ['ethereum:0xa'], { now: now + 3 * 3600, spacingMs: 0, from: new Map([['ethereum:0xa', c2.last('ethereum:0xa')]]) });
+  assert.ok(urls.length === 1 && Number(new URL(urls[0]).searchParams.get('start')) >= now - 3600, 'the incremental read starts at the last hour held');
+  // the path: token1 per token0 at token0's points
+  const path0 = H.hourlyPath(a, r.series.get('ethereum:0xb'));
+  assert.ok(path0.length === a.length && near(path0[5].px, a[5].price / r.series.get('ethereum:0xb')[5].price, 1e-12) && path0[5].t === a[5].t * 1000);
+  assert.equal(H.hourlyPath(a, null), null);
+  // planted fault: the daily chart (the history's own period) gives the windows no hourly return
+  const daily = a.filter((p) => p.t % 86400 < 3600).map((p) => ({ t: p.t * 1000, px: p.price }));
+  assert.equal(W.sigmaHours({ market: daily, rows: [], from: -Infinity, to: Infinity }), null);
+});
+
+test('C: the scan reads the market\'s hourly prices and the 24 h replay into every window, and prints its σ sources as counts (fake world)', () => {
+  const DUMMY = 'apr fixes 2 test dummy passphrase, not a secret';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-scan-'));
+  initLock({ dir: path.join(dir, 'lock'), passphrase: DUMMY, iterations: 1000 });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'fakes', 'fake-scan.mjs')], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCK_PASSPHRASE: DUMMY } });
+  assert.ok(r.stdout.includes('PASS sealed outputs'), r.stdout + r.stderr);
+  const line = r.stdout.split('\n').find((l) => l.startsWith('σ basis: '));
+  assert.ok(line && /30d 1h [1-9]/.test(line) && /hourly market prices ethereum \d+ of \d+ due tokens read/.test(line) && !/\$\d|0x[0-9a-f]{6,}/i.test(line), line);
+  const live = openStore({ lockDir: path.join(dir, 'lock'), outDir: path.join(dir, 'out', 'data'), env: { LOCK_PASSPHRASE: DUMMY } }).get('live.json');
+  const w30 = live.pools.map((p) => p.w['30d']).filter(Boolean);
+  assert.ok(w30.length && w30.every((w) => ['1h', '1h-pool', '1d', null].includes(w.sigBasis)) && w30.some((w) => w.sigBasis === '1h'), JSON.stringify(w30.map((w) => w.sigBasis)));
+  // the 24 h windows count the day's swaps (feeSrc s) wherever the swaps were read
+  const w24 = live.pools.map((p) => p.w['24h']).filter((w) => w && w.feeSrc);
+  assert.ok(w24.length && w24.every((w) => w.feeSrc.s >= 0.9), JSON.stringify(w24.map((w) => w.feeSrc)));
+  assert.ok(fs.existsSync(path.join(dir, 'out', 'cache', 'history-1h.json')), 'the hourly prices are kept for the next pass');
+});

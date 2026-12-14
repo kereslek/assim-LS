@@ -122,7 +122,12 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (u.includes('coins.llama.fi/chart/')) {
     const keys = decodeURIComponent(u.split('/chart/')[1].split('?')[0]).split(',');
-    const now = Math.floor(Date.now() / 1000);
+    const now = Math.floor(Date.now() / 1000), q = new URL(u).searchParams;
+    if (q.get('period') === '1h') { // the market's hourly prices (lib/history.mjs hourlyHistory): a gentle made-up swing per token
+      const start = Number(q.get('start')), span = Number(q.get('span'));
+      const hourly = (k) => { const a = k.split(':')[1], j = Object.keys(USD).indexOf(a); return Array.from({ length: span }, (_, i) => start + i * 3600 + 60).filter((t) => t <= now).map((t) => ({ timestamp: t, price: (USD[a] ?? 1) * Math.exp(0.004 * Math.sin(t / 9000 + j)) })); };
+      return { ok: true, status: 200, json: async () => ({ coins: Object.fromEntries(keys.map((k) => [k, { prices: hourly(k) }])) }) };
+    }
     const coins = Object.fromEntries(keys.map((k, j) => [k, { prices: Array.from({ length: 31 }, (_, i) => ({ timestamp: now - (30 - i) * 86400, price: (USD[k.split(':')[1]] ?? 1) * Math.exp((i % 2 ? 1 : -1) * 0.01 * (j + 1)) })) }]));
     return { ok: true, status: 200, json: async () => ({ coins }) };
   }

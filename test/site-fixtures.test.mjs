@@ -269,7 +269,7 @@ test('v0.9.1: the fee split, the 3 biggest days and the σ basis follow the cont
       if (!w) continue;
       assert.ok(w.top3Share === null || (w.top3Share >= 0 && w.top3Share <= 1), `${p.pair} ${wk} top3Share`);
       assert.ok(numOrNull(w.netEx3) && (w.top3Share !== null || w.netEx3 === null), `${p.pair} ${wk} netEx3`);
-      assert.ok([null, '1h', '1d'].includes(w.sigBasis), `${p.pair} ${wk} sigBasis`);
+      assert.ok([null, '1h', '1h-pool', '1d'].includes(w.sigBasis), `${p.pair} ${wk} sigBasis`); // docs/DATA.md Window ('1h-pool' from 15 Dec 2026)
       if (w.top3Share > 0.5) spiky++;
     }
   }

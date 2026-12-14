@@ -18,7 +18,7 @@ import { makeBudget } from '../lib/budget.mjs';
 import { windowDays, exactFeesChain, chainIo, emptyCache, replayOf } from '../lib/exactfees.mjs';
 import { windowSeries } from '../lib/feehist.mjs';
 import { marketBook } from '../lib/sanity.mjs';
-import { allWindows, sigmaHours, gemWarnings, PARTS as WPARTS } from '../lib/windows.mjs';
+import { allWindows, sigmaHours, gemWarnings, replayCheck, PARTS as WPARTS } from '../lib/windows.mjs';
 import { hourlyHistory, hourlyPath } from '../lib/history.mjs';
 import { DEFAULTS as CONFIG0 } from '../lib/config.mjs';
 
@@ -129,7 +129,7 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
     // fee identity (the swaps reproduce the counters along their price path) with a whole replay in the windows
     const rpUsd = rp ? usdAt(rp.swaps.reduce((a, x) => a + x.raw[0], 0), rp.swaps.reduce((a, x) => a + x.raw[1], 0)) : null;
     const wr = isNum(old['24h']?.lpFeesUsd) && rpUsd > 0 ? old['24h'].lpFeesUsd / rpUsd : null, fid = liveChecks.find((c) => c.id === 'fee-identity')?.ok ?? null;
-    const newChecks = liveChecks.map((c) => (c.id === 'window-vs-replay' ? { ...c, ok: wr == null ? null : Math.abs(wr - 1) <= 0.1 ? true : fid === true && rp != null } : c));
+    const newChecks = liveChecks.map((c) => (c.id === 'window-vs-replay' ? { ...c, ok: replayCheck(wr, { feeIdentity: fid, replay: rp != null }) } : c));
     const neu = run({ marketH: path, replay: rp }, newChecks);
     const g = (w) => (!w ? 'no window' : w.gem?.total ?? (w.gem?.warnings?.length ? `— (${w.gem.warnings.length} fail)` : '—'));
     const fd = (w) => (isNum(w?.lpFeesUsd) && w.days > 0 ? w.lpFeesUsd / w.days : null);

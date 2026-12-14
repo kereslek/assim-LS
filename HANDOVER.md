@@ -153,7 +153,7 @@ with `LOCK_PASSPHRASE` re-derives it, and each deploy uploads it again) and `GH_
 | Base RPC | `mainnet.base.org`, `base.drpc.org`, `base-rpc.publicnode.com` |
 | Probes only (BNB, Arbitrum) | `bsc.drpc.org`, `bsc-rpc.publicnode.com`, `bsc-dataseed.bnbchain.org`, `arbitrum.drpc.org`, `arbitrum-one-rpc.publicnode.com`, `arb1.arbitrum.io` |
 | Explorers | `eth.blockscout.com`, `base.blockscout.com`, `api.etherscan.io` (key) |
-| Prices / market | `api.coingecko.com` (key), `coins.llama.fi`, `api.geckoterminal.com`, `api.dexscreener.com`, `api.exchange.coinbase.com`, `api.coinbase.com`, `api.kraken.com`, `www.okx.com`, `api.kucoin.com`, `api.gateio.ws`, `pro-api.coinmarketcap.com` (optional key) |
+| Prices / market | `api.coingecko.com` (key), `coins.llama.fi` (daily charts; hourly charts for σ from 15 Dec 2026), `api.geckoterminal.com`, `api.dexscreener.com`, `api.exchange.coinbase.com`, `api.coinbase.com`, `api.kraken.com`, `www.okx.com`, `api.kucoin.com`, `api.gateio.ws`, `pro-api.coinmarketcap.com` (optional key) |
 | Probes / backtest | `api.gopluslabs.io`, `yields.llama.fi`, `api.revert.finance` |
 | Infrastructure | `api.cloudflare.com` (D1, KV, Worker, R2 bucket, cron), `api.github.com` (dispatch, prune, watchdog; also the Worker's cron, which lists `loop.yml` runs and dispatches it), `raw.githubusercontent.com` (page data), the Worker host (lease and live mirror, from the loop and the server; `developers.cloudflare.com` is read once by each Worker deploy for the cron limit), R2 S3 endpoint (off-site) |
 

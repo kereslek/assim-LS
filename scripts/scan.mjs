@@ -42,7 +42,7 @@ import { BACKFILL, blockClock, storePoints, planBackfill, runBudgeted, retryJobs
 import { FEEHIST, DEEP_RANK, deepMoments, foldDeep, feeYear, fetchVolumes, packGt, unpackGt, windowSeries, median as midOf } from '../lib/feehist.mjs';
 import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, windowDays, replayOf } from '../lib/exactfees.mjs';
 import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines, splitWanted } from '../lib/tvlhist.mjs';
-import { allWindows, gemWarnings, isHooked } from '../lib/windows.mjs';
+import { allWindows, gemWarnings, isHooked, replayCheck } from '../lib/windows.mjs';
 import { buildPairs, pairKey } from '../lib/pairs.mjs';
 import { routeTiers, ROUTE } from '../lib/economics.mjs';
 import { historyRows } from '../lib/charts.mjs';
@@ -1074,7 +1074,7 @@ async function writeOutputs() {
     const w24 = winsWith([...checks, { id: 'window-vs-replay', ok: null }], { replay: null })['24h'];
     const wr = w24?.lpFeesUsd != null && p.fees24h > 0 ? w24.lpFeesUsd / p.fees24h : null;
     const fid = checks.find((c) => c.id === 'fee-identity')?.ok ?? null;
-    checks.push({ id: 'window-vs-replay', label: '24 h fees from the counters vs the swap replay', ok: wr == null ? null : Math.abs(wr - 1) <= 0.1 ? true : fid === true && replay != null });
+    checks.push({ id: 'window-vs-replay', label: '24 h fees from the counters vs the swap replay', ok: replayCheck(wr, { feeIdentity: fid, replay: replay != null }) });
     p.windowVsReplay = wr;
     const w = winsWith(checks);
     // the chart's bins: ±45% as before (the walls above come from those alone), coarser out to about ±64% log, then beyond
