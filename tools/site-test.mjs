@@ -41,6 +41,9 @@
 //                                                    chips (v0.9.0: every chip a toggle, "this" too; one left: its own map, re-fitted; double-tap alone/all; History)
 //                                                    nextbest (v0.9.1: a find pays: Next best, the best find and the Top 10 leave out losing pools and say how many;
 //                                                    SPIKY and its note; one fee label for v3 and v4 (the whole fee, the split, dyn); the panel's line without the 3 biggest days)
+//                                                    edges (v0.9.2: every panel's Close 8 px inside it, the safe area out, off its head's rule; nothing sticky over text;
+//                                                    the chart note off its chart's labels; no text spilling out of its box; 3 planted faults caught)
+//                                                    loss (v0.9.2: a net under 0 reads as a loss everywhere; New since and a pair's best to enter leave it out; 1h-pool)
 //   node tools/site-test.mjs --page <file>          test another copy of the page (planted faults)
 //   node tools/site-test.mjs --verbose              also list every passing check
 //   node tools/site-test.mjs --repeat 3              run the chosen groups 3 times over (a timing fault shows up sooner)
