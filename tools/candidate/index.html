@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-OECFDLAdUC5gv3Mo6TDHkJTJ/dpYcqAIL63r6TUN30I='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-+2+/wSx5j/TRzGL0C8LIwlwhwV9HuRErDcEnl1x1N3Q='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -5291,14 +5291,19 @@ function tipHide() {
 // v0.9.2 (the owner, 15 Dec 2026: "overlapping texts"): a chart's note never lies over the chart's own labels and buttons (the
 // "parked" and "beyond" labels, the price pill, the ticks, the toolbar, the title, the legend): above the finger or pointer when
 // that is clear, else below it, beside it, above the chart, below the chart; where nothing is clear, where it covers least
-function tipAvoid(host) { // read afresh on each move: a label can move under a still pointer (the map redrawn, a pan settling)
+// what the note keeps off: read once per chart and moment (a label can move under a still pointer: the map redrawn, a pan settling, so
+// at most 200 ms old, shifted as the chart's box moved), and only what the screen shows (a long day table's rows below are skipped)
+const TIP_AV = { host: null, t: 0, r: [], b: null };
+function tipAvoid(host) {
   if (!host || !host.isConnected) return [];
-  const box = host.closest('[data-chartbox]') || host, out = [];
-  const tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeValue.trim() ? 1 : 2) });
+  const box = host.closest('[data-chartbox]') || host, b = box.getBoundingClientRect(), now = performance.now();
+  if (TIP_AV.host === host && now - TIP_AV.t < 200 && TIP_AV.b) { const dx = b.left - TIP_AV.b.left, dy = b.top - TIP_AV.b.top; return dx || dy ? TIP_AV.r.map((r) => ({ left: r.left + dx, right: r.right + dx, top: r.top + dy, bottom: r.bottom + dy })) : TIP_AV.r; }
+  const out = [], vh = innerHeight, vw = innerWidth;
+  const off = (e) => { const r = e.getBoundingClientRect(); return r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw; };
+  const tw = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeType === 3 ? (n.nodeValue.trim() ? 1 : 2) : n.id === 'ctip' || n.hidden || off(n) ? 2 : 3) });
   for (let n; (n = tw.nextNode());) {
-    const e = n.parentElement;
-    if (!e || e.closest('#ctip, [hidden]')) continue;
-    const t = e.closest('svg') ? e.closest('text') : null;
+    if (n.nodeType !== 3) continue;
+    const e = n.parentElement, t = e.closest('svg') ? e.closest('text') : null;
     if (e.closest('svg') && !t) continue;
     let rs;
     if (t) rs = [t.getBoundingClientRect()]; else { const rg = document.createRange(); rg.selectNodeContents(n); rs = [...rg.getClientRects()]; }
@@ -5306,17 +5311,21 @@ function tipAvoid(host) { // read afresh on each move: a label can move under a 
   }
   const paint = (c) => { const cs = getComputedStyle(c); return (cs.backgroundColor !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(cs.backgroundColor)) || cs.backgroundImage !== 'none' || parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0; };
   for (const c of box.querySelectorAll('button, [role="button"], a[href]')) { // a button as drawn: its box, else the parts of it that are drawn (a pill inside a see-through 44 px tap box)
-    if (c.closest('[hidden]') || !c.getClientRects().length) continue;
+    if (c.closest('[hidden]') || !c.getClientRects().length || off(c)) continue;
     if (paint(c)) { out.push(c.getBoundingClientRect()); continue; }
     for (const d of c.querySelectorAll('*')) if (!d.closest('svg') && paint(d)) out.push(d.getBoundingClientRect());
   }
+  TIP_AV.host = host; TIP_AV.t = now; TIP_AV.r = out; TIP_AV.b = b;
   return out;
 }
 function tipPut(html, ax, ay, touch) {
   const el = $('#ctip');
   if (!el) return;
+  const key = `${Math.round(ax)},${Math.round(ay)},${touch ? 1 : 0},${scrollY},${innerWidth}x${innerHeight}`;
+  if (el.__h === html && !el.hidden && TIP.key === key && TIP.keyHost === TIP.host) return; // the same note at the same point: it stays (no layout, no work)
   if (el.__h !== html) { el.innerHTML = html; el.__h = html; }
   el.hidden = false;
+  TIP.key = key; TIP.keyHost = TIP.host;
   const w = el.offsetWidth, h = el.offsetHeight, hd = $('#sheet').hidden ? $('header.top') : $('#sheet .sheet-head');
   const top0 = Math.max(8, (hd ? hd.getBoundingClientRect().bottom : 0) + 6), y1 = Math.max(top0, innerHeight - bbInset() - h - 8); // v0.8.0: above the bar at the bottom
   const cx = (x) => clamp(x, 8, Math.max(8, innerWidth - w - 8)), cy = (y) => clamp(y, top0, y1);

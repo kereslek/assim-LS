@@ -29,6 +29,10 @@ const require = createRequire(import.meta.url);
 const pw = require('playwright');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// v0.9.2: the phase a profile is in (fixed text, never the page's): a profile that sits in one phase for 5 minutes says which, every
+// 5 minutes (a WebKit job sat in the walk without a word until its job's time ran out)
+const PHASE = { now: 'start', at: Date.now() };
+const phase = (name) => { PHASE.now = name; PHASE.at = Date.now(); };
 const LOCALDBG = process.env.LA_DEBUG === '1' && /^http:\/\/127\.0\.0\.1[:/]/.test(PAGE_URL); // local fixture runs only
 const errName = (e) => (LOCALDBG && console.error(e), 0) || String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 24) || 'Error';
 // where a page error was thrown: the top stack frame's function name and line in the page's own code
@@ -292,13 +296,13 @@ async function gestures(page, R, tag, errTotal) {
     await page.evaluate(() => scrollTo(0, 0)); await sleep(150); await page.evaluate(REST);
     run('gestures: …and is gone back at the top', !(await page.evaluate(STUCK)).on);
   } else skip();
-  await part2(page, run, skip, box, press);
-  await part3(page, run, skip);
-  await part4(page, run, skip, press);
-  await part5(page, run, skip, press);
-  await part6(page, run, skip);
-  await overlaps(page, run, tag);
-  await part7(page, run, skip);
+  phase('part 2'); await part2(page, run, skip, box, press);
+  phase('part 3'); await part3(page, run, skip);
+  phase('part 4'); await part4(page, run, skip, press);
+  phase('part 5'); await part5(page, run, skip, press);
+  phase('part 6'); await part6(page, run, skip);
+  phase('overlaps'); await overlaps(page, run, tag);
+  phase('part 7'); await part7(page, run, skip);
   // back to top
   await page.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); scrollTo(0, innerHeight * 1.6); });
   await sleep(150); await page.evaluate(REST);
@@ -883,6 +887,7 @@ async function overlaps(page, run, tag) {
     if (await press('#sheet [data-act="gemwhy"]')) { await page.waitForSelector('#gemwhy:not([hidden])', { timeout: 3000 }).catch(() => {}); await sleep(350); await look('#gemwhy'); await esc(); }
     await page.click('#sheet-close').catch(() => {}); await sleep(250);
   }
+  phase('overlaps: notes and hovers');
   // v0.9.2: a term's note and the explanation card (their ✕ hung past their padding), and the chart note over every chart of the best
   // find and the panel (it lay over the map's own labels and buttons): a 5 × 3 grid of hovers on each
   if (await press('#best [data-act="term"]')) { await sleep(250); await look('#pop'); await esc(); }
@@ -899,7 +904,7 @@ async function overlaps(page, run, tag) {
       const bb = await h.boundingBox().catch(() => null); if (!bb) continue;
       for (const fy of [0.15, 0.5, 0.85]) for (const fx of [0.1, 0.3, 0.5, 0.7, 0.9]) {
         if (Date.now() - hv0 > 120e3) break;
-        await page.mouse.move(bb.x + bb.width * fx, bb.y + bb.height * fy, { steps: 2 }).catch(() => {}); await sleep(90);
+        await Promise.race([page.mouse.move(bb.x + bb.width * fx, bb.y + bb.height * fy, { steps: 2 }).catch(() => {}), sleep(20e3).then(() => { throw Object.assign(new Error('stuck'), { name: 'PageStuck' }); })]); await sleep(90); // a page that stops answering ends the profile with a word
         views++;
         for (const x of await page.evaluate(EDGES, { safe: true, only: ['hovercard'] })) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; }
       }
@@ -919,6 +924,7 @@ async function overlaps(page, run, tag) {
       await flipTo(lk); await sleep(250);
       for (const w of vp0.width < 700 ? [vp0.width, 360, 375, 430] : [vp0.width, 768, 1300, 1920]) {
         await page.setViewportSize({ width: w, height: vp0.height }); await sleep(350);
+        phase(`overlaps: fit walk ${lk} ${w}`);
         try { await fitWalk(page, look, press, esc, rep); } catch (e) { const k = `fit walk stopped (${errName(e)})`; rep[k] = (rep[k] || 0) + 1; }
         if (await page.isVisible('#ws')) { await esc(); await esc(); }
       }
@@ -970,6 +976,9 @@ const JUNK = () => /\bNaN\b|\bundefined\b|\bInfinity\b|\[object /.test(document.
 // ---------- 2. one profile ----------
 async function runProfile(tag, browserType, ctxOpts, wantBuild) {
   const R = recorder(tag), t0 = Date.now(), T = {};
+  phase('unlock');
+  const wd = setInterval(() => { const m = (Date.now() - PHASE.at) / 60e3; if (m >= 5) console.log(`[${tag}] still in '${PHASE.now}' after ${Math.floor(m)} min (last check: ${R.last || '—'})`); }, 300e3);
+  wd.unref(); // never keeps the process up
   const fails = {}; // kind -> count
   const failAs = (kind, why) => { const k = `${kind} (${why})`; fails[k] = (fails[k] || 0) + 1; };
   const counts = { found: 0, clicked: 0, kinds: {} };
@@ -1099,7 +1108,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
       const alive = await Promise.race([pe, sleep(5000).then(() => 0)]); // the script still answering: no frames drawn (the wait needs them)
       failAs(pressing, `${calling || 'a call'} unanswered for 90 s, ${alive === 1 ? 'the script answers' : 'the script is stuck'}`);
     }
-    T.clicks = secs(t);
+    T.clicks = secs(t); phase('after the click walk');
     console.log(`[${tag}] controls: ${counts.found} found, ${counts.clicked} clicked${counts.gone ? `, ${counts.gone} went away before the press` : ''}`);
     console.log(`[${tag}] clicked by kind: ${Object.entries(counts.kinds).map(([k, n]) => `${k} ×${n}`).join(', ') || 'none'}`);
     const fl = Object.entries(fails);
@@ -1122,7 +1131,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
       await page.waitForSelector('#app:not([hidden])', { timeout: 60000 });
       await page.waitForFunction(() => { const b = document.querySelector('#best'); return b && b.children.length > 0; }, null, { timeout: 30000 });
       await sleep(800);
-      await gestures(page, R, tag, errTotal);
+      phase('gestures'); await gestures(page, R, tag, errTotal);
     } catch (e) { console.log(`[${tag}] gestures step stopped: ${errName(e)}${R.last ? ` · after the check '${R.last}'` : ' · before its first check'}`); R.ok('gestures: ran to the end', false); }
     T.gestures = secs(t);
 
@@ -1134,7 +1143,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
       await page.waitForSelector('#app:not([hidden])', { timeout: 60000 });
       await page.waitForFunction(() => { const b = document.querySelector('#best'); return b && b.children.length > 0; }, null, { timeout: 30000 });
       await sleep(800);
-      await bottomBar(page, R, tag, errTotal);
+      phase('bottom bar'); await bottomBar(page, R, tag, errTotal);
     } catch (e) { console.log(`[${tag}] bar step stopped: ${errName(e)}`); R.ok('bar: ran to the end', false); }
     T.bar = secs(t);
 
@@ -1146,7 +1155,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
       await page.waitForSelector('#app:not([hidden])', { timeout: 60000 });
       await page.waitForFunction(() => { const b = document.querySelector('#best'); return b && b.children.length > 0; }, null, { timeout: 30000 });
       await sleep(800);
-      await numbersWalk(page, R, tag, errTotal);
+      phase('numbers walk'); await numbersWalk(page, R, tag, errTotal);
     } catch (e) { console.log(`[${tag}] numbers step stopped: ${errName(e)}`); R.ok('numbers: ran to the end', false); }
     T.numbers = secs(t);
 
@@ -1180,6 +1189,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
   }
   return finish();
   function finish() {
+    clearInterval(wd);
     T.total = secs(t0);
     console.log(`[${tag}] timings: ${Object.entries(T).map(([k, v]) => `${k} ${v}`).join(', ')}`);
     const f = R.print();
