@@ -56,8 +56,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { writeFixtures, makeData, oldDepth, tinyCase, spikeCase, absurdCase, CLUSTER_SAME, FIXTURE_PASSPHRASE, STABLE_PROBE_ADDR, GUEST_PASS, EXPIRED_PASS, GUEST_NAME, NEW_PASS, RECOVERY_KEY, OWNER_TICKET, SHARED_PASS, MEMBER_PASS, MEMBER_NAME, ELI_PASS } from './fixtures/make-fixture.mjs';
-import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER, ELLIPSIS_CUT } from './overlap.mjs';
+import { writeFixtures, makeData, oldDepth, tinyCase, spikeCase, absurdCase, CLUSTER_SAME, FIXTURE_PASSPHRASE, STABLE_PROBE_ADDR, GUEST_PASS, EXPIRED_PASS, GUEST_NAME, NEW_PASS, RECOVERY_KEY, OWNER_TICKET, SHARED_PASS, MEMBER_PASS, MEMBER_NAME, ELI_PASS, V092 } from './fixtures/make-fixture.mjs';
+import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER, ELLIPSIS_CUT, EDGES } from './overlap.mjs';
 import { FINGERS, HOST_BOX, STILL_BOX, pinchPts } from './gestures.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,7 +83,7 @@ const pw = require('playwright');
 const BROWSER = opt('browser', 'chromium');
 const DEVICE = opt('device');
 const SHOTS = opt('shots');
-const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim,orient,chips,hooks,nextbest').split(',');
+const ONLY = (opt('only') || 'unlock,layout,windows,market,states,tabs,daily,pairs,charts,pan,depth,history,stable,touch,sheets,sticky,top,header,zoomfit,overlap,rows,refresh,fav,table,similar,chains,highlight,search,links,terms,fold,locknote,clicks,motion,merge,feebar,stablewalk,flash,dates,feescale,perday,disc,view,balance,wraps,floorlab,iphone,back,pull,full,way,qsearch,stress,workspace,compare,deeplink,tiers,tools,guest,member,guestend,guestadmin,guest180,recovery,passchange,mismatch,histbtn,apr,errbadge,spike,scatter,explainer,refreshcd,standout,lazy3d,a11yfix,bottombar,holdx,why,tokenlinks,archive,fit,numbers,lines,cover,mvalued,cut,sources,sim,orient,chips,hooks,nextbest,edges,loss').split(',');
 const MODE = ['3d', '2d'].includes(opt('mode')) ? opt('mode') : null; // v0.5.0: the look every page starts in (null: the page's own default)
 const WIDTHS = DEVICE ? [] : [360, 375, 390, 430, 768, 1024, 1300, 1440, 1920];
 const LAPTOP = DEVICE ? [768, 1440] : [];
@@ -3244,7 +3244,7 @@ async function testFeeScale(browser) {
 // lists' APR figures, the bench, the breakdown and the lead line.
 const APR_AUDIT = ({ ticket, txt: LOCAL_TXT = false }) => { // LOCAL_TXT: name the failing figure (made-up fixtures only)
   const bad = [], seen = { n: 0 };
-  const mon = (t) => { const m = /(−|-)?\$([\d.,]+)([KMB]?)\/day/.exec(t || ''); return m ? (m[1] ? -1 : 1) * +m[2].replace(/,/g, '') * ({ K: 1e3, M: 1e6, B: 1e9 }[m[3]] || 1) : null; };
+  const mon = (t) => { const m = /(−|-|loses (?:≈ )?<?)?\$([\d.,]+)([KMB]?)\/day/.exec(t || ''); return m ? (m[1] ? -1 : 1) * +m[2].replace(/,/g, '') * ({ K: 1e3, M: 1e6, B: 1e9 }[m[3]] || 1) : null; }; // v0.9.2: "loses $x/day" is a loss
   const pctOf = (t) => { const m = /(−|-|\+)?([\d.,]+)%/.exec(t || ''); return m ? (m[1] === '−' || m[1] === '-' ? -1 : 1) * +m[2].replace(/,/g, '') / 100 : null; };
   const check = (el, where) => {
     if (!el || !el.getClientRects().length) return;
@@ -3265,7 +3265,7 @@ const APR_AUDIT = ({ ticket, txt: LOCAL_TXT = false }) => { // LOCAL_TXT: name t
   const leads = [...document.querySelectorAll('[data-lead]')].filter((e) => e.getClientRects().length).map((e) => e.textContent.replace(/\s+/g, ' '));
   return { n: seen.n, bad, leads };
 };
-const LEAD_RE = /At \$1,000: fees ≈ \$[\d.,]+K?\/day · LVR −\$[\d.,]+K?\/day · net ≈ −?\$[\d.,]+K?\/day \(−?[\d.,]+% a year\)/;
+const LEAD_RE = /At \$1,000: fees ≈ \$[\d.,]+K?\/day · LVR −\$[\d.,]+K?\/day · net (≈ \$[\d.,]+K?\/day \([\d.,]+% a year\)|loses ≈ <?\$[\d.,]+K?\/day \(−[\d.,]+% a year\)|≈ \$0\.00\/day \(0% a year\))/; // v0.9.2: a loss says "loses"
 async function testPerDay(browser, html = null) {
   const planted = html != null, ticket = FXD.live.ticket;
   for (const [tag, o] of planted ? [['laptop', { width: 1440 }]] : [['phone', { phone: true }], ['laptop', { width: 1440 }]]) {
@@ -6082,7 +6082,7 @@ async function testApr(browser) {
     const tv = Object.values(tabs);
     ok(`apr ${tag}: A · the chip under the pool's name on all five tabs, pinned while the body scrolls: ${tv.filter((x) => x && x.pinned).length}/5`, tv.every((x) => x && x.pinned && /^(≈ )?−?[\d.,]+%$|^—$/.test(x.v) && /NET APR · 24H/.test(x.k)), JSON.stringify(tabs).slice(0, 300));
     const pd = await p.evaluate(() => { const c = document.querySelector('#ws-apr [data-roll="a"]'); return { to: +c.dataset.to, k: document.querySelector('#ws-apr .k').textContent }; });
-    const want = (pd.to * FXD.live.ticket) / 365, got = (/≈ (−)?\$([\d.,]+)(K?)\/DAY/.exec(pd.k) || []);
+    const want = (pd.to * FXD.live.ticket) / 365, got = (/(LOSES ≈ |≈ −)?(?:≈ )?\$([\d.,]+)(K?)\/DAY/.exec(pd.k) || []); // v0.9.2: a loss reads "LOSES ≈ $x/DAY"
     ok(`apr ${tag}: A · its $/day is the rate at the example ticket (${pd.k.replace(/^.*\n?/, '').slice(-16)})`, got.length && Math.abs((got[1] ? -1 : 1) * +got[2].replace(/,/g, '') * (got[3] ? 1e3 : 1) - want) <= Math.max(0.006, Math.abs(want) * 0.06), JSON.stringify(pd));
     await p.click('#ws-apr .aprchip'); await sleep(250);
     const pop = await p.evaluate(() => { const e = document.querySelector('#pop'); return e && !e.hidden ? e.textContent.replace(/\s+/g, ' ') : ''; });
@@ -6179,7 +6179,7 @@ async function testApr(browser) {
   const gs = await gp.evaluate(() => { const e = document.querySelector('#next .aprb[data-aprb]:not([data-aprb=""])'); return e ? { v: +e.dataset.aprb, t: e.textContent } : null; });
   await gp.click('#best [data-act="ws-hist"]'); await wsWait(gp);
   const gc = await gp.evaluate(() => ({ chip: !!document.querySelector('#ws-apr .aprchip'), k: (document.querySelector('#ws-apr .k') || {}).textContent || '' }));
-  const gm = gs && /(−)?\$([\d.,]+)\/day/.exec(gs.t), gw = gs ? (gs.v * 1000) / 365 : null;
+  const gm = gs && /(−|loses (?:≈ )?)?\$([\d.,]+)\/day/.exec(gs.t), gw = gs ? (gs.v * 1000) / 365 : null; // v0.9.2: "loses $x/day"
   ok('apr guest: the APR badges and the chip work for a guest, the $/day at the public $1,000', !!gs && !!gm && Math.abs((gm[1] ? -1 : 1) * +gm[2].replace(/,/g, '') - gw) <= Math.max(0.006, Math.abs(gw) * 0.06) && gc.chip && /NET APR/.test(gc.k), JSON.stringify([gs, gc]));
   await g.ctx.close();
 }
@@ -6336,7 +6336,7 @@ async function testSpike(browser) {
     // 5 · the chip's $/day says on what: "≈ −$x/DAY AT $1K" (the example ticket), as the Overview hero says "at $1,000"
     await wsHashOpen(p, SPD.conf, 'overview');
     const chip = await p.evaluate(() => ({ k: (document.querySelector('#ws-apr .k') || {}).textContent || '', hero: (document.querySelector('#ws-body [data-aprhero] .lbl') || {}).textContent || '' }));
-    ok(`spike ${tag}: the chip's $/day names its base ("${chip.k.replace(/\s+/g, ' ')}"), the hero's label too ("${chip.hero}")`, /≈ −?\$[\d.,]+K?\/DAY AT \$1K$/.test(chip.k) && /at \$1,000$/.test(chip.hero), JSON.stringify(chip));
+    ok(`spike ${tag}: the chip's $/day names its base ("${chip.k.replace(/\s+/g, ' ')}"), the hero's label too ("${chip.hero}")`, /(LOSES )?≈ −?\$[\d.,]+K?\/DAY AT \$1K$/.test(chip.k) && /at \$1,000$/.test(chip.hero), JSON.stringify(chip));
     // the day card and the header on the spike day (the card's longest: a partial day with an unconfirmed tier)
     const ovs = {};
     for (const [k, id] of [['pair', c1], ['unconf', SPD.unconf]]) {
@@ -9142,12 +9142,195 @@ async function testNextBest(browser) {
     await t.ctx.close();
   }
 }
+// ---------- v0.9.2 · edges: what the overlap and fit walks never looked at (the owner's iPhone and laptop, 15 Dec 2026) ----------
+// "I'm seeing negative APR numbers and some overlapping texts across the dashboard. Also, the close button seems to be laying over
+// the edge of that slide for many of the occasions." The overlap and fit walks and the live audit passed v0.9.1 ("overlap: 0
+// findings"): TEXT_OVERLAP compares only things in one layer that stick alike, a control by what it paints, never a box's edge.
+// EDGES (tools/overlap.mjs), over every panel and sheet with a Close (the pool panel, scrolled too, with a long pair; the pair view;
+// the gem's why; a term's note; the explanation card as a popover and as a sheet; More; the error sheet; the full view; the
+// workspace on each tab, History scrolled), at the job's phone and laptop widths and the three windows (the job's look):
+//   closeedge  Close 8 px inside its panel (an iPhone's notch and home bar out: Chromium's safe-area override, 59/34 px; and a
+//              landscape phone, 59 px each side), off its head's rule, clear of a scrollbar
+//   sticky     nothing sticky over text at rest, over something stuck too, or see-through
+//   hovercard  the chart note never over its chart's labels and buttons (every chart of the best find and the panel, a 5 × 3 grid)
+//   spill      no text running out of its box
+// It must fail on v0.9.1 (site/app/index.html) and pass on v0.9.2; three planted faults must each be caught.
+const EDG = (p, root, only) => p.evaluate(EDGES, { root, only });
+const EDG_INSETS = { phone: { top: 59, bottom: 34, left: 0, right: 0 }, side: { top: 0, bottom: 21, left: 59, right: 59 } };
+async function edgSafe(p, kind) { // Chromium only: the device's notch and home bar (WebKit here runs zero insets)
+  if (BROWSER !== 'chromium' || !kind) return false;
+  try { const c = await p.context().newCDPSession(p); await c.send('Emulation.setSafeAreaInsetsOverride', { insets: EDG_INSETS[kind] }); await sleep(120); return true; } catch { return false; }
+}
+const EDG_VIEWS = [ // [name, open → the root to check (or null when it can't open here), close]
+  ['the page', async () => 'body', async () => {}],
+  ['the pool panel', async (p) => { await p.evaluate(() => document.querySelector('#best [data-act="detail"]').click()); await p.waitForSelector('#sheet:not([hidden])'); await calm(p, SHEET_MOVES); return '#sheet'; }, null],
+  ['the pool panel scrolled', async (p) => { await p.evaluate(() => { document.querySelector('#sheet-body').scrollTop = 700; }); await sleep(250); return '#sheet'; }, null],
+  ['the gem\'s why over the panel', async (p) => { if (!(await p.evaluate(() => { const b = document.querySelector('#sheet [data-act="gemwhy"]'); if (!b) return false; b.click(); return true; }))) return null; await p.waitForSelector('#gemwhy:not([hidden])', { timeout: 3000 }).catch(() => {}); await sleep(350); return '#gemwhy'; }, async (p) => { await p.keyboard.press('Escape'); await sleep(200); }],
+  ['the pair view', async (p) => { await p.evaluate(() => { document.querySelector('#sheet-body').scrollTop = 0; const b = document.querySelector('#sheet-pair'); if (b && !b.hidden) b.click(); }); await sleep(450); return '#sheet'; }, async (p) => { await p.click('#sheet-close').catch(() => {}); await calm(p, SHEET_MOVES); }],
+  ['a term\'s note', async (p) => { if (!(await p.evaluate(() => { const b = document.querySelector('#best [data-act="term"]'); if (!b) return false; window.dispatchEvent(new WheelEvent('wheel')); b.scrollIntoView({ block: 'center' }); b.click(); return true; }))) return null; await sleep(250); return '#pop'; }, async (p) => { await p.keyboard.press('Escape'); await sleep(150); }],
+  ['the explanation card', async (p) => { if (!(await p.evaluate(() => { const e = document.querySelector('#best .bignum'); if (!e || !window.__lpsHooks.hxShow) return false; e.scrollIntoView({ block: 'center' }); window.__lpsHooks.hxShow(e); return true; }))) return null; await sleep(350); return '#hx'; }, async (p) => { await p.evaluate(() => window.__lpsHooks.hxShow(null)); await sleep(150); }],
+  ['the explanation sheet', async (p) => { if (!(await p.evaluate(HX_HOLD, { sel: '#best .bignum', ms: 520 }).then((a) => !a.err).catch(() => false))) return null; await sleep(400); return (await p.isVisible('#hx-card')) ? '#hx' : null; }, async (p) => { await p.evaluate(() => window.__lpsHooks.hxShow(null)); await sleep(150); }],
+  ['More', async (p) => { if (!(await p.isVisible('#bb-more'))) return null; await p.click('#bb-more'); await sleep(450); return '#bmore'; }, async (p) => { await p.keyboard.press('Escape'); await sleep(250); }],
+  ['the error sheet', async (p) => { await p.evaluate(() => setTimeout(() => { throw new Error('a made-up fault for the edges walk'); }, 0)); await sleep(350); if (!(await p.isVisible('#eb-open'))) return null; await p.click('#eb-open'); await sleep(450); return (await p.isVisible('#ebsheet')) ? '#ebsheet' : null; }, async (p) => { await p.click('#eb-close').catch(() => {}); await sleep(200); await p.evaluate(() => { const b = document.querySelector('#eb-dis'); if (b && b.getClientRects().length) b.click(); }); await sleep(150); }],
+  ...['overview', 'history', 'liquidity', 'pair', 'compare'].map((v) => [`the workspace's ${v}`, async (p) => { if (!(await p.evaluate(() => document.querySelector('#ws') && !document.querySelector('#ws').hidden))) { await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); document.querySelector('#best [data-act="ws-hist"]').click(); }); await wsWait(p); } await p.click(`#ws-tabs [data-v="${v}"]`).catch(() => {}); await sleep(450); return '#ws'; }, null]),
+  ['the workspace\'s History scrolled', async (p) => { await p.click('#ws-tabs [data-v="history"]').catch(() => {}); await sleep(400); await p.evaluate(() => { const b = document.querySelector('#ws-body'); b.scrollTop = 420; }); await sleep(300); return '#ws'; }, async (p) => { await p.keyboard.press('Escape'); await sleep(150); await p.keyboard.press('Escape'); await wsWait(p, false, 3000); }],
+];
+async function edgWalk(p, tag, found, views, o = {}) {
+  for (const [name, open, close] of EDG_VIEWS) {
+    let root = null;
+    try { root = await open(p); } catch (e) { found.push(`${tag} ${name} · the walk stopped: ${String(e.message).split('\n')[0].slice(0, 70)}`); continue; }
+    if (!root) continue;
+    views.n++;
+    for (const x of await EDG(p, root === 'body' ? null : root, ['closeedge', 'sticky', 'spill'])) found.push(`${tag} ${name} · ${x.kind} ${x.sec}: ${x.a} × ${x.b}`);
+    if (o.shots && SHOTS) await snap(p, `edges-${tag}-${name.replace(/\W+/g, '-')}`);
+    if (close) try { await close(p); } catch { /* the next view reopens what it needs */ }
+  }
+  await p.evaluate(() => scrollTo(0, 0)); await sleep(150);
+}
+async function edgHover(p, tag, found, views) { // every chart of the best find and of the panel, a 5 × 3 grid of hovers
+  for (const where of ['#best', '#sheet']) {
+    if (where === '#sheet') { await p.evaluate(() => document.querySelector('#best [data-act="detail"]').click()); await p.waitForSelector('#sheet:not([hidden])'); await calm(p, SHEET_MOVES); }
+    const ids = await p.$$eval(`${where} [data-pz]`, (h) => h.filter((x) => x.getClientRects().length && x.getBoundingClientRect().width >= 80).map((x) => x.dataset.pz));
+    for (const id of ids) {
+      const h = p.locator(`${where} [data-pz="${id}"]`).first();
+      await h.scrollIntoViewIfNeeded().catch(() => {}); await sleep(120);
+      const bb = await h.boundingBox(); if (!bb) continue;
+      for (const fy of [0.15, 0.5, 0.85]) for (const fx of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+        await p.mouse.move(bb.x + bb.width * fx, bb.y + bb.height * fy, { steps: 2 }); await sleep(90);
+        views.n++;
+        for (const x of await EDG(p, null, ['hovercard'])) found.push(`${tag} ${id} at ${fx},${fy} · ${x.kind}: ${x.a}`);
+      }
+      await p.mouse.move(1, 1); await sleep(60);
+    }
+  }
+  await p.click('#sheet-close').catch(() => {}); await calm(p, SHEET_MOVES);
+}
+async function testEdges(browser) {
+  const PH = DEVICE ? [['phone', { phone: true }, 'phone'], ['w360', { width: 360, height: 780 }, 'phone'], ['w430', { width: 430, height: 932 }, 'phone']] : [['w360', { width: 360, height: 780 }, 'phone'], ['w393', { width: 393, height: 852 }, 'phone'], ['w430', { width: 430, height: 932 }, 'phone']];
+  const LP = [['w768', { width: 768, height: 1024 }, null], ['w1300', { width: 1300, height: 860 }, null], ['w1440', { width: 1440, height: 900 }, null], ['w1920', { width: 1920, height: 1080 }, null]];
+  const sets = [...PH, ...LP, ...(BROWSER === 'chromium' ? [['side852', { width: 852, height: 393 }, 'side']] : [])];
+  let sa = 0;
+  for (const c of ['default', 'long']) {
+    const found = [], views = { n: 0 }, errs = [];
+    for (const [tag, o, ins] of c === 'long' ? sets.filter(([t]) => /^(phone|w360|w393|w1440)$/.test(t)) : sets) {
+      for (const wk of c === 'long' ? ['30d'] : ['24h', '7d', '30d']) {
+        const t = await openUnlocked(browser, c, { ...o, win: wk, storage: { 'lps.hint': '1' } }), p = t.page;
+        if (await edgSafe(p, ins)) sa++;
+        try { await edgWalk(p, `${tag} ${wk}`, found, views, { shots: wk === '30d' && /^(phone|w393|w1440)$/.test(tag) }); } catch (e) { errs.push(String(e.message).split('\n')[0].slice(0, 100)); }
+        if (t.errors.filter((x) => !/a made-up fault for the edges walk/.test(x)).length) errs.push(t.errors.find((x) => !/a made-up fault/.test(x)));
+        await t.ctx.close();
+      }
+    }
+    const kinds = [...new Set(found.map((f) => (/· (\w+) /.exec(f) || [])[1]))];
+    ok(`edges ${c}: every Close 8 px inside its panel (safe area out), off its head's rule; nothing sticky over text; no text spilling out of its box (${views.n} views, ${MODE || 'own look'}, 3 windows)`, found.length === 0, `${found.length} (${kinds.join(', ')}): ${found.slice(0, 4).join(' | ')}`);
+    ok(`edges ${c}: the walk ran without page errors`, errs.length === 0, errs[0]);
+  }
+  if (BROWSER === 'chromium') ok(`edges: the safe area was set on the phone widths (Chromium's override, ${sa} pages)`, sa >= 3, String(sa));
+  { // the chart note over its chart's labels and buttons
+    const found = [], views = { n: 0 };
+    for (const [tag, o] of [PH[0], LP[2], LP[0]].map(([t, x]) => [t, x])) {
+      const t = await openUnlocked(browser, 'default', { ...o, storage: { 'lps.hint': '1' } }), p = t.page;
+      try { await edgHover(p, tag, found, views); } catch (e) { found.push(`${tag} · the hover walk stopped: ${String(e.message).split('\n')[0].slice(0, 70)}`); }
+      await t.ctx.close();
+    }
+    ok(`edges: the chart note never lies over its chart's labels or buttons (${views.n} hovers on every chart of the best find and the panel)`, found.length === 0 && views.n >= 60, `${found.length}: ${found.slice(0, 4).join(' | ')}`);
+  }
+  // rule 13: three planted faults, each caught by its check (a Close pushed to the edge, a sticky card over the window's tabs, a number
+  // spilling out of its box), and the note pinned over the map's labels
+  {
+    const t = await openUnlocked(browser, 'default', { width: 393, height: 852 }), p = t.page, got = {};
+    await p.evaluate(() => document.querySelector('#best [data-act="detail"]').click()); await p.waitForSelector('#sheet:not([hidden])'); await calm(p, SHEET_MOVES);
+    await p.addStyleTag({ content: '#sheet-close{margin-right:-10px}' }); await sleep(100);
+    got.close = (await EDG(p, '#sheet', ['closeedge'])).length;
+    await p.click('#sheet-close').catch(() => {}); await calm(p, SHEET_MOVES);
+    await p.addStyleTag({ content: '#best .bignum{display:block;width:30px;white-space:nowrap}' }); await sleep(100);
+    got.spill = (await EDG(p, '#best', ['spill'])).length;
+    await p.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); document.querySelector('#best [data-act="ws-hist"]').click(); }); await wsWait(p);
+    await p.click('#ws-tabs [data-v="history"]').catch(() => {}); await sleep(400);
+    await p.addStyleTag({ content: '#ws-apr{position:sticky;top:0;z-index:2;margin-bottom:-46px;background:var(--head)}' }); await sleep(150);
+    got.sticky = (await EDG(p, '#ws', ['sticky'])).length;
+    await p.keyboard.press('Escape'); await sleep(150); await p.keyboard.press('Escape'); await wsWait(p, false, 3000);
+    const h = p.locator('#best [data-pz^="liq"]').first(); await h.scrollIntoViewIfNeeded(); await sleep(150);
+    const bb = await h.boundingBox(); await p.mouse.move(bb.x + bb.width * 0.5, bb.y + bb.height * 0.6, { steps: 2 }); await sleep(120);
+    await p.evaluate(() => { const l = document.querySelector('#best .mlab, #best .cpill'), t = document.querySelector('#ctip'); if (l && t) { const r = l.getBoundingClientRect(); t.style.transform = `translate(${Math.round(r.left)}px,${Math.round(r.top - 4)}px)`; } });
+    got.hover = (await EDG(p, null, ['hovercard'])).length;
+    await t.ctx.close();
+    ok(`edges: planted faults are caught: Close pushed past the edge (${got.close}), a sticky card over the window's tabs (${got.sticky}), a number spilling out of its box (${got.spill}), the note pinned over the map's labels (${got.hover})`, got.close > 0 && got.sticky > 0 && got.spill > 0 && got.hover > 0, JSON.stringify(got));
+  }
+}
+
+// ---------- v0.9.2 · a loss reads as a loss; a list that recommends leaves it out (the owner: "I'm seeing negative APR numbers") ----------
+// The rule worked out here from the made-up data (never the page's code): a net under 0 shows its rate with what it loses a day at
+// the ticket ("loses $x/day"; a pill: "loss"), never a bare "−20% (−$0.55/day)". New since you last looked and a pair's "best to
+// enter" leave a pool that lost out (Next best, the best find and the Top 10: the nextbest group); every other list keeps it, as a
+// loss. The Compare picker lists a pool that pays before one that lost. σ measured on the pool's own hours ('1h-pool') says so.
+const LOSS_READ = () => { // every visible net rate under 0, and whether its own badge, pill or line says it loses
+  const out = [];
+  for (const e of document.querySelectorAll('[data-apr], [data-aprb]')) {
+    if (!e.getClientRects().length || e.closest('[hidden], .sh')) continue;
+    const v = e.dataset.apr !== undefined ? e.dataset.apr : e.dataset.aprb;
+    if (v === '' || !(+v < 0)) continue;
+    const box = (e.matches('.aprb, .aprm') ? e : e.parentElement.closest('.aprb, .aprm, .apr, .big, td, li, .ns-row, .mc-v, .nt, p, .legend > *, .aprh-big, .lead')) || e.parentElement, t = (box.textContent || '').replace(/\s+/g, ' ');
+    if (!/^[−-]/.test(t.trim().replace(/^≈\s*/, '')) && !/[−-]\d/.test(t)) continue; // a rate that rounds to 0% is no loss
+    out.push({ where: (e.closest('[id]') || {}).id || '', ok: /\bloses?\b|\bloss\b/.test(t), t: t.slice(0, 60) });
+  }
+  return out;
+};
+async function testLoss(browser) {
+  const P = FXD.live.pools;
+  for (const [tag, o] of DEVICE ? [['phone', { phone: true }], ['laptop', { width: 1440, height: 900 }]] : [['w393', { width: 393, height: 852 }], ['w1440', { width: 1440, height: 900 }]]) {
+    const t = await openUnlocked(browser, 'default', { ...o, win: '30d' }), p = t.page, bad = [];
+    let seen = 0;
+    const look = async (where) => { const r = await p.evaluate(LOSS_READ); seen += r.length; for (const x of r) if (!x.ok) bad.push(`${where} #${x.where}: ${x.t}`); };
+    for (const wk of ['24h', '7d', '30d']) {
+      await setWin(p, wk); await look(`page ${wk}`);
+      // New since you last looked: no pool that lost; the tile says how many it left out
+      const ns = await p.evaluate(() => ({ ids: [...document.querySelectorAll('#ns-body .ns-row')].map((r) => r.dataset.id), txt: document.querySelector('#ns-body').textContent }));
+      const since = Date.now() - 864e5 * 1.0001, fresh = P.filter((q) => Number.isFinite(q.gemFirstAt) && q.gemFirstAt > FXD.live.t - 864e5 && q.verified !== false), lost = fresh.filter((q) => !nbPays(q, wk)).length;
+      ok(`loss ${tag} ${wk}: New since you last looked lists no pool that lost (${ns.ids.length} rows) and says how many it left out (${lost})`, ns.ids.every((id) => nbPays(P.find((q) => q.id === id), wk)) && (lost ? new RegExp(`${lost} losing pools? left out`).test(ns.txt) : !/losing/.test(ns.txt)), JSON.stringify({ ns: ns.txt.slice(0, 140), lost, since: since > 0 }));
+    }
+    // a losing pool's panel, its pair view, the workspace's tabs and Compare
+    const loser = P.find((q) => nbNet(q, '30d') < -0.05 && q.verified !== false && P.filter((x) => x.pair === q.pair).length >= 2);
+    if (loser) {
+      await orPanel(p, loser.id); await look('panel');
+      const lead = await p.evaluate(() => (document.querySelector('#sheet [data-lead]') || {}).textContent || '');
+      ok(`loss ${tag}: a losing pool's panel says what it loses: "net loses ≈ $x/day (−y% a year)"`, /net loses ≈ \$[\d.,]+K?\/day \(−[\d.,]+% a year\)/.test(lead.replace(/\s+/g, ' ')), lead.slice(-80));
+      await p.evaluate(() => { const b = document.querySelector('#sheet-pair'); if (b && !b.hidden) b.click(); }); await sleep(450); await look('pair view');
+      const pv = await p.evaluate(() => ({ gold: [...document.querySelectorAll('#sheet table.pv tr.gold')].map((r) => r.dataset.id), cap: [...document.querySelectorAll('#sheet .caption')].map((c) => c.textContent).join(' ') }));
+      const pr = P.filter((q) => fxName(q) === fxName(loser) || q.pair === loser.pair);
+      ok(`loss ${tag}: the pair view's "best to enter" is never a pool that lost (${pv.gold.length} marked)`, pv.gold.every((id) => nbPays(P.find((q) => q.id === id), '30d')) && (pv.gold.length || /None to enter|no pool of this pair|No pool of this pair/i.test(pv.cap)), JSON.stringify({ pv, pays: pr.map((q) => nbPays(q, '30d')) }));
+      await p.click('#sheet-close'); await sleep(200);
+      await p.evaluate((id) => window.__lpsHooks.wsGo(id, 'overview'), loser.id); await wsWait(p);
+      for (const v of ['overview', 'history', 'pair', 'compare']) { await p.click(`#ws-tabs [data-v="${v}"]`).catch(() => {}); await sleep(400); await look('workspace ' + v); }
+      const chip = await p.evaluate(() => (document.querySelector('#ws-apr .k') || {}).textContent || '');
+      ok(`loss ${tag}: the workspace's chip says the loss: "LOSES ≈ $x/DAY AT $1K"`, /LOSES ≈ \$[\d.,]+K?\/DAY AT \$1K/.test(chip), chip);
+      if (await p.$('#ws [data-act="ws-cmp-add"]')) {
+        await p.click('#ws [data-act="ws-cmp-add"]'); await sleep(300);
+        const sug = await p.evaluate(() => [...document.querySelectorAll('#ws .ws-sug [data-act="ws-cmp-pick"]')].map((b) => b.dataset.id));
+        const peer = (id) => { const q = P.find((x) => x.id === id); return q && [q.t0.sym, q.t1.sym].map((x) => String(x).toUpperCase().replace(/^ETH$/, 'WETH')).sort().join() === [loser.t0.sym, loser.t1.sym].map((x) => String(x).toUpperCase().replace(/^ETH$/, 'WETH')).sort().join(); };
+        const others = sug.filter((id) => !peer(id)).map((id) => nbPays(P.find((q) => q.id === id), '30d'));
+        ok(`loss ${tag}: the Compare picker lists a pool that pays before one that lost (${others.length} beyond the pair)`, others.every((x, i) => i === 0 || x <= others[i - 1] || others[i - 1]), JSON.stringify(others));
+      }
+      await p.keyboard.press('Escape'); await sleep(150); await p.keyboard.press('Escape'); await wsWait(p, false, 3000);
+    }
+    ok(`loss ${tag}: every net under 0 on screen reads as a loss ("loses $x/day" or "loss"), never a bare number (${seen} seen)`, seen >= 10 && bad.length === 0, `${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
+    // σ from the pool's own hours ('1h-pool')
+    const own = P.find((q) => q.pair === V092.ownHours);
+    await setWin(p, '7d'); await orPanel(p, own.id);
+    const ex = await p.evaluate(() => (document.querySelector('#sheet [data-ex3]') || {}).textContent || '');
+    ok(`loss ${tag}: σ from the pool's own hours reads "swings measured hourly (pool’s own price)" (${own.pair}, 7D)`, /swings measured hourly \(pool’s own price\)$/i.test(ex), ex);
+    await p.click('#sheet-close'); await sleep(150);
+    ok(`loss ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
+    if (SHOTS) await snap(p, `loss-${tag}`);
+    await t.ctx.close();
+  }
+}
 const groups = { unlock: testUnlock, layout: testLayout, windows: testWindows, states: testStates, tabs: testTabs, daily: testDaily, pairs: testPairs, charts: testCharts, pan: testPan, depth: testDepth, history: async (b) => { await testHistory(b); if (!(BROWSER === 'webkit' && MODE === '3d' && !opt('only'))) await testWsHistory(b); else console.log('  · history (workspace): in the WebKit 2D job'); }, stable: testStable, touch: testTouch, sheets: testSheets, sticky: testSticky, top: testTop, header: testHeader, zoomfit: testZoomFit, overlap: testOverlap, rows: testRows, refresh: testRefresh, market: testMarket, fav: testFav, table: testTable2, similar: testSimilar, chains: testChains, highlight: testHighlight, search: testSearch, links: testLinks, terms: testTerms, fold: testFold, locknote: testLockNote, clicks: testClicks, motion: testMotion, merge: testMerge, feebar: testFeeBar, stablewalk: testStableWalk, flash: testFlash, dates: testDates, feescale: testFeeScale, perday: testPerDay, disc: testDisc, view: testView , balance: testBalance, wraps: testWraps, floorlab: testFloorLab, iphone: testIphone, back: testBack, pull: testPull, full: testFull, way: async (b) => { await testWay(b); await testWayWs(b); }, qsearch: testQsearch, stress: testStress,
   workspace: testWorkspace, compare: testCompare, deeplink: testDeeplink, tiers: testTiers, tools: testTools,
-  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim, orient: testOrient, chips: testChips, hooks: testHooks, nextbest: testNextBest }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
+  guest: testGuest, member: testMember, guestend: testGuestEnd, guestadmin: testGuestAdmin, guest180: testGuest180, recovery: testRecovery, passchange: testPassChange, mismatch: testMismatch, histbtn: testHistBtn, apr: testApr, errbadge: testErrBadge, spike: testSpike, scatter: testScatter, explainer: testExplainer, refreshcd: testRefreshCd, standout: testStandout, tokenlinks: testTokenLinks, lazy3d: testLazy3d, a11yfix: testA11yFix, bottombar: testBottomBar, holdx: testHoldx, why: testWhy, archive: testArchive, fit: testFit, numbers: testNumbers, lines: testLines, cover: testCover, mvalued: testMvalued, cut: testCut, sources: testSources, sim: testSim, orient: testOrient, chips: testChips, hooks: testHooks, nextbest: testNextBest, edges: testEdges, loss: testLoss }; // v0.7.0 // v0.6.0 (the history group adds the workspace's History, way the workspace's ways out)
 const WK_2D_ONLY = new Set(['numbers', 'iphone', 'full', 'way', 'qsearch', 'stress', 'compare', 'deeplink', 'tiers', 'guest', 'member', 'guestend', 'guestadmin', 'guest180', 'recovery', 'passchange', 'mismatch', 'histbtn', 'apr', 'errbadge', 'explainer', 'refreshcd', 'tokenlinks', 'lazy3d', 'a11yfix', 'holdx', 'why', 'archive', 'fit', 'cut', 'sources']); // look-independent (histbtn walks both looks in the WebKit 2D job) (the fit, the full view, the ways out)
 // v0.8.9: the WebKit 2D job ends within seconds of its 60 minutes; the 3D job has about a quarter of an hour to spare: these run there
-const WK_3D_ONLY = new Set(['sim', 'orient', 'chips', 'hooks', 'nextbest']); // v0.9.0: the WebKit 3D job has the time to spare
+const WK_3D_ONLY = new Set(['sim', 'orient', 'chips', 'hooks', 'nextbest', 'edges', 'loss']); // v0.9.2: edges and loss too // v0.9.0: the WebKit 3D job has the time to spare
 const REPEAT = Math.max(1, Math.min(9, +opt('repeat', 1) || 1)); // --repeat N: the groups N times over (hunting a timing fault)
 try {
   for (let rep = 0; rep < REPEAT; rep++) for (const g of ONLY) {

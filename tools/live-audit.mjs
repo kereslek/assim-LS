@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER } from './overlap.mjs';
+import { TEXT_OVERLAP, DISC_FOOT, BAD_NUMBERS, MARK_LINES, STICKY_COVER, EDGES } from './overlap.mjs';
 import { FINGERS, HOST_BOX, pinchPts } from './gestures.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -827,7 +827,9 @@ async function part7(page, run, skip) {
 async function overlaps(page, run, tag) {
   const rep = {};
   let views = 0;
-  const look = async (root) => { views++; for (const x of await page.evaluate(TEXT_OVERLAP, { root, safe: true })) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; } };
+  // v0.9.2: and EDGES (a panel's Close inside 8 px of its edge or on its head's rule, a sticky box over text, text spilling out of its
+  // box), which v0.9.1's audit never ran: it read "overlap: 0 findings" while the owner saw them (kinds and pixels only)
+  const look = async (root) => { views++; for (const x of [...await page.evaluate(TEXT_OVERLAP, { root, safe: true }), ...await page.evaluate(EDGES, { root, safe: true, only: ['closeedge', 'sticky', 'spill'] })]) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; } };
   const press = (sel) => page.evaluate((sel) => { const b = document.querySelector(sel); if (!b || b.disabled) return false; window.dispatchEvent(new WheelEvent('wheel')); b.scrollIntoView({ block: 'center' }); b.click(); return true; }, sel);
   const esc = async () => { await page.keyboard.press('Escape'); await sleep(150); };
   await page.evaluate(() => scrollTo(0, 0)); await sleep(250);
@@ -877,7 +879,30 @@ async function overlaps(page, run, tag) {
     await look('#sheet');
     await page.evaluate(() => { document.querySelector('#sheet-body').scrollTop = 600; }); await sleep(150); await page.evaluate(REST);
     await look('#sheet');
+    await page.evaluate(() => { document.querySelector('#sheet-body').scrollTop = 0; }); await sleep(150);
+    if (await press('#sheet [data-act="gemwhy"]')) { await page.waitForSelector('#gemwhy:not([hidden])', { timeout: 3000 }).catch(() => {}); await sleep(350); await look('#gemwhy'); await esc(); }
     await page.click('#sheet-close').catch(() => {}); await sleep(250);
+  }
+  // v0.9.2: a term's note and the explanation card (their ✕ hung past their padding), and the chart note over every chart of the best
+  // find and the panel (it lay over the map's own labels and buttons): a 5 × 3 grid of hovers on each
+  if (await press('#best [data-act="term"]')) { await sleep(250); await look('#pop'); await esc(); }
+  if (await page.evaluate(() => { const e = document.querySelector('#best .bignum'); if (!e || !window.__lpsHooks || !window.__lpsHooks.hxShow) return false; e.scrollIntoView({ block: 'center' }); window.__lpsHooks.hxShow(e); return true; })) { await sleep(350); await look('#hx'); await page.evaluate(() => window.__lpsHooks.hxShow(null)); await sleep(150); }
+  for (const where of ['#best', '#sheet']) {
+    if (where === '#sheet' && !(await press('#best [data-act="detail"]'))) break;
+    if (where === '#sheet') { await page.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await sleep(500); }
+    const ids = await page.$$eval(`${where} [data-pz]`, (h) => h.filter((x) => x.getClientRects().length && x.getBoundingClientRect().width >= 80).map((x) => x.dataset.pz)).catch(() => []);
+    for (const id of ids) {
+      const h = page.locator(`${where} [data-pz="${id}"]`).first();
+      await h.scrollIntoViewIfNeeded().catch(() => {}); await sleep(120);
+      const bb = await h.boundingBox().catch(() => null); if (!bb) continue;
+      for (const fy of [0.15, 0.5, 0.85]) for (const fx of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+        await page.mouse.move(bb.x + bb.width * fx, bb.y + bb.height * fy, { steps: 2 }).catch(() => {}); await sleep(90);
+        views++;
+        for (const x of await page.evaluate(EDGES, { safe: true, only: ['hovercard'] })) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; }
+      }
+      await page.mouse.move(1, 1).catch(() => {}); await sleep(60);
+    }
+    if (where === '#sheet') { await page.click('#sheet-close').catch(() => {}); await sleep(250); }
   }
   if (await press('#bt-lead tr.row')) { await sleep(1000); await look('#bt'); }
   // v0.8.4: the views v0.8.3 never looked at (Discovery's cards beyond a strip's first screen, the gem's why, the workspace:
@@ -899,7 +924,7 @@ async function overlaps(page, run, tag) {
   }
   const n = Object.values(rep).reduce((a, b) => a + b, 0);
   console.log(`[${tag}] overlap: ${views} views, ${n} findings${n ? ': ' + Object.entries(rep).map(([k, v]) => `${k} ×${v}`).join(', ') : ''}`);
-  run('overlap: no text or control collides with another, is cut off or runs past the edge, in every view walked (v0.8.4: Discovery, the workspace, both looks, four widths)', n === 0);
+  run('overlap: no text or control collides with another, is cut off or runs past the edge, in every view walked (v0.8.4: Discovery, the workspace, both looks, four widths; v0.9.2: a panel\'s Close inside 8 px of its edge, nothing sticky over text, no text spilling out of its box, the chart note off its chart\'s labels)', n === 0);
 }
 // v0.8.4: one pass through the views the overlap walk added (counts and element kinds only, never a word of the page)
 async function fitWalk(page, look, press, esc, rep) {

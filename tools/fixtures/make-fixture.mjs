@@ -440,6 +440,8 @@ function makeWindow(r, spec, pool, wk, opts) {
 // quarter of the other pools in the old format, with none of the fields (the page shows what it showed before). VELNA/WETH
 // already carries the high-gem pool with a loss: gem 59 and a negative net in the 24 h window (never a find).
 export const V091 = { spiky: 'IXPAX/USDC', proto: ['IXOR/WETH', 'GOYO/WETH'], dyn: 'JASAX/WETH', old: 'ORARX/USDC', loser: 'VELNA/WETH', unread: 'BRISK/WETH', keep: ['NUMA/USDC', 'PRAXO/USDC', 'XAIX/WETH', 'SELT/USDC', 'KOVA/WETH', 'MIRRA/USDC'] }; // keep: never old-format // unread: its protocol cut not read (null)
+// v0.9.2: sigBasis '1h-pool' (the scanner since 15 Dec 2026: σ from the pool's own hours where the market has none): KOVA/WETH
+export const V092 = { ownHours: 'KOVA/WETH' };
 export const v091Old = (p) => p.pair === V091.old || (!Object.values(V091).flat().includes(p.pair) && parseInt(String(p.id).slice(2, 6), 16) % 4 === 0);
 function addV091(pools) {
   for (const p of pools) {
@@ -452,7 +454,7 @@ function addV091(pools) {
     for (const wk of WINDOWS) {
       const w = p.w[wk];
       if (!w) continue;
-      w.sigBasis = isNum(w.sigma) ? (p.v === 3 ? '1h' : '1d') : null;
+      w.sigBasis = isNum(w.sigma) ? (p.v === 3 ? (p.pair === V092.ownHours ? '1h-pool' : '1h') : '1d') : null; // v0.9.2: one v3 pool's σ from its own hours
       let s = null;
       if (wk !== '24h') { // a day has no 3 biggest days
         const n = Math.round(w.days), v = daily.slice(-n).map((d) => (isNum(d.feesPer1k) ? d.feesPer1k : 0)), tot = v.reduce((a, x) => a + x, 0);
