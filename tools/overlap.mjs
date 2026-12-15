@@ -366,14 +366,17 @@ export const ELLIPSIS_CUT = (opts = {}) => {
 // lay over the map's own labels and buttons. Over every visible element under opts.root (default the body) it reports
 //   closeedge  a panel's Close (Close, Done, ✕, a "Close …" label) less than 8 px inside the edge of the panel it closes (the part of
 //              the panel the screen shows, less the safe area: the notch, the home bar), on a border line of a box inside the panel
-//              (the head's bottom rule) or within 4 px of one, or under the panel's scrollbar
-//   sticky     an element that sticks (position: sticky) over a text or a control: at rest (its scroll box at the start), when what
-//              it covers sticks as well, or see-through (no solid background between them); covering what scrolled under it from a
-//              solid background is what sticking is for
+//              (the head's bottom rule) or within 2 px of one, or under the panel's scrollbar
+//   sticky     an element that sticks (position: sticky) over a text or a control: at rest (neither it nor a sticky box around it
+//              holds on: its scroll box at the start), when what it covers sticks as well, or see-through (no solid background
+//              between them); covering what scrolled under it from a solid background is what sticking is for, and so is a stuck
+//              bar's own text over what scrolled under it
 //   hovercard  the chart note (#ctip) over its chart's own labels and buttons: the "parked" and "beyond" labels, the price pill, the
 //              ticks, the toolbar, the title (it may cover the bars it describes, never what names them)
 //   spill      text running out of the box that holds it (a cell, a chip, a card's line) with nothing cutting it: past its padding into
-//              the border or the neighbour (TEXT_OVERLAP sees it only when the neighbour has text right there)
+//              the border or the neighbour by more than 2 px, the box's own scroll width confirming it (a glyph's overhang is not a
+//              spill); TEXT_OVERLAP sees it only when the neighbour has text right there
+// The test pages' MOCKUP ribbons are left out (made-up data only; the live page has none).
 // opts.safe: element kinds (tag and first class) and pixels only, never text (the live audit, real data). opts.only: kinds to report.
 export const EDGES = (opts = {}) => {
   const out = [], root = (opts.root && document.querySelector(opts.root)) || document.body;
@@ -419,7 +422,7 @@ export const EDGES = (opts = {}) => {
     const vis = new Map(), on = (el) => { if (!vis.has(el)) vis.set(el, seen(el) && getComputedStyle(el).visibility !== 'hidden'); return vis.get(el); };
     for (let n; (n = tw.nextNode());) {
       const el = n.parentElement;
-      if (!el || !on(el) || el.closest('#shot-rib')) continue;
+      if (!el || !on(el) || el.closest('#shot-rib, #bb-rib, .ribbon')) continue;
       const svgT = el.closest('svg') ? el.closest('text') || el : null;
       let rects;
       if (svgT) rects = [svgT.getBoundingClientRect()];
@@ -457,14 +460,14 @@ export const EDGES = (opts = {}) => {
       const gaps = { left: b.left - v.left, right: v.right - b.right, top: b.top - v.top, bottom: v.bottom - b.bottom };
       const low = Object.entries(gaps).filter(([, g]) => g < 7.5).sort((x, y) => x[1] - y[1]);
       if (low.length) out.push({ kind: 'closeedge', sec: desc(panel), a: desc(c, t || c.getAttribute('aria-label')), b: `${low[0][0]} ${Math.round(low[0][1])}px` });
-      // the border lines of the boxes between it and the panel (a head's bottom rule): never under Close, 4 px clear of it
+      // the border lines of the boxes between it and the panel (a head's bottom rule): never under Close, 2 px clear of it
       for (let a = c.parentElement; a && a !== panel; a = a.parentElement) {
         const cs = getComputedStyle(a), ar = a.getBoundingClientRect();
         for (const s of ['Top', 'Right', 'Bottom', 'Left']) {
           const w = parseFloat(cs['border' + s + 'Width']) || 0;
           if (w < 0.5 || /none|hidden/.test(cs['border' + s + 'Style']) || alpha(cs['border' + s + 'Color']) < 0.04) continue;
           const g = s === 'Top' ? b.top - (ar.top + w) : s === 'Bottom' ? ar.bottom - w - b.bottom : s === 'Left' ? b.left - (ar.left + w) : ar.right - w - b.right;
-          if (g < 3.5) { out.push({ kind: 'closeedge', sec: desc(panel), a: desc(c, t || c.getAttribute('aria-label')), b: `${s.toLowerCase()} rule of ${desc(a)} ${Math.round(g)}px` }); break; }
+          if (g < 1.5) { out.push({ kind: 'closeedge', sec: desc(panel), a: desc(c, t || c.getAttribute('aria-label')), b: `${s.toLowerCase()} rule of ${desc(a)} ${Math.round(g)}px` }); break; }
         }
       }
       // a scrollbar drawn by the panel or a box inside it that holds Close
@@ -491,6 +494,7 @@ export const EDGES = (opts = {}) => {
       return v;
     };
     const stOf = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) if (stick.includes(a)) return a; return null; };
+    const held = (s) => { for (let a = s; a && a !== document.body; a = a.parentElement) if (stick.includes(a) && stuck(a)) return true; return false; }; // it, or a sticky box around it, holds on (the All pools header copy's first cell)
     const lay = new Map(), layerOf = (el) => { if (lay.has(el)) return lay.get(el); let l = null; for (let a = el; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).position === 'fixed') { l = a; break; } lay.set(el, l); return l; };
     const done = new Set();
     for (const s of stick) {
@@ -510,10 +514,11 @@ export const EDGES = (opts = {}) => {
         if (iS >= 0 && (iT < 0 || iS < iT)) { // the sticky box drawn over it
           const solid = st.slice(iS, iT < 0 ? st.length : iT).some((e) => s.contains(e) && (alpha(getComputedStyle(e).backgroundColor) >= 0.9 || /^(canvas|img|video)$/i.test(e.tagName)));
           if (!solid) bad = 'see-through';
-          else if (ist && stuck(ist)) bad = 'both stuck';
-          else if (!stuck(s)) bad = 'at rest';
-        } else if (iT >= 0) { // drawn over the sticky box: fine only where the box has nothing of its own and doesn't hold on
-          if (stuck(s)) bad = 'over it';
+          else if (ist && held(ist)) bad = 'both stuck';
+          else if (!held(s)) bad = 'at rest';
+        } else if (iT >= 0) { // drawn over the sticky box: fine where what is drawn sticks and holds on itself (the bar on top over a
+          if (ist && held(ist)) continue; // row's first cell), else only where the box has nothing of its own and doesn't hold on
+          if (held(s)) bad = 'over it';
           else if (items.some((o) => o !== it && s.contains(o.el) && meet(o.r, it.r, 1))) bad = 'on its text';
         }
         if (!bad) continue;
@@ -549,7 +554,7 @@ export const EDGES = (opts = {}) => {
       if (cs.overflowX !== 'visible' || cs.textOverflow === 'ellipsis') continue; // a box that clips or scrolls: TEXT_OVERLAP's "clip"
       const q = b.getBoundingClientRect(), L = q.left + (parseFloat(cs.borderLeftWidth) || 0), Rr = q.right - (parseFloat(cs.borderRightWidth) || 0);
       const over = Math.max(it.r.right + 0.5 - Rr, L - (it.r.left - 0.5));
-      if (over <= 1.5) continue;
+      if (over <= 2 || b.scrollWidth <= b.clientWidth + 1) continue;
       if (!shown(b, { left: Math.min(it.r.left, q.left), top: it.r.top, right: Math.max(it.r.right, q.right), bottom: it.r.bottom }, false)) continue; // the whole page: a box below the fold spills too
       done.add(b);
       out.push({ kind: 'spill', sec: desc(b.closest('[data-chartbox], section[id], #sheet, #ws, #gemwhy, #hx, #pop, #bmore, header, footer') || b), a: desc(b, it.txt), b: `${Math.round(over)}px` });

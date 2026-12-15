@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-zabYnySiCzXCQ5IfaAEv3+B6F42gViVIfypAqo19UiU='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-OECFDLAdUC5gv3Mo6TDHkJTJ/dpYcqAIL63r6TUN30I='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -554,7 +554,8 @@ tr.sel td{background:rgba(22,199,132,.08)}
 @media (max-width:700px){
   .sheet-card{top:max(10px,env(safe-area-inset-top));border-left:0;border-top:1px solid var(--line2);border-radius:14px 14px 0 0;overflow:hidden;box-shadow:0 -10px 30px rgba(0,0,0,.55)}
   .grab{display:flex}
-  .sheet-head{height:62px;padding-top:12px;padding-bottom:6px} /* v0.9.2: Close 12 px under the sheet's top (the grab bar above it) and 5 px clear of the head's rule (it sat on it) */
+  .sheet-head{height:58px;padding-top:10px;padding-bottom:4px} /* v0.9.2: Close 10 px under the sheet's top and 3 px clear of the head's rule (it sat on it); still one slim row (≤ 60 px with the border) */
+  .grab{left:84px;right:84px} /* v0.9.2: the grab strip keeps off Close and the pair's mark (a swipe on the head still closes) */
 }
 .dsec{display:grid;gap:6px;min-width:0}
 .wtbl td,.wtbl th{padding:5px 8px}
@@ -3934,7 +3935,8 @@ function renderGlance() {
   const bench = $('#bench');
   bench.dataset.id = bp ? bp.id : '';
   bench.disabled = !bp;
-  bench.innerHTML = `<span class="lbl">BENCH ${bp ? esc(pairTxt(bp)) : DASH}</span><span class="big${bw && bw.net < 0 ? ' neg' : ''}">${bw && isLoss(bw.net) ? `net ${aprPd(bw.net, { block: true })}` : `${aprPd(bw && bw.net, { sign: true })} net`}</span>`
+  // v0.9.2: "net" first, the $/day on a line of its own (a big loss ran out of the tile on a phone: "−79% (−$210/day) net")
+  bench.innerHTML = `<span class="lbl">BENCH ${bp ? esc(pairTxt(bp)) : DASH}</span><span class="big${bw && bw.net < 0 ? ' neg' : ''}">net ${aprPd(bw && bw.net, { sign: true, block: true })}</span>`
     + `<span class="line">edge ${times(be)}${isNum(be) ? (be >= 1 ? ': fees cover LVR' : ': fees don’t cover LVR') : ''}</span>`
     + `<span class="line">${WIN_WORD[wk]} · fees ${aprPd(bw && bw.feeApr)} · LVR ${aprPd(bw && bw.lvr)}</span>`;
 }

@@ -595,8 +595,10 @@ async function testPairs(browser) {
     await p.click('#sheet-win [data-w="24h"]');
     await sleep(200);
     const b = await read();
-    ok(`pairs ${tag}: it follows the window switch`, b.body !== a.body && b.gold.length === 1 && b.gold[0].id !== a.gold[0].id);
-    ok(`pairs ${tag}: …and in every window the best to enter is never unverified`, b.gold.length === 1 && !/UNVERIFIED/.test(b.gold[0].txt));
+    // v0.9.2: a pool that lost in the window is never best to enter: in the 24-hour window every checked pool of this pair lost (made up)
+    const pays24 = FXD.live.pools.filter((q) => q.pair === 'VELNA/WETH' && q.verified !== false && Number.isFinite(q.w['24h'] && q.w['24h'].net) && q.w['24h'].net > 0);
+    ok(`pairs ${tag}: it follows the window switch: ${pays24.length ? 'another best to enter' : 'no pool paid in the 24-hour window, so none is best to enter and the caption says so'}`, b.body !== a.body && (pays24.length ? b.gold.length === 1 && b.gold[0].id !== a.gold[0].id : b.gold.length === 0 && /None to enter: no pool of this pair paid in the 24-hour window/.test(b.body)), JSON.stringify({ gold: b.gold.length, pays: pays24.length }));
+    ok(`pairs ${tag}: …and in every window the best to enter is never unverified`, b.gold.length <= 1 && b.gold.every((g) => !/UNVERIFIED/.test(g.txt)));
     // a row opens that pool in the best-find card
     const pick = await p.evaluate(() => { const tx = (x) => { const c = x.children[0].cloneNode(true); c.querySelectorAll('.tag').forEach((e) => e.remove()); return c.textContent.replace(/History$/, ''); }; // v0.9.1: its tags left out (the v3 pool on Ethereum; the v4 one ends in "· ETH" too once its tags are gone)
       const r = [...document.querySelectorAll('#sheet tr[data-act="pair-row"]')].find((x) => !x.classList.contains('gold') && /v3 · ETH$/.test(tx(x))); return r ? r.dataset.id : document.querySelector('#sheet tr[data-act="pair-row"]:not(.gold)').dataset.id; });
