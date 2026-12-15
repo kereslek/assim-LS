@@ -887,7 +887,9 @@ async function overlaps(page, run, tag) {
   // find and the panel (it lay over the map's own labels and buttons): a 5 × 3 grid of hovers on each
   if (await press('#best [data-act="term"]')) { await sleep(250); await look('#pop'); await esc(); }
   if (await page.evaluate(() => { const e = document.querySelector('#best .bignum'); if (!e || !window.__lpsHooks || !window.__lpsHooks.hxShow) return false; e.scrollIntoView({ block: 'center' }); window.__lpsHooks.hxShow(e); return true; })) { await sleep(350); await look('#hx'); await page.evaluate(() => window.__lpsHooks.hxShow(null)); await sleep(150); }
+  const hv0 = Date.now(); // at most two minutes of hovers a profile (WebKit reads a page more slowly)
   for (const where of ['#best', '#sheet']) {
+    if (Date.now() - hv0 > 120e3) break;
     if (where === '#sheet' && !(await press('#best [data-act="detail"]'))) break;
     if (where === '#sheet') { await page.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await sleep(500); }
     const ids = await page.$$eval(`${where} [data-pz]`, (h) => h.filter((x) => x.getClientRects().length && x.getBoundingClientRect().width >= 80).map((x) => x.dataset.pz)).catch(() => []);
@@ -896,6 +898,7 @@ async function overlaps(page, run, tag) {
       await h.scrollIntoViewIfNeeded().catch(() => {}); await sleep(120);
       const bb = await h.boundingBox().catch(() => null); if (!bb) continue;
       for (const fy of [0.15, 0.5, 0.85]) for (const fx of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+        if (Date.now() - hv0 > 120e3) break;
         await page.mouse.move(bb.x + bb.width * fx, bb.y + bb.height * fy, { steps: 2 }).catch(() => {}); await sleep(90);
         views++;
         for (const x of await page.evaluate(EDGES, { safe: true, only: ['hovercard'] })) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; }
