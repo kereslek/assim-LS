@@ -358,3 +358,202 @@ export const ELLIPSIS_CUT = (opts = {}) => {
   }
   return { n, bad };
 };
+
+// v0.9.2 (the owner's iPhone and laptop, 15 Dec 2026: "overlapping texts across the dashboard … the close button seems to be laying
+// over the edge of that slide"): what TEXT_OVERLAP never looked at, as it compares only things in one layer that stick alike.
+// The live audit reported "overlap: 0 findings" on v0.9.1 while the pool panel's Close sat on its head's bottom rule on a phone, 6 px
+// from the panel's top on a laptop, the note's and the explanation card's ✕ hung past their cards' padding, and the map's hover card
+// lay over the map's own labels and buttons. Over every visible element under opts.root (default the body) it reports
+//   closeedge  a panel's Close (Close, Done, ✕, a "Close …" label) less than 8 px inside the edge of the panel it closes (the part of
+//              the panel the screen shows, less the safe area: the notch, the home bar), on a border line of a box inside the panel
+//              (the head's bottom rule) or within 4 px of one, or under the panel's scrollbar
+//   sticky     an element that sticks (position: sticky) over a text or a control: at rest (its scroll box at the start), when what
+//              it covers sticks as well, or see-through (no solid background between them); covering what scrolled under it from a
+//              solid background is what sticking is for
+//   hovercard  the chart note (#ctip) over its chart's own labels and buttons: the "parked" and "beyond" labels, the price pill, the
+//              ticks, the toolbar, the title (it may cover the bars it describes, never what names them)
+//   spill      text running out of the box that holds it (a cell, a chip, a card's line) with nothing cutting it: past its padding into
+//              the border or the neighbour (TEXT_OVERLAP sees it only when the neighbour has text right there)
+// opts.safe: element kinds (tag and first class) and pixels only, never text (the live audit, real data). opts.only: kinds to report.
+export const EDGES = (opts = {}) => {
+  const out = [], root = (opts.root && document.querySelector(opts.root)) || document.body;
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  const cls = (el) => (typeof el.className === 'string' ? el.className : (el.className && el.className.baseVal) || '').trim().split(/\s+/)[0] || '';
+  const desc = (el, txt) => (el.id ? '#' + el.id : el.tagName.toLowerCase() + (cls(el) ? '.' + cls(el) : '')) + (txt && !opts.safe ? ' "' + String(txt).trim().replace(/\s+/g, ' ').slice(0, 24) + '"' : '');
+  const alpha = (c) => { if (!c || c === 'transparent') return 0; const m = /rgba?\(([^)]*)\)/.exec(c); if (m) { const p = m[1].split(/[,/\s]+/).filter(Boolean); return p.length > 3 ? (p[3].endsWith('%') ? parseFloat(p[3]) / 100 : parseFloat(p[3])) : 1; } const s = /\/\s*([\d.]+%?)\s*\)$/.exec(c); return s ? (s[1].endsWith('%') ? parseFloat(s[1]) / 100 : parseFloat(s[1])) : 1; };
+  const seen = (el) => {
+    if (!el || el.closest('[hidden], template, script, style, noscript')) return false;
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0.5 && r.height > 0.5;
+  };
+  const R = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+  const meet = (a, b, d = 0) => { const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); return w > d && h > d ? { left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) } : null; };
+  // what an element's box still shows: cut by every ancestor that clips, and by the screen
+  const shown = (el, r0, screen = true) => {
+    let r = R(r0 || el.getBoundingClientRect());
+    for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') { if (cs.position === 'fixed') break; continue; }
+      const q = a.getBoundingClientRect(), bl = a.clientLeft || 0, bt = a.clientTop || 0;
+      const c = a.tagName.toLowerCase() === 'svg' ? q : { left: q.left + bl, top: q.top + bt, right: q.left + bl + (a.clientWidth || q.width), bottom: q.top + bt + (a.clientHeight || q.height) };
+      r = { left: Math.max(r.left, c.left), top: Math.max(r.top, c.top), right: Math.min(r.right, c.right), bottom: Math.min(r.bottom, c.bottom) };
+      if (r.right - r.left < 0.5 || r.bottom - r.top < 0.5) return null;
+      if (cs.position === 'fixed') break;
+    }
+    if (screen) r = { left: Math.max(r.left, 0), top: Math.max(r.top, 0), right: Math.min(r.right, vw), bottom: Math.min(r.bottom, vh) };
+    return r.right - r.left >= 0.5 && r.bottom - r.top >= 0.5 ? r : null;
+  };
+  // the safe area (a phone's notch, island and home bar; landscape sides): what env() gives the page
+  const pr = document.createElement('div');
+  pr.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+  document.documentElement.appendChild(pr);
+  const pcs = getComputedStyle(pr), sa = { t: parseFloat(pcs.paddingTop) || 0, r: parseFloat(pcs.paddingRight) || 0, b: parseFloat(pcs.paddingBottom) || 0, l: parseFloat(pcs.paddingLeft) || 0 };
+  pr.remove();
+  const want = (k) => !opts.only || opts.only.includes(k);
+  // texts (their line boxes, trimmed of the font's leading) and controls (their boxes) under the root
+  const CTL = 'button, a[href], [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, summary';
+  const items = [];
+  {
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeValue.trim() ? 1 : 2) });
+    const vis = new Map(), on = (el) => { if (!vis.has(el)) vis.set(el, seen(el) && getComputedStyle(el).visibility !== 'hidden'); return vis.get(el); };
+    for (let n; (n = tw.nextNode());) {
+      const el = n.parentElement;
+      if (!el || !on(el) || el.closest('#shot-rib')) continue;
+      const svgT = el.closest('svg') ? el.closest('text') || el : null;
+      let rects;
+      if (svgT) rects = [svgT.getBoundingClientRect()];
+      else { const rg = document.createRange(); rg.selectNodeContents(n); rects = [...rg.getClientRects()]; }
+      for (const r of rects) { if (r.width < 1 || r.height < 1) continue; const h = r.bottom - r.top; items.push({ el: svgT || el, txt: n.nodeValue, r: { left: r.left + 0.5, right: r.right - 0.5, top: r.top + h * 0.16, bottom: r.bottom - h * 0.16 }, node: svgT ? null : n }); }
+    }
+    // a control by the boxes it paints (its tap box can be larger and see-through: that part is not drawn), as TEXT_OVERLAP
+    const paints = (e) => { const cs = getComputedStyle(e); if (alpha(cs.backgroundColor) >= 0.04 || cs.backgroundImage !== 'none') return true; return ['Top', 'Right', 'Bottom', 'Left'].some((x) => parseFloat(cs['border' + x + 'Width']) >= 0.5 && !/none|hidden/.test(cs['border' + x + 'Style']) && alpha(cs['border' + x + 'Color']) >= 0.04); };
+    for (const c of root.querySelectorAll(CTL)) {
+      if (c.closest('svg') || !on(c)) continue;
+      const fld = c.matches('input, select, textarea'), boxes = fld || paints(c) ? [c.getBoundingClientRect()] : [...c.querySelectorAll('*')].filter((d) => !d.closest('svg') && d.closest(CTL) === c && on(d) && paints(d)).map((d) => d.getBoundingClientRect()).slice(0, 8);
+      for (const r of boxes) if (r.width >= 2 && r.height >= 2) items.push({ el: c, ctl: true, txt: c.getAttribute('aria-label') || c.textContent, r: { left: r.left + 1, right: r.right - 1, top: r.top + 1, bottom: r.bottom - 1 } });
+    }
+  }
+  // ---- closeedge ----
+  if (want('closeedge')) {
+    const CLOSE = '[data-act$="close"], [data-act$="-x"], [data-act="close-detail"], [data-act="g-done"], .pop-x, [aria-label^="Close"]';
+    for (const c of root.querySelectorAll(CLOSE)) {
+      if (!seen(c) || c.closest('svg')) continue;
+      const t = (c.textContent || '').replace(/[︎️]/g, '').trim();
+      if (!(/^(close|done|✕|×|x)?$/i.test(t) || /^close\b/i.test(c.getAttribute('aria-label') || ''))) continue; // "Go to the dashboard" and the like are not a panel's Close
+      let panel = null;
+      for (let a = c.parentElement; a && a !== document.body; a = a.parentElement) {
+        if (a.matches('[role="dialog"], [role="tooltip"]')) { panel = a; break; }
+        const cs = getComputedStyle(a), br = parseFloat(cs.borderTopLeftRadius) || 0;
+        if ((alpha(cs.backgroundColor) >= 0.5 || cs.backgroundImage !== 'none') && (br >= 4 || /fixed|absolute/.test(cs.position)) && a.getBoundingClientRect().width > c.getBoundingClientRect().width * 2) { panel = a; break; }
+      }
+      if (!panel) continue;
+      const b = c.getBoundingClientRect(), pc = getComputedStyle(panel), q = panel.getBoundingClientRect();
+      // the panel as seen: on the screen, out of the safe area, inside its own border
+      const v = { left: Math.max(q.left + (parseFloat(pc.borderLeftWidth) || 0), sa.l), top: Math.max(q.top + (parseFloat(pc.borderTopWidth) || 0), sa.t), right: Math.min(q.right - (parseFloat(pc.borderRightWidth) || 0), vw - sa.r), bottom: Math.min(q.bottom - (parseFloat(pc.borderBottomWidth) || 0), vh - sa.b) };
+      // a panel that scrolls (its body) carries Close only in its pinned head: Close scrolled out of view is no fault
+      const sb = shown(c);
+      if (!sb) continue;
+      const gaps = { left: b.left - v.left, right: v.right - b.right, top: b.top - v.top, bottom: v.bottom - b.bottom };
+      const low = Object.entries(gaps).filter(([, g]) => g < 7.5).sort((x, y) => x[1] - y[1]);
+      if (low.length) out.push({ kind: 'closeedge', sec: desc(panel), a: desc(c, t || c.getAttribute('aria-label')), b: `${low[0][0]} ${Math.round(low[0][1])}px` });
+      // the border lines of the boxes between it and the panel (a head's bottom rule): never under Close, 4 px clear of it
+      for (let a = c.parentElement; a && a !== panel; a = a.parentElement) {
+        const cs = getComputedStyle(a), ar = a.getBoundingClientRect();
+        for (const s of ['Top', 'Right', 'Bottom', 'Left']) {
+          const w = parseFloat(cs['border' + s + 'Width']) || 0;
+          if (w < 0.5 || /none|hidden/.test(cs['border' + s + 'Style']) || alpha(cs['border' + s + 'Color']) < 0.04) continue;
+          const g = s === 'Top' ? b.top - (ar.top + w) : s === 'Bottom' ? ar.bottom - w - b.bottom : s === 'Left' ? b.left - (ar.left + w) : ar.right - w - b.right;
+          if (g < 3.5) { out.push({ kind: 'closeedge', sec: desc(panel), a: desc(c, t || c.getAttribute('aria-label')), b: `${s.toLowerCase()} rule of ${desc(a)} ${Math.round(g)}px` }); break; }
+        }
+      }
+      // a scrollbar drawn by the panel or a box inside it that holds Close
+      for (let a = c.parentElement; a && a !== panel.parentElement; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        if (!/auto|scroll/.test(cs.overflowY)) continue;
+        const ar = a.getBoundingClientRect(), bw = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0), sbw = a.offsetWidth - a.clientWidth - bw;
+        if (sbw > 0.5 && b.right > ar.right - (parseFloat(cs.borderRightWidth) || 0) - sbw + 0.5) out.push({ kind: 'closeedge', sec: desc(panel), a: desc(c, t), b: `under the scrollbar of ${desc(a)}` });
+      }
+    }
+  }
+  // ---- sticky ----
+  if (want('sticky')) {
+    const stick = [...root.querySelectorAll('*')].filter((e) => !e.closest('svg') && getComputedStyle(e).position === 'sticky' && seen(e));
+    const stuckOf = new Map();
+    const stuck = (s) => { // displaced from where it would sit without sticking: it holds on while its box scrolls
+      if (stuckOf.has(s)) return stuckOf.get(s);
+      const r1 = s.getBoundingClientRect(), old = s.style.getPropertyValue('position'), pri = s.style.getPropertyPriority('position');
+      s.style.setProperty('position', 'static', 'important');
+      const r0 = s.getBoundingClientRect();
+      if (old) s.style.setProperty('position', old, pri); else s.style.removeProperty('position');
+      const v = Math.abs(r1.top - r0.top) > 0.5 || Math.abs(r1.left - r0.left) > 0.5;
+      stuckOf.set(s, v);
+      return v;
+    };
+    const stOf = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) if (stick.includes(a)) return a; return null; };
+    const lay = new Map(), layerOf = (el) => { if (lay.has(el)) return lay.get(el); let l = null; for (let a = el; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).position === 'fixed') { l = a; break; } lay.set(el, l); return l; };
+    const done = new Set();
+    for (const s of stick) {
+      const sb = shown(s);
+      if (!sb) continue;
+      for (const it of items) {
+        if (s.contains(it.el) || it.el.contains(s)) continue;
+        const m = meet(it.r, sb, 1);
+        if (!m) continue;
+        const ist = stOf(it.el);
+        if (ist && (ist.contains(s) || s.contains(ist))) continue;
+        if (layerOf(s) !== layerOf(it.el)) continue; // one floating layer over another (the workspace over the page) is intended
+        const x = (m.left + m.right) / 2, y = (m.top + m.bottom) / 2, st = document.elementsFromPoint(x, y);
+        if (!st.length || !(s.contains(st[0]) || it.el.contains(st[0]) || (st[0].contains(s) && st[0].contains(it.el)))) continue; // under something else
+        const iS = st.findIndex((e) => s.contains(e)), iT = st.findIndex((e) => e === it.el || it.el.contains(e));
+        let bad = null;
+        if (iS >= 0 && (iT < 0 || iS < iT)) { // the sticky box drawn over it
+          const solid = st.slice(iS, iT < 0 ? st.length : iT).some((e) => s.contains(e) && (alpha(getComputedStyle(e).backgroundColor) >= 0.9 || /^(canvas|img|video)$/i.test(e.tagName)));
+          if (!solid) bad = 'see-through';
+          else if (ist && stuck(ist)) bad = 'both stuck';
+          else if (!stuck(s)) bad = 'at rest';
+        } else if (iT >= 0) { // drawn over the sticky box: fine only where the box has nothing of its own and doesn't hold on
+          if (stuck(s)) bad = 'over it';
+          else if (items.some((o) => o !== it && s.contains(o.el) && meet(o.r, it.r, 1))) bad = 'on its text';
+        }
+        if (!bad) continue;
+        const k = desc(s) + '|' + desc(it.el) + '|' + bad;
+        if (done.has(k)) continue;
+        done.add(k);
+        out.push({ kind: 'sticky', sec: desc(s), a: desc(it.el, it.txt), b: bad });
+      }
+    }
+  }
+  // ---- hovercard ----
+  if (want('hovercard')) {
+    const tip = document.querySelector('#ctip');
+    const cur = document.querySelector('.pz-cur'), host = cur && cur.parentElement;
+    if (tip && !tip.hidden && seen(tip) && host) {
+      const tr = tip.getBoundingClientRect(), box = host.closest('[data-chartbox]') || host;
+      for (const it of items) {
+        if (!box.contains(it.el) || tip.contains(it.el)) continue;
+        if (!it.ctl && !it.el.closest('svg text, .mlab, .cpill, .bylab, .frlab, .tick, .pz-end, .lbl, h2, h3, h4, .hs-ct, .yax, .legend, [class*="lab"]') && host.contains(it.el)) continue; // bars' own marks
+        if (meet(it.r, tr, 1)) out.push({ kind: 'hovercard', sec: desc(box), a: desc(it.el, it.txt), b: desc(tip) });
+      }
+    }
+  }
+  // ---- spill ----
+  if (want('spill')) {
+    const done = new Set();
+    for (const it of items) {
+      if (!it.node || it.ctl) continue;
+      let b = it.el;
+      while (b && b !== document.body && /^(inline|contents)$/.test(getComputedStyle(b).display)) b = b.parentElement;
+      if (!b || b === document.body || done.has(b)) continue;
+      const cs = getComputedStyle(b);
+      if (cs.overflowX !== 'visible' || cs.textOverflow === 'ellipsis') continue; // a box that clips or scrolls: TEXT_OVERLAP's "clip"
+      const q = b.getBoundingClientRect(), L = q.left + (parseFloat(cs.borderLeftWidth) || 0), Rr = q.right - (parseFloat(cs.borderRightWidth) || 0);
+      const over = Math.max(it.r.right + 0.5 - Rr, L - (it.r.left - 0.5));
+      if (over <= 1.5) continue;
+      if (!shown(b, { left: Math.min(it.r.left, q.left), top: it.r.top, right: Math.max(it.r.right, q.right), bottom: it.r.bottom }, false)) continue; // the whole page: a box below the fold spills too
+      done.add(b);
+      out.push({ kind: 'spill', sec: desc(b.closest('[data-chartbox], section[id], #sheet, #ws, #gemwhy, #hx, #pop, #bmore, header, footer') || b), a: desc(b, it.txt), b: `${Math.round(over)}px` });
+    }
+  }
+  return out;
+};
