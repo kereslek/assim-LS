@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-f02Da4VJnsKGXCGRCsw67/gq8rkoMrJL5+AYVkGMB84='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-+2+/wSx5j/TRzGL0C8LIwlwhwV9HuRErDcEnl1x1N3Q='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -197,7 +197,7 @@ body.solo main{display:block}
 .tax>span{position:absolute;top:0;transform:translateX(-50%);font:500 10px/1.3 var(--mono);color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .tax>span.d{color:var(--fg2)}
 .pz-cur{position:absolute;top:0;bottom:0;width:1px;margin-left:-.5px;background:rgba(230,237,243,.6);pointer-events:none;z-index:1}
-.ctip{position:fixed;left:0;top:0;z-index:72;width:max-content;max-width:min(300px,calc(100vw - 16px));padding:7px 10px;border-radius:9px;border:1px solid var(--line3);background:rgba(17,23,30,.97);box-shadow:0 10px 26px rgba(0,0,0,.55);font:400 12px/1.45 var(--sans);color:var(--fg2);pointer-events:none}
+.ctip{position:fixed;left:0;top:0;z-index:72;width:max-content;max-width:min(300px,calc(100vw - 16px));padding:7px 10px;border-radius:9px;border:1px solid var(--line3);background:rgb(17,23,30);box-shadow:0 10px 26px rgba(0,0,0,.55);font:400 12px/1.45 var(--sans);color:var(--fg2);pointer-events:none}
 .ctip .tt{display:block;margin-bottom:2px;font:600 11px/1.35 var(--mono);letter-spacing:.03em;color:var(--fg)}
 .ctip b{color:var(--fg);font-weight:600}
 .ctip .q{color:var(--muted)}
@@ -258,7 +258,7 @@ body.solo .calib,body.solo .lab{display:block} /* the scatter and the strategy l
    browser allows it. A slim row with the chart's name and Close, then the chart's own page at the window's size. */
 html.full-open{overflow:hidden}
 .fullv{position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;background:var(--bg);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-.fullv-h{flex:none;display:flex;align-items:center;gap:10px;min-height:52px;padding:4px 8px 4px 14px;border-bottom:1px solid var(--line);background:var(--head)}
+.fullv-h{flex:none;display:flex;align-items:center;gap:10px;min-height:60px;padding:8px 8px 8px 14px;border-bottom:1px solid var(--line);background:var(--head)}
 .fullv-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 11px/1.3 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--fg2)}
 .fullv-x{flex:none;min-height:44px;min-width:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line3);background:var(--raised);color:var(--fg);font:600 14px/1 var(--sans);cursor:pointer}
 .fullv-b{position:relative;flex:1;min-height:0}
@@ -329,6 +329,7 @@ button.tile:hover{border-color:var(--line3)}
 .pd{color:var(--muted);font-weight:500;white-space:nowrap}
 .pd.blk{display:block;margin-top:2px;font:500 10px/1.2 var(--mono);letter-spacing:0}
 .pd .pds{display:none}
+.pd.loss,.mc.dc .nt .pd.loss{color:var(--neg)}.pd.blk.loss{white-space:normal}.pd .la{white-space:nowrap} /* a narrow card: "loses" over "$0.55/day" */ .lw{font-weight:600;letter-spacing:0} .aprm .lw{font:600 .82em/1 var(--sans)} .aprh-big small.loss{color:var(--neg)} .tl-loss{display:block;margin-top:1px;font:500 10px/1.2 var(--mono);font-style:normal;color:var(--neg);white-space:nowrap} /* v0.9.2: a loss reads as one */
 @media (max-width:400px){#all-tbl .pd .pdu{display:none}#all-tbl .pd .pds{display:inline}} /* Pool, Gem, Net APR and Why fit a 360 px phone */
 .lead{margin:6px 0 0;font:500 13px/1.45 var(--sans);color:var(--fg2)}
 .lead2{margin:3px 0 0;font:500 11.5px/1.4 var(--mono);color:var(--muted)}.lead2 b{color:var(--fg2);font-weight:600}.lead2 b.neg{color:var(--neg)} /* v0.9.1 */
@@ -537,7 +538,7 @@ tr.sel td{background:rgba(22,199,132,.08)}
 .sheet-card{position:absolute;top:0;right:0;bottom:0;width:min(680px,100%);background:var(--bg);border-left:1px solid var(--line2);display:flex;flex-direction:column;outline:none}
 /* v0.4.7: the pinned top is one slim row of a fixed height (chain mark, pair, window, close): nothing in it changes height
    while the content scrolls; the pool's kicker, meta, star, pair view, fee bar and similar pools scroll with the content */
-.sheet-head{flex:none;display:flex;align-items:center;gap:8px;height:56px;box-sizing:border-box;padding:6px max(12px,env(safe-area-inset-right)) 6px 16px;border-bottom:1px solid var(--line);background:var(--head)}
+.sheet-head{flex:none;display:flex;align-items:center;gap:8px;height:60px;box-sizing:border-box;padding:8px max(12px,calc(env(safe-area-inset-right) + 8px)) 8px 16px;border-bottom:1px solid var(--line);background:var(--head)} /* v0.9.2: Close 8 px inside the panel's edges (it sat 6 px under its top), and past a landscape phone's notch */
 .sheet-head .ttl{flex:1 1 auto;min-width:0}
 .sheet-head h2{font:700 16px/1.25 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sheet-head .winsel{flex:none}
@@ -553,7 +554,8 @@ tr.sel td{background:rgba(22,199,132,.08)}
 @media (max-width:700px){
   .sheet-card{top:max(10px,env(safe-area-inset-top));border-left:0;border-top:1px solid var(--line2);border-radius:14px 14px 0 0;overflow:hidden;box-shadow:0 -10px 30px rgba(0,0,0,.55)}
   .grab{display:flex}
-  .sheet-head{height:58px;padding-top:14px;padding-bottom:0}
+  .sheet-head{height:58px;padding-top:10px;padding-bottom:4px} /* v0.9.2: Close 10 px under the sheet's top and 3 px clear of the head's rule (it sat on it); still one slim row (≤ 60 px with the border) */
+  .grab{left:84px;right:84px} /* v0.9.2: the grab strip keeps off Close and the pair's mark (a swipe on the head still closes) */
 }
 .dsec{display:grid;gap:6px;min-width:0}
 .wtbl td,.wtbl th{padding:5px 8px}
@@ -668,11 +670,11 @@ footer .btn{font-family:var(--sans)}
 @media (max-width:340px){.top{gap:4px}.top #winseg button>span{padding-left:4px;padding-right:4px}.top #refresh{display:none!important}} /* pull to refresh */
 
 /* pop-up notes: why a pool stands out, the gas range */
-.pop{position:fixed;z-index:70;max-width:min(320px,calc(100vw - 24px));padding:10px 12px;border-radius:10px;border:1px solid var(--line3);background:rgba(17,23,30,.98);box-shadow:0 12px 30px rgba(0,0,0,.55);font:400 12px/1.45 var(--sans);color:var(--fg2)}
+.pop{position:fixed;z-index:70;max-width:min(320px,calc(100vw - 24px));padding:10px 12px;border-radius:10px;border:1px solid var(--line3);background:rgb(17,23,30);box-shadow:0 12px 30px rgba(0,0,0,.55);font:400 12px/1.45 var(--sans);color:var(--fg2)}
 .pop b{color:var(--fg);font-weight:600}
 .pop .lbl{display:block;margin-bottom:6px}
 /* v0.5.1 · every note has its own way out (the owner's standing rule): a ✕ in its top right corner, a 44 px target */
-.pop-x{float:right;width:44px;height:44px;margin:-10px -12px 0 2px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--fg2);font:400 14px/44px var(--sans);text-align:center;cursor:pointer}
+.pop-x{float:right;width:44px;height:44px;margin:-2px -4px 0 4px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--fg2);font:400 14px/44px var(--sans);text-align:center;cursor:pointer}
 .pop-x::before{content:'\2715'}
 .pop-x:hover,.pop-x:focus-visible{color:var(--fg);background:rgba(255,255,255,.06)}
 .pop .why-row{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start;padding:3px 0}
@@ -1074,7 +1076,7 @@ html.m3d .top.stuck{box-shadow:0 3px 0 -1px #082C2F}
 html.m3d .sheet-card{background:linear-gradient(180deg,#0E3E42 0%,#0C3438 60%);border-color:rgba(126,240,214,.22)}
 html.m3d .sheet-head{background:#0F4246}
 html.m3d .scrim{background:rgba(2,18,20,.72)}
-html.m3d .ctip,html.m3d .pop{background:rgba(10,46,50,.97);border-color:#3B7F7D;box-shadow:0 14px 32px rgba(1,16,18,.65)}
+html.m3d .ctip,html.m3d .pop{background:rgb(10,46,50); /* v0.9.2: solid: a note over text never lets the text through */border-color:#3B7F7D;box-shadow:0 14px 32px rgba(1,16,18,.65)}
 html.m3d .qopt{background:rgba(10,46,50,.98)}
 html.m3d .totop,html.m3d .mc-nav{background:rgba(12,52,56,.94)}
 html.m3d .pz-hint{background:rgba(8,40,44,.76)}
@@ -1111,7 +1113,7 @@ html.m3d .pz-c rect[fill="rgba(22,199,132,0.16)"]{fill:rgba(94,230,200,.10)}
 html.m3d .pz-c line[stroke="#1E2731"]{stroke:#1E5C5E}
 html.m3d .pz-c path.ghost{stroke:#FF9E7A}
 html.m3d .pz-cur{background:rgba(255,214,150,.75)}
-html.m3d .liq .cpill{background:rgba(12,52,56,.92);border-color:rgba(255,181,71,.5)}
+html.m3d .liq .cpill{background:rgb(12,52,56);border-color:rgba(255,181,71,.5)}
 html.m3d .sw[style*="#16C784"],html.m3d .sw.fc-x{background:#5EE6C8!important}
 html.m3d .sw[style*="#4B5563"]{background:#2E6E6C!important}
 html.m3d .sw[style*="#E6EDF3"]{background:#FFB547!important}
@@ -1285,7 +1287,7 @@ html.m3d .ws-card{background:linear-gradient(180deg,#0E3E42 0%,#0C3438 50%) #0C3
 .ebadge:focus-visible,.ebx:focus-visible,.eb-card .btn:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
 .ebsheet{position:fixed;inset:0;z-index:96;display:flex;align-items:flex-end;justify-content:center}
 .eb-scrim{position:absolute;inset:0;background:rgba(3,8,12,.6);touch-action:none}
-.eb-card{position:relative;width:100%;max-width:520px;max-height:calc(100vh - 40px);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--raised);color:var(--fg);border:1px solid var(--line2);border-bottom:0;border-radius:18px 18px 0 0;outline:none;padding:12px max(16px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.eb-card{position:relative;width:100%;max-width:520px;max-height:calc(100vh - 40px);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--raised);color:var(--fg);border:1px solid var(--line2);border-bottom:0;border-radius:18px 18px 0 0;outline:none;padding:12px max(16px,calc(env(safe-area-inset-right) + 8px)) calc(18px + env(safe-area-inset-bottom)) max(16px,calc(env(safe-area-inset-left) + 8px))}
 @media (min-width:700px){.ebsheet{align-items:center}.eb-card{border-bottom:1px solid var(--line2);border-radius:16px;padding:16px 18px 18px}}
 .eb-head{display:flex;align-items:center;gap:8px}.eb-head h2{margin:0;flex:1;min-width:0;font:700 16px/1.3 var(--sans)}.eb-head h2 .ei{color:var(--warn)}
 .eb-sub{margin:6px 0 10px;color:var(--fg2);font:400 12.5px/1.45 var(--sans)}
@@ -1522,7 +1524,7 @@ html.guest #fav .devnote,html.guest #positions,html.member #positions{display:no
 /* A's sheet and E's card: over everything but the top line; a bottom sheet on a phone, a card on a laptop */
 .gsheet,.gwel{position:fixed;inset:0;z-index:95;display:flex;align-items:flex-end;justify-content:center;background:rgba(3,8,12,.6)}
 .gsheet[hidden],.gwel[hidden],.gend[hidden]{display:none}
-.gs-card,.gw-card{width:100%;max-width:440px;max-height:calc(100vh - 40px);overflow:auto;background:var(--raised);border:1px solid var(--guest-edge);border-bottom:0;border-radius:18px 18px 0 0;padding:12px max(16px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));box-shadow:0 -14px 40px rgba(0,0,0,.5);color:var(--fg)}
+.gs-card,.gw-card{width:100%;max-width:440px;max-height:calc(100vh - 40px);overflow:auto;background:var(--raised);border:1px solid var(--guest-edge);border-bottom:0;border-radius:18px 18px 0 0;padding:12px max(16px,calc(env(safe-area-inset-right) + 8px)) calc(18px + env(safe-area-inset-bottom)) max(16px,calc(env(safe-area-inset-left) + 8px));box-shadow:0 -14px 40px rgba(0,0,0,.5);color:var(--fg)}
 @media (min-width:700px){.gsheet,.gwel{align-items:center}.gs-card,.gw-card{border-bottom:1px solid var(--guest-edge);border-radius:16px;padding:16px 18px 18px}}
 .gs-head{display:flex;align-items:center;gap:8px}
 .gs-head h2{margin:0;font:700 16px/1.3 var(--sans);flex:1;min-width:0}
@@ -1747,7 +1749,7 @@ html.m3d .bbar{background:#0F4246;border-top-color:rgba(126,240,214,.2);box-shad
 .sgrab i{display:block;width:38px;height:5px;border-radius:3px;background:var(--line3)}
 .bmore{position:fixed;inset:0;z-index:46;display:flex;align-items:flex-end;justify-content:center;padding-bottom:var(--bbh)}
 .bm-scrim,.hx-scrim{position:absolute;inset:0;background:rgba(2,4,6,.62);touch-action:none}
-.bm-card{position:relative;width:100%;max-width:560px;max-height:calc(100% - 56px);overflow:auto;overscroll-behavior:contain;background:var(--raised);border:1px solid var(--line3);border-bottom:0;border-radius:16px 16px 0 0;padding:0 max(14px,env(safe-area-inset-right)) 12px max(14px,env(safe-area-inset-left));box-shadow:0 -12px 30px rgba(0,0,0,.55);outline:none}
+.bm-card{position:relative;width:100%;max-width:560px;max-height:calc(100% - 56px);overflow:auto;overscroll-behavior:contain;background:var(--raised);border:1px solid var(--line3);border-bottom:0;border-radius:16px 16px 0 0;padding:0 max(14px,calc(env(safe-area-inset-right) + 8px)) 12px max(14px,calc(env(safe-area-inset-left) + 8px));box-shadow:0 -12px 30px rgba(0,0,0,.55);outline:none}
 .bmore:not([hidden]) .bm-card{animation:sheetIn .18s ease-out}
 .bmore:not([hidden]) .bm-scrim,.hx.hxs:not([hidden]) .hx-scrim{animation:fadeIn .18s ease-out}
 .bm-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px}
@@ -1769,7 +1771,7 @@ html.m3d .bbar{background:#0F4246;border-top-color:rgba(126,240,214,.2);box-shad
 .bm-mkt .up{color:var(--pos)}.bm-mkt .dn{color:var(--neg)}
 .bm-mkt .gas{justify-self:start}
 .bm-ver{margin:6px 2px 2px;text-align:center}
-html.m3d .bm-card,html.m3d .hx-card{background:rgba(10,46,50,.98);border-color:#3B7F7D;box-shadow:0 -12px 32px rgba(1,16,18,.65)}
+html.m3d .bm-card,html.m3d .hx-card{background:rgb(10,46,50);border-color:#3B7F7D;box-shadow:0 -12px 32px rgba(1,16,18,.65)}
 html.m3d .bm-mkt{background:rgba(9,48,52,.55);border-color:rgba(126,240,214,.14)}
 html.m3d .bm-scrim,html.m3d .hx-scrim{background:rgba(2,18,20,.62)}
 /* C · the explanation card: a bottom sheet above the bar (touch), or a popover beside the element (a mouse or the keyboard) */
@@ -1777,13 +1779,13 @@ html.m3d .bm-scrim,html.m3d .hx-scrim{background:rgba(2,18,20,.62)}
 .hx.hxs{pointer-events:auto;display:flex;align-items:flex-end;justify-content:center;padding-bottom:var(--hxb)}
 .hx.hxp .hx-scrim,.hx.hxp .sgrab{display:none}
 .hx-card{position:relative;pointer-events:auto;box-sizing:border-box;background:var(--raised);color:var(--fg2);border:1px solid var(--line3);outline:none;display:grid;gap:6px;font:400 13px/1.5 var(--sans)}
-.hx.hxs .hx-card{width:100%;max-width:560px;max-height:calc(100% - 64px);overflow:auto;overscroll-behavior:contain;border-bottom:0;border-radius:16px 16px 0 0;padding:0 max(16px,env(safe-area-inset-right)) 14px max(16px,env(safe-area-inset-left));box-shadow:0 -12px 30px rgba(0,0,0,.55)}
+.hx.hxs .hx-card{width:100%;max-width:560px;max-height:calc(100% - 64px);overflow:auto;overscroll-behavior:contain;border-bottom:0;border-radius:16px 16px 0 0;padding:0 max(16px,calc(env(safe-area-inset-right) + 8px)) 14px max(16px,calc(env(safe-area-inset-left) + 8px));box-shadow:0 -12px 30px rgba(0,0,0,.55)}
 .hx.hxs:not([hidden]) .hx-card{animation:sheetIn .18s ease-out}
 .hx.hxp .hx-card{position:fixed;left:0;top:0;width:max-content;max-width:min(360px,calc(100vw - 24px));padding:10px 12px 12px;border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.55)}
 .hx.hxp:not([hidden]) .hx-card{animation:fadeIn .14s ease-out}
 .hx-card:focus-visible,.bm-card:focus-visible{outline:none} /* the dialog itself takes the focus first: its controls show the ring */
 .hx-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px}
-.hx-x{flex:none;width:44px;height:44px;margin:-8px -10px -8px 0;display:inline-grid;place-items:center;border:0;border-radius:10px;background:none;color:var(--muted);cursor:pointer;font:600 15px/1 var(--sans)}
+.hx-x{flex:none;width:44px;height:44px;margin:-2px 0 -6px 0;display:inline-grid;place-items:center;border:0;border-radius:10px;background:none;color:var(--muted);cursor:pointer;font:600 15px/1 var(--sans)}
 .hx-x:hover{color:var(--fg)}
 .hx-x:focus-visible{outline:2px solid var(--accent);outline-offset:-6px}
 .hx-t{font:700 16px/1.25 var(--sans);color:var(--fg)}
@@ -1826,7 +1828,7 @@ html.m3d .hxtip{background:rgba(10,46,50,.98);border-color:#3B7F7D}
 .gemwhy[hidden]{display:none}
 .gy-scrim{position:absolute;inset:0;background:rgba(2,4,6,.66);touch-action:none}
 .gy-card{position:relative;width:100%;max-width:560px;max-height:calc(100vh - max(16px,env(safe-area-inset-top)) - 8px);max-height:calc(100dvh - max(16px,env(safe-area-inset-top)) - 8px);display:flex;flex-direction:column;box-sizing:border-box;background:var(--raised);color:var(--fg);border:1px solid var(--line2);border-bottom:0;border-radius:18px 18px 0 0;outline:none;box-shadow:0 -10px 30px rgba(0,0,0,.5)}
-.gy-head{flex:none;display:flex;align-items:center;gap:8px;padding:6px max(10px,env(safe-area-inset-right)) 4px max(16px,env(safe-area-inset-left));border-bottom:1px solid var(--line)}
+.gy-head{flex:none;display:flex;align-items:center;gap:8px;padding:8px max(10px,calc(env(safe-area-inset-right) + 8px)) 4px max(16px,calc(env(safe-area-inset-left) + 8px));border-bottom:1px solid var(--line)}
 .gy-head h2{flex:1 1 auto;min-width:0;margin:0;font:700 15px/1.3 var(--sans);overflow-wrap:anywhere}
 .gy-x{flex:none;width:44px;height:44px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--fg2);font:600 17px/1 var(--sans);cursor:pointer}
 .gy-x:focus-visible,.gy-ckb:focus-visible{outline:2px solid var(--accent2);outline-offset:-2px}
@@ -2695,7 +2697,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.9.1';
+const BUILD = 'v0.9.2';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -2894,13 +2896,23 @@ const ticketUsd = () => (notOwner() ? GUEST_TICKET : S.live && isNum(S.live.tick
 const btTicket = (b) => (isNum(S.bt && S.bt.ticket) ? S.bt.ticket : !notOwner() ? ticketUsd() : b && isNum(b.net) && b.net !== 0 && isNum(b.netUsd) && isNum(b.days) && b.days > 0 ? ((b.netUsd - (isNum(b.entryUsd) ? b.entryUsd : 0)) * 365) / (b.days * b.net) : null);
 const perDay = (apr) => (isNum(apr) && ticketUsd() ? (apr * ticketUsd()) / 365 : null);
 const pdTxt = (apr) => { const v = perDay(apr); return isNum(v) ? usd(v) + '/day' : DASH; };
+// v0.9.2 (the owner, 15 Dec 2026: "I'm seeing negative APR numbers"): a net under 0 is a real loss and reads as one, the same
+// everywhere it shows (All pools, a pool's panel, History, similar pools, the pair's rows, Compare, favourites, Discovery, the
+// bench): the rate in red and what it loses a day at the ticket, "−20% · loses ≈ $0.55/day at $1,000" (a card or a cell:
+// "−20%" over "loses $0.55/day"; a pill: "−20% loss"), never a bare "−20% (−$0.55/day)" that looks like a glitch. A list that
+// recommends a pool (Next best, the best find, the Top 10, New since you last looked, a pair's "best to enter", the simulator's
+// best width) leaves a pool that lost in the window out and says how many (v0.9.1's rule, now everywhere).
+const isLoss = (apr) => isNum(apr) && apr < 0 && pct(apr).startsWith(MINUS);
+const lossAmt = (apr) => { const v = perDay(apr); return isNum(v) ? (Math.abs(v) < 0.005 ? '<$0.01' : usd(Math.abs(v))) : null; }; // what it loses a day, as an amount
+const lossTxt = (apr, long) => { const a = lossAmt(apr); return a ? `loses ${long ? '≈ ' : ''}${a}/day${long ? ' at ' + usdFull(ticketUsd()) : ''}` : 'a loss'; };
 const aprPd = (apr, o = {}) => (!isNum(apr) ? DASH : `<span class="apr-v" data-apr="${apr}">${pct(apr, o)}</span>`
-  + (o.block ? `<span class="pd blk">${isNum(perDay(apr)) ? `${usd(perDay(apr))}<span class="pdu">/day</span><span class="pds">/d</span>` : DASH}</span>` : `<span class="pd"> (${pdTxt(apr)})</span>`)); // a narrow phone's table: "/d"
+  + (isLoss(apr) ? (o.block ? `<span class="pd blk loss">${lossAmt(apr) ? `<span class="lw">loses</span> <span class="la">${lossAmt(apr)}<span class="pdu">/day</span><span class="pds">/d</span></span>` : 'a loss'}</span>` : `<span class="pd loss"> · ${lossTxt(apr, o.long)}</span>`)
+    : o.block ? `<span class="pd blk">${isNum(perDay(apr)) ? `${usd(perDay(apr))}<span class="pdu">/day</span><span class="pds">/d</span>` : DASH}</span>` : `<span class="pd"> (${pdTxt(apr)})</span>`)); // a narrow phone's table: "/d"
 // the lead line: what the example ticket earns a day, then the yearly rate
 // v0.9.1: one compact line by the lead in the pool panel: the net without the 3 biggest days (netEx3), what σ was measured on
-const SIG_BASIS = { '1h': 'hourly', '1d': 'daily' };
+const SIG_BASIS = { '1h': 'hourly', '1h-pool': 'hourly (pool’s own price)', '1d': 'daily' }; // v0.9.2: '1h' the market's hours, '1h-pool' the pool's own (no market hours), '1d' the daily closes
 const ex3Line = (w) => { const a = []; if (w && isNum(w.netEx3)) a.push(`Without its 3 biggest days: net <b class="${w.netEx3 < 0 ? 'neg' : ''}">${pct(w.netEx3)}</b>`); if (w && SIG_BASIS[w.sigBasis]) a.push(`${a.length ? 's' : 'S'}wings measured ${SIG_BASIS[w.sigBasis]}`); return a.length ? `<p class="lead2" data-ex3>${a.join(' · ')}</p>` : ''; };
-const leadLine = (w) => (w ? `At ${usdFull(ticketUsd())}: fees ≈ <b>${pdTxt(w.feeApr)}</b> · ${term('lvr', 'LVR')} <b>${pdTxt(isNum(w.lvr) ? -w.lvr : null)}</b> · net ≈ <b class="${w.net < 0 ? 'neg' : ''}">${pdTxt(w.net)}</b> (${pct(w.net)} a year)` : '');
+const leadLine = (w) => (w ? `At ${usdFull(ticketUsd())}: fees ≈ <b>${pdTxt(w.feeApr)}</b> · ${term('lvr', 'LVR')} <b>${pdTxt(isNum(w.lvr) ? -w.lvr : null)}</b> · net ${isLoss(w.net) ? `<b class="neg">${lossTxt(w.net, true).replace(/ at .*$/, '')}</b>` : `≈ <b class="${w.net < 0 ? 'neg' : ''}">${pdTxt(w.net)}</b>`} (${pct(w.net)} a year)` : ''); // v0.9.2: "net loses ≈ $0.55/day (−20% a year)"
 // ---------- v0.7.1 · APR up front (the owner's A+B+C+E+F, 20 Nov 2026) ----------
 // Net APR (fee APR − LVR − swaps − gas, at the example ticket) is the headline number wherever a pool shows. Missing is a dash,
 // never 0%; a young pool's partial window is an estimate (pale, "≈"); ▲ ▼ compare it with the next longer window (24H with
@@ -2918,15 +2930,15 @@ function aprBadge(p, wk = S.win, inner = null, v0) { // F: a pool row's or card'
 const aprMini = (p, wk = S.win) => { // pills and tabs: the rate and its arrow (the $/day in its title)
   const w = W(p, wk), v = aprOf(p, wk), est = !!(w && w.partial === true);
   return v == null ? `<span class="aprm nr" data-aprb="" title="net APR not read yet">${DASH}</span>`
-    : `<span class="aprm${est ? ' est' : ''}${v < 0 ? ' neg' : ''}" data-aprb="${v}" title="${esc(`net APR ${WIN_LABEL[wk]} · ${pdTxt(v)}`)}">${est ? '≈ ' : ''}${pct(v)}${aprArrow(aprTrend(p, wk), wk)}</span>`;
+    : `<span class="aprm${est ? ' est' : ''}${v < 0 ? ' neg' : ''}" data-aprb="${v}" title="${esc(`net APR ${WIN_LABEL[wk]} · ${isLoss(v) ? lossTxt(v) : pdTxt(v)}`)}">${est ? '≈ ' : ''}${pct(v)}${isLoss(v) ? '<span class="lw"> loss</span>' : ''}${aprArrow(aprTrend(p, wk), wk)}</span>`;
 };
-const aprBest = (v) => (isNum(v) ? `<span class="aprm${v < 0 ? ' neg' : ''}" data-aprb="${v}" title="${esc(`best net APR of its pools · ${pdTxt(v)}`)}">${pct(v)}</span>` : `<span class="aprm nr" data-aprb="" title="net APR not read yet">${DASH}</span>`);
+const aprBest = (v) => (isNum(v) ? `<span class="aprm${v < 0 ? ' neg' : ''}" data-aprb="${v}" title="${esc(`best net APR of its pools · ${isLoss(v) ? lossTxt(v) : pdTxt(v)}`)}">${pct(v)}${isLoss(v) ? '<span class="lw"> loss</span>' : ''}</span>` : `<span class="aprm nr" data-aprb="" title="net APR not read yet">${DASH}</span>`);
 const aprMax = (a, w) => (w && isNum(w.net) && !(isNum(a) && a >= w.net) ? w.net : a);
 const rollEl = (k, v, est, cls = '') => `<span class="v${cls}${v == null ? ' nr' : v < 0 ? ' neg' : est ? ' est' : ''}" data-roll="${k}" data-to="${v == null ? '' : v}" data-pre="${est ? '≈ ' : ''}">${v == null ? DASH : (est ? '≈ ' : '') + pct(v)}</span>`;
 function aprChipHtml(p) { // A: under the pool's name on every tab; the head sits outside the scrolling body, so it stays pinned
   const wk = S.win, w = W(p, wk), v = aprOf(p, wk), est = !!(w && w.partial === true), pd = perDay(v);
   // v0.7.4: the $/day says on what (the example ticket), as the Overview hero does ("at $1,000"): "≈ −$1.12/DAY AT $1K"
-  const chip = termB('netApr', `${rollEl('a', v, est)}<span class="k">NET APR · ${WIN_LABEL[wk]}<br>${isNum(pd) ? '≈ ' + usd(pd) + '/DAY AT ' + usdT(ticketUsd()) : v == null ? 'NOT READ YET' : DASH}</span>`, 'aprchip');
+  const chip = termB('netApr', `${rollEl('a', v, est)}<span class="k">NET APR · ${WIN_LABEL[wk]}<br>${isNum(pd) ? (isLoss(v) ? '<b class="lw">LOSES</b> ≈ ' + lossAmt(v) : '≈ ' + usd(pd)) + '/DAY AT ' + usdT(ticketUsd()) : v == null ? 'NOT READ YET' : DASH}</span>`, 'aprchip'); // v0.9.2: a loss says so
   const x = w && isNum(w.feeApr) ? `fee APR ${pct(w.feeApr)} − LVR ${pct(w.lvr)} − swaps ${pct(w.swapCost)} − gas ${pct(w.gas)} = net ${pct(v)}` : '';
   return chip + (x ? `<span class="ws-aprx">${x}</span>` : '');
 }
@@ -2952,10 +2964,10 @@ function aprHeroHtml(p) { // B: Overview opens with it
       + [['n', n, `Net ${pct(v)}`], ['l', l, `LVR ${pct(l)}`], ['c', c, 'Costs']].map(([k, x, t]) => (x > 0 ? `<span class="${k}" style="width:${wd(x)}" title="${esc(t)}">${x / tot >= 0.16 ? esc(t) : ''}</span>` : '')).join('') + '</div>' // a thin part: named in the line below
       + `<span class="aprh-cap">fee APR ${pct(f)} → ${term('lvr', 'LVR')} ${MINUS}${pct(l)} · swaps + gas ${MINUS}${pct(c)} · net ${pct(v)}</span>`;
   }
-  const tile = (k, label, x, e) => `<div><span class="lbl">${label}</span><b class="${isNum(x) && x < 0 ? 'neg' : e ? 'est' : ''}" data-roll="${k}" data-to="${isNum(x) ? x : ''}" data-pre="${e ? '≈ ' : ''}">${isNum(x) ? (e ? '≈ ' : '') + pct(x) : DASH}</b></div>`;
+  const tile = (k, label, x, e) => `<div><span class="lbl">${label}</span><b class="${isNum(x) && x < 0 ? 'neg' : e ? 'est' : ''}" data-roll="${k}" data-to="${isNum(x) ? x : ''}" data-pre="${e ? '≈ ' : ''}">${isNum(x) ? (e ? '≈ ' : '') + pct(x) : DASH}</b>${isLoss(x) ? `<i class="tl-loss">${lossTxt(x)}</i>` : ''}</div>`; // v0.9.2: a net under 0 says what it loses
   const w7 = W(p, '7d'), w30 = W(p, '30d');
   return `<div class="card aprh" data-aprhero><div class="aprh-l"><span class="lbl">${termB('netApr', 'Net APR')} · ${WIN_LABEL[wk]} · at ${usdFull(ticketUsd())}</span>`
-    + `<div class="aprh-big">${rollEl('b', v, est)}<small>${isNum(perDay(v)) ? '≈ ' + usd(perDay(v)) + '/day' : v == null ? 'not read yet' : DASH}</small></div>${trend}</div>`
+    + `<div class="aprh-big">${rollEl('b', v, est)}<small${isLoss(v) ? ' class="loss"' : ''}>${isNum(perDay(v)) ? (isLoss(v) ? 'loses ≈ ' + lossAmt(v) : '≈ ' + usd(perDay(v))) + '/day' : v == null ? 'not read yet' : DASH}</small></div>${trend}</div>`
     + `<div class="aprh-r">${bar}<div class="aprh-mini">${tile('b1', `Fee APR ${WIN_LABEL[wk]}`, f, est)}${tile('b2', '7D net', aprOf(p, '7d'), !!(w7 && w7.partial === true))}${tile('b3', '30D net', aprOf(p, '30d'), !!(w30 && w30.partial === true))}</div></div></div>`;
 }
 // C: the numbers in A and B roll from the old value to the new one (~0.6 s, ease-out) on open, on a window switch and on a pool
@@ -3893,13 +3905,14 @@ function renderGlance() {
   // new since you last looked
   const since = S.prevVisit != null ? S.prevVisit : L.t - D;
   const fresh0 = L.pools.filter((p) => isNum(p.gemFirstAt) && p.gemFirstAt > since && p.verified !== false).sort((a, b) => b.gemFirstAt - a.gemFirstAt);
-  const fresh = unhidden(fresh0), nsHid = fresh0.length - fresh.length;
+  const fresh1 = unhidden(fresh0), nsHid = fresh0.length - fresh1.length, fresh = fresh1.filter((p) => pays(p, wk)), nsLost = fresh1.length - fresh.length; // v0.9.2: a find pays
   $('#ns-since').textContent = S.prevVisit != null ? 'SINCE ' + dmhm(S.prevVisit) : 'FIRST VISIT · LAST 24 H';
-  $('#ns-body').innerHTML = !fresh.length ? '<span class="big" style="font-size:16px">Nothing new</span><span class="line">No pool reached the gem bar since then.</span>'
+  $('#ns-body').innerHTML = !fresh.length ? `<span class="big" style="font-size:16px">Nothing new</span><span class="line">${nsLost ? `No pool that pays in the ${WIN_WORD[wk]} window reached the gem bar since then.` : 'No pool reached the gem bar since then.'}</span>`
     : fresh.slice(0, 3).map((p) => {
       const w = W(p);
       return `<button type="button" class="ns-row" data-act="detail" data-id="${esc(p.id)}"><span class="ns-main"><span class="pn">${esc(pairTxt(p))}</span><span class="lbl">${metaTxt(p)}${keptStable(p) ? ' · ★ STABLE' : ''} · <span class="nw">since ${dmhm(p.gemFirstAt)}</span></span></span>${gemPill(p)}<span class="apr${w && w.net < 0 ? ' neg' : ''}">${aprPd(w && w.net, { block: true })}</span></button>`;
     }).join('') + (fresh.length > 3 ? `<span class="line">and ${fresh.length - 3} more in the table</span>` : '');
+  if (nsLost) $('#ns-body').insertAdjacentHTML('beforeend', `<span class="line hidn lost" title="${LOST_T}">${lostTxt(nsLost)}</span>`);
   if (nsHid) $('#ns-body').insertAdjacentHTML('beforeend', `<span class="line hidn">${hidTxt(nsHid)}</span>`);
   // scanner
   const chains = L.chains || [];
@@ -3922,7 +3935,8 @@ function renderGlance() {
   const bench = $('#bench');
   bench.dataset.id = bp ? bp.id : '';
   bench.disabled = !bp;
-  bench.innerHTML = `<span class="lbl">BENCH ${bp ? esc(pairTxt(bp)) : DASH}</span><span class="big${bw && bw.net < 0 ? ' neg' : ''}">${aprPd(bw && bw.net, { sign: true })} net</span>`
+  // v0.9.2: "net" first, the $/day on a line of its own (a big loss ran out of the tile on a phone: "−79% (−$210/day) net")
+  bench.innerHTML = `<span class="lbl">BENCH ${bp ? esc(pairTxt(bp)) : DASH}</span><span class="big${bw && bw.net < 0 ? ' neg' : ''}">net ${aprPd(bw && bw.net, { sign: true, block: true })}</span>`
     + `<span class="line">edge ${times(be)}${isNum(be) ? (be >= 1 ? ': fees cover LVR' : ': fees don’t cover LVR') : ''}</span>`
     + `<span class="line">${WIN_WORD[wk]} · fees ${aprPd(bw && bw.feeApr)} · LVR ${aprPd(bw && bw.lvr)}</span>`;
 }
@@ -5274,17 +5288,64 @@ function tipHide() {
   TIP.host = TIP.mini = null; TIP.pin = false;
   if (D3.mark) d3Mark(null);
 }
+// v0.9.2 (the owner, 15 Dec 2026: "overlapping texts"): a chart's note never lies over the chart's own labels and buttons (the
+// "parked" and "beyond" labels, the price pill, the ticks, the toolbar, the title, the legend): above the finger or pointer when
+// that is clear, else below it, beside it, above the chart, below the chart; where nothing is clear, where it covers least
+// what the note keeps off: read once per chart and moment (a label can move under a still pointer: the map redrawn, a pan settling, so
+// at most 200 ms old, shifted as the chart's box moved), and only what the screen shows (a long day table's rows below are skipped)
+const TIP_AV = { host: null, t: 0, r: [], b: null };
+function tipAvoid(host) {
+  if (!host || !host.isConnected) return [];
+  const box = host.closest('[data-chartbox]') || host, b = box.getBoundingClientRect(), now = performance.now();
+  if (TIP_AV.host === host && now - TIP_AV.t < 200 && TIP_AV.b) { const dx = b.left - TIP_AV.b.left, dy = b.top - TIP_AV.b.top; return dx || dy ? TIP_AV.r.map((r) => ({ left: r.left + dx, right: r.right + dx, top: r.top + dy, bottom: r.bottom + dy })) : TIP_AV.r; }
+  const out = [], vh = innerHeight, vw = innerWidth;
+  const off = (e) => { const r = e.getBoundingClientRect(); return r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw; };
+  const tw = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeType === 3 ? (n.nodeValue.trim() ? 1 : 2) : n.id === 'ctip' || n.hidden || off(n) ? 2 : 3) });
+  for (let n; (n = tw.nextNode());) {
+    if (n.nodeType !== 3) continue;
+    const e = n.parentElement, t = e.closest('svg') ? e.closest('text') : null;
+    if (e.closest('svg') && !t) continue;
+    let rs;
+    if (t) rs = [t.getBoundingClientRect()]; else { const rg = document.createRange(); rg.selectNodeContents(n); rs = [...rg.getClientRects()]; }
+    for (const r of rs) if (r.width > 0.5 && r.height > 0.5) out.push(r);
+  }
+  const paint = (c) => { const cs = getComputedStyle(c); return (cs.backgroundColor !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(cs.backgroundColor)) || cs.backgroundImage !== 'none' || parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0; };
+  for (const c of box.querySelectorAll('button, [role="button"], a[href]')) { // a button as drawn: its box, else the parts of it that are drawn (a pill inside a see-through 44 px tap box)
+    if (c.closest('[hidden]') || !c.getClientRects().length || off(c)) continue;
+    if (paint(c)) { out.push(c.getBoundingClientRect()); continue; }
+    for (const d of c.querySelectorAll('*')) if (!d.closest('svg') && paint(d)) out.push(d.getBoundingClientRect());
+  }
+  TIP_AV.host = host; TIP_AV.t = now; TIP_AV.r = out; TIP_AV.b = b;
+  return out;
+}
 function tipPut(html, ax, ay, touch) {
   const el = $('#ctip');
   if (!el) return;
+  const key = `${Math.round(ax)},${Math.round(ay)},${touch ? 1 : 0},${scrollY},${innerWidth}x${innerHeight}`;
+  if (el.__h === html && !el.hidden && TIP.key === key && TIP.keyHost === TIP.host) return; // the same note at the same point: it stays (no layout, no work)
   if (el.__h !== html) { el.innerHTML = html; el.__h = html; }
   el.hidden = false;
+  TIP.key = key; TIP.keyHost = TIP.host;
   const w = el.offsetWidth, h = el.offsetHeight, hd = $('#sheet').hidden ? $('header.top') : $('#sheet .sheet-head');
-  const top0 = Math.max(8, (hd ? hd.getBoundingClientRect().bottom : 0) + 6);
-  let y = ay - h - (touch ? 34 : 14);
-  if (y < top0) y = ay + (touch ? 30 : 20);
-  y = clamp(y, top0, Math.max(top0, innerHeight - bbInset() - h - 8)); // v0.8.0: above the bar at the bottom
-  const x = clamp(ax - w / 2, 8, Math.max(8, innerWidth - w - 8));
+  const top0 = Math.max(8, (hd ? hd.getBoundingClientRect().bottom : 0) + 6), y1 = Math.max(top0, innerHeight - bbInset() - h - 8); // v0.8.0: above the bar at the bottom
+  const cx = (x) => clamp(x, 8, Math.max(8, innerWidth - w - 8)), cy = (y) => clamp(y, top0, y1);
+  const up = ay - h - (touch ? 34 : 14), dn = ay + (touch ? 30 : 20);
+  const tries = [[ax - w / 2, up < top0 ? dn : up], [ax - w / 2, dn], [ax + 18, ay - h / 2], [ax - w - 18, ay - h / 2]];
+  const av = tipAvoid(TIP.host), box = TIP.host && (TIP.host.closest('[data-chartbox]') || TIP.host);
+  if (box) { const b = box.getBoundingClientRect(); tries.push([ax - w / 2, b.top - h - 6], [ax - w / 2, b.bottom + 6]); }
+  let x = cx(tries[0][0]), y = cy(tries[0][1]), least = Infinity;
+  const over = (X, Y) => { let a = 0; for (const r of av) { const ow = Math.min(X + w, r.right - 1) - Math.max(X, r.left + 1), oh = Math.min(Y + h, r.bottom - 1) - Math.max(Y, r.top + 1); if (ow > 0 && oh > 0) a += ow * oh; } return a; };
+  if (av.length) {
+    for (const [tx, ty] of tries) {
+      const X = cx(tx), Y = cy(ty), a = over(X, Y);
+      if (a < least) { least = a; x = X; y = Y; }
+      if (!a) break;
+    }
+    if (least > 0) { // none of those is clear (a tall chart with its buttons all round): the clear spot nearest the pointer, if any
+      let near = Infinity;
+      for (const tx of [ax - w / 2, ax + 18, ax - w - 18]) for (let Y = top0; Y <= y1; Y += 6) { const X = cx(tx), d = Math.abs(Y + h / 2 - ay) + Math.abs(X + w / 2 - ax) / 4; if (d < near && !over(X, Y)) { near = d; x = X; y = Y; } }
+    }
+  }
   el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
   TIP.px = x; TIP.py = y; TIP.at = performance.now();
 }
@@ -6245,8 +6306,10 @@ function renderPair() {
   const totVol = prw && isNum(prw.volUsd) ? prw.volUsd : sum(rows.map((r) => r.vol));
   for (const r of rows) if (r.share === undefined) r.share = totVol > 0 && r.vol != null ? r.vol / totVol : null;
   // best to enter: the highest net APR among pools whose fees can be checked (the scanner's pick in its default window)
-  const verifiedBest = rows.filter((r) => r.p.verified !== false && isNum(r.net)).sort((a, b) => b.net - a.net)[0] || null;
-  const sent = pr && wk === L.defaultWindow && pr.best ? rows.find((r) => r.p.id === pr.best && r.p.verified !== false) : null;
+  // v0.9.2: a pool that lost in the window is never "best to enter" (the scanner's pick included): the caption says none paid
+  const verifiedBest = rows.filter((r) => r.p.verified !== false && isNum(r.net) && r.net > 0).sort((a, b) => b.net - a.net)[0] || null;
+  const sent = pr && wk === L.defaultWindow && pr.best ? rows.find((r) => r.p.id === pr.best && r.p.verified !== false && isNum(r.net) && r.net > 0) : null;
+  const pvLost = rows.filter((r) => r.p.verified !== false && isNum(r.net) && r.net <= 0).length;
   const best = sent || verifiedBest;
   const name = pairName(S.pair);
   $('#sheet-kicker').textContent = `PAIR VIEW · ${WIN_LABEL[wk]}`;
@@ -6272,7 +6335,7 @@ function renderPair() {
   if (!rows.length) { $('#sheet-main').innerHTML = `<div class="dsec">${hidNote}</div>`; return; }
   $('#sheet-main').innerHTML = hidNote + `<div class="dsec"><span class="lbl">Where the ${WIN_WORD[wk]} volume trades</span>${bar}</div>`
     + `<div class="dsec"><span class="lbl">Every pool of the pair · tap one to open it in the best-find card</span>${tbl}`
-    + `<p class="caption">${best ? `Best to enter: <b>${label(best.p)}</b>, the highest net APR at ${usdFull(ticketUsd())} among pools whose fees can be checked.` : `No pool of this pair has a net APR to compare (${DASH}).`} Value at the price = what already sits inside the suggested range.</p></div>`;
+    + `<p class="caption">${best ? `Best to enter: <b>${label(best.p)}</b>, the highest net APR at ${usdFull(ticketUsd())} among pools whose fees can be checked${pvLost ? ` (${pvLost} that lost in the ${WIN_WORD[wk]} window never count)` : ''}.` : pvLost ? `None to enter: no pool of this pair paid in the ${WIN_WORD[wk]} window (${pvLost} lost).` : `No pool of this pair has a net APR to compare (${DASH}).`} Value at the price = what already sits inside the suggested range.</p></div>`;
 }
 function pairRowToCard(id) {
   closeDetail();
@@ -8087,8 +8150,8 @@ function wsSugHtml(p, q0) {
   const q = String(q0 || '').trim().toLowerCase(), taken = new Set(WS.cmp);
   let list = S.live.pools.filter((x) => !taken.has(x.id) && (!q || qMatch(x, q)));
   const peer = new Set(mgPeers(p).map((x) => x.id));
-  list.sort((a, b) => ((peer.has(b.id) - peer.has(a.id)) || ((gemOf(b) ?? -1) - (gemOf(a) ?? -1)) || ((W(b) && isNum(W(b).volUsd) ? W(b).volUsd : -1) - (W(a) && isNum(W(a).volUsd) ? W(a).volUsd : -1))));
-  list = list.slice(0, 8);
+  list.sort((a, b) => ((peer.has(b.id) - peer.has(a.id)) || (pays(b) - pays(a)) || ((gemOf(b) ?? -1) - (gemOf(a) ?? -1)) || ((W(b) && isNum(W(b).volUsd) ? W(b).volUsd : -1) - (W(a) && isNum(W(a).volUsd) ? W(a).volUsd : -1))));
+  list = list.slice(0, 8); // v0.9.2: same pair first, then a pool that pays before one that lost, then the gem
   if (!list.length) return `<li role="presentation"><span class="pk" style="cursor:default">No pool matches “${esc(q0)}”.</span></li>`;
   return list.map((x) => `<li role="option" aria-selected="false"><button type="button" class="pk" data-act="ws-cmp-pick" data-id="${esc(x.id)}" aria-label="${esc('Compare ' + poolWord(x))}">${chainMark(x.chain)}${qMatch(x, q) && q ? esc(pairTxt(x)) : esc(pairTxt(x))}<span class="m">${feeLbl(x)} · ${esc(dexV(x))} · gem ${gemOf(x) ?? DASH}${peer.has(x.id) ? ' · same pair' : ''}</span>${aprMini(x)}</button>${histBtn(x, { list: 'wssug', cls: 'sm' })}</li>`).join('');
 }
