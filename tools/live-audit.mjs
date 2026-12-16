@@ -926,7 +926,10 @@ async function overlaps(page, run, tag) {
   let views = 0;
   // v0.9.2: and EDGES (a panel's Close inside 8 px of its edge or on its head's rule, a sticky box over text, text spilling out of its
   // box), which v0.9.1's audit never ran: it read "overlap: 0 findings" while the owner saw them (kinds and pixels only)
-  const look = async (root) => { views++; const ph = PHASE.now; phase(ph + ' · reading'); for (const x of [...await page.evaluate(TEXT_OVERLAP, { root, safe: true }), ...await page.evaluate(EDGES, { root, safe: true, only: ['closeedge', 'sticky', 'spill'] })]) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; } phase(ph); };
+  // v0.9.3: each panel read as live data draws it: the made-up pages' ribbon above the workspace's head (none on live data) out
+  // for the reading (it hid v0.9.2's Close 5 px under the workspace card's top on a laptop from every fixture run)
+  const real = (on) => page.evaluate((on) => { const r = document.querySelector('#ws-ribbon'); if (r) r.style.display = on ? 'none' : ''; }, on);
+  const look = async (root) => { views++; const ph = PHASE.now; phase(ph + ' · reading'); await real(true); for (const x of [...await page.evaluate(TEXT_OVERLAP, { root, safe: true }), ...await page.evaluate(EDGES, { root, safe: true, only: ['closeedge', 'sticky', 'spill'] })]) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; } await real(false); phase(ph); };
   const press = (sel) => page.evaluate((sel) => { const b = document.querySelector(sel); if (!b || b.disabled) return false; window.dispatchEvent(new WheelEvent('wheel')); b.scrollIntoView({ block: 'center' }); b.click(); return true; }, sel);
   const esc = async () => { await page.keyboard.press('Escape'); await sleep(150); };
   await page.evaluate(() => scrollTo(0, 0)); await sleep(250);

@@ -99,7 +99,7 @@ jobs:
           LOCK_PASSPHRASE: made-up fixture passphrase # the fixtures' own, public in tools/fixtures/make-fixture.mjs
           PROFILE: ${{ matrix.browser == 'webkit' && 'phone' || 'laptop' }}
         run: |
-          node tools/serve-fixtures.mjs ${PAGE:+--page "$PAGE"} --port 8731 > "$RUNNER_TEMP/serve.url" &
+          node tools/serve-fixtures.mjs ${PAGE:+--page "$PAGE"} --port 8731 --case big > "$RUNNER_TEMP/serve.url" & # v0.9.3: the live size (300 pools with their histories, a pair of 7 pools)
           for i in $(seq 1 300); do [ -s "$RUNNER_TEMP/serve.url" ] && break; sleep 0.2; done # the fixtures take some seconds (keyed cases derive guest keys)
           node tools/live-audit.mjs --profile "$PROFILE" --url "$(cat "$RUNNER_TEMP/serve.url")" --wait 5
       - name: Browser tests (${{ matrix.browser }} as ${{ matrix.device }}, ${{ matrix.mode }})

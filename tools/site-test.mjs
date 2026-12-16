@@ -9160,7 +9160,18 @@ async function testNextBest(browser) {
 //   hovercard  the chart note never over its chart's labels and buttons (every chart of the best find and the panel, a 5 × 3 grid)
 //   spill      no text running out of its box
 // It must fail on v0.9.1 (site/app/index.html) and pass on v0.9.2; three planted faults must each be caught.
-const EDG = (p, root, only) => p.evaluate(EDGES, { root, only });
+// v0.9.3 (the live audit on real data, 16 Dec 2026): the workspace's Close sat 5 px under its card's top on a laptop and the chart
+// note lay over the panel map's chips, price pill and edge buttons on a phone. The made-up pages hid both: the MOCKUP ribbon above
+// the workspace's head pushed Close 24 px down (live data has no ribbon), and no made-up pair had enough pools to wrap its chips
+// on three rows. So the walk reads each panel as live data draws it (the workspace's ribbon out, for the reading only: every
+// screenshot keeps it), and the hover walk adds the big case's pair of 7 pools on a short phone (393 × 659), the panel's charts
+// zoomed in as the live audit leaves them. Both must fail on v0.9.2 and pass on v0.9.3.
+const EDG_REAL = (on) => { const r = document.querySelector('#ws-ribbon'); if (r) r.style.display = on ? 'none' : ''; };
+const EDG = async (p, root, only) => {
+  const real = !(only && only.length === 1 && only[0] === 'hovercard'); // a note is placed where the page is: it is read as it stands
+  if (real) await p.evaluate(EDG_REAL, true);
+  try { return await p.evaluate(EDGES, { root, only }); } finally { if (real) await p.evaluate(EDG_REAL, false).catch(() => {}); }
+};
 const EDG_INSETS = { phone: { top: 59, bottom: 34, left: 0, right: 0 }, side: { top: 0, bottom: 21, left: 59, right: 59 } };
 async function edgSafe(p, kind) { // Chromium only: the device's notch and home bar (WebKit here runs zero insets)
   if (BROWSER !== 'chromium' || !kind) return false;
@@ -9194,9 +9205,13 @@ async function edgWalk(p, tag, found, views, o = {}) {
   }
   await p.evaluate(() => scrollTo(0, 0)); await sleep(150);
 }
-async function edgHover(p, tag, found, views) { // every chart of the best find and of the panel, a 5 × 3 grid of hovers
-  for (const where of ['#best', '#sheet']) {
-    if (where === '#sheet') { await p.evaluate(() => document.querySelector('#best [data-act="detail"]').click()); await p.waitForSelector('#sheet:not([hidden])'); await calm(p, SHEET_MOVES); }
+async function edgHover(p, tag, found, views, o = {}) { // every chart of the best find and of the panel, a 5 × 3 grid of hovers
+  for (const where of o.panelOnly ? ['#sheet'] : ['#best', '#sheet']) {
+    if (where === '#sheet') {
+      await p.evaluate(() => document.querySelector('#best [data-act="detail"]').click()); await p.waitForSelector('#sheet:not([hidden])'); await calm(p, SHEET_MOVES);
+      if (o.zoom) for (const [dir, k] of [[-1, 5], [1, 6]]) for (const id of ['liq-detail', 'daily-detail', 'd-px', 'd-fees', 'd-hr', 'd-day']) for (let i = 0; i < k && (await p.evaluate(([id, dir]) => { const b = document.querySelector(`#sheet [data-act="zoom"][data-chart="${id}"][data-dir="${dir}"]`); if (!b || b.disabled) return false; b.click(); return true; }, [id, dir])); i++) await sleep(70); // as the live audit's overlap walk leaves them
+      if (o.zoom) await calm(p, SHEET_MOVES);
+    }
     const ids = await p.$$eval(`${where} [data-pz]`, (h) => h.filter((x) => x.getClientRects().length && x.getBoundingClientRect().width >= 80).map((x) => x.dataset.pz));
     for (const id of ids) {
       const h = p.locator(`${where} [data-pz="${id}"]`).first();
@@ -9241,6 +9256,16 @@ async function testEdges(browser) {
       await t.ctx.close();
     }
     ok(`edges: the chart note never lies over its chart's labels or buttons (${views.n} hovers on every chart of the best find and the panel)`, found.length === 0 && views.n >= 60, `${found.length}: ${found.slice(0, 4).join(' | ')}`);
+    // v0.9.3: the live shape: a pair of 7 pools (its chips on three rows, its key long), a short phone, the charts zoomed in
+    const bf = [], bv = { n: 0 };
+    for (const [tag, o] of [['big393s', { width: 393, height: 659 }], ['big360s', { width: 360, height: 640 }]]) {
+      for (const wk of ['24h', '30d']) {
+        const t = await openUnlocked(browser, 'big', { ...o, win: wk, storage: { 'lps.hint': '1' } }), p = t.page;
+        try { await edgHover(p, `${tag} ${wk}`, bf, bv, { panelOnly: true, zoom: true }); } catch (e) { bf.push(`${tag} · the hover walk stopped: ${String(e.message).split('\n')[0].slice(0, 70)}`); }
+        await t.ctx.close();
+      }
+    }
+    ok(`edges big: on a short phone, with a pair of 7 pools and the charts zoomed in, the chart note keeps off the map's chips, price pill and edge buttons (${bv.n} hovers on every chart of the panel)`, bf.length === 0 && bv.n >= 120, `${bf.length}: ${bf.slice(0, 4).join(' | ')}`);
   }
   // rule 13: three planted faults, each caught by its check (a Close pushed to the edge, a sticky card over the window's tabs, a number
   // spilling out of its box), and the note pinned over the map's labels
@@ -9256,13 +9281,17 @@ async function testEdges(browser) {
     await p.click('#ws-tabs [data-v="history"]').catch(() => {}); await sleep(400);
     await p.addStyleTag({ content: '#ws-apr{position:sticky;top:0;z-index:2;margin-bottom:-46px;background:var(--head)}' }); await sleep(150);
     got.sticky = (await EDG(p, '#ws', ['sticky'])).length;
+    await p.setViewportSize({ width: 1440, height: 900 }); await sleep(250);
+    await p.addStyleTag({ content: '.ws-bar{padding-top:4px;min-height:52px}' }); await sleep(100); // v0.9.2's bar: Close 5 px under the card's top
+    got.wsclose = (await EDG(p, '#ws', ['closeedge'])).filter((x) => /ws-close/.test(x.a)).length;
+    await p.setViewportSize({ width: 393, height: 852 }); await sleep(250);
     await p.keyboard.press('Escape'); await sleep(150); await p.keyboard.press('Escape'); await wsWait(p, false, 3000);
     const h = p.locator('#best [data-pz^="liq"]').first(); await h.scrollIntoViewIfNeeded(); await sleep(150);
     const bb = await h.boundingBox(); await p.mouse.move(bb.x + bb.width * 0.5, bb.y + bb.height * 0.6, { steps: 2 }); await sleep(120);
     await p.evaluate(() => { const l = document.querySelector('#best .mlab, #best .cpill'), t = document.querySelector('#ctip'); if (l && t) { const r = l.getBoundingClientRect(); t.style.transform = `translate(${Math.round(r.left)}px,${Math.round(r.top - 4)}px)`; } });
     got.hover = (await EDG(p, null, ['hovercard'])).length;
     await t.ctx.close();
-    ok(`edges: planted faults are caught: Close pushed past the edge (${got.close}), a sticky card over the window's tabs (${got.sticky}), a number spilling out of its box (${got.spill}), the note pinned over the map's labels (${got.hover})`, got.close > 0 && got.sticky > 0 && got.spill > 0 && got.hover > 0, JSON.stringify(got));
+    ok(`edges: planted faults are caught: Close pushed past the edge (${got.close}), a sticky card over the window's tabs (${got.sticky}), a number spilling out of its box (${got.spill}), the note pinned over the map's labels (${got.hover}), the workspace's Close lifted to v0.9.2's 5 px (${got.wsclose})`, got.close > 0 && got.sticky > 0 && got.spill > 0 && got.hover > 0 && got.wsclose > 0, JSON.stringify(got));
   }
 }
 
