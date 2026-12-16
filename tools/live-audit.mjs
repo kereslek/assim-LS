@@ -31,8 +31,95 @@ const pw = require('playwright');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // v0.9.2: the phase a profile is in (fixed text, never the page's): a profile that sits in one phase for 5 minutes says which, every
 // 5 minutes (a WebKit job sat in the walk without a word until its job's time ran out)
-const PHASE = { now: 'start', at: Date.now() };
-const phase = (name) => { PHASE.now = name; PHASE.at = Date.now(); };
+const PHASE = { now: 'start', at: Date.now(), log: [] };
+const phase = (name) => { PHASE.now = name; PHASE.at = Date.now(); PHASE.log.push([PHASE.at, name]); if (PHASE.log.length > 4000) PHASE.log.splice(0, 1000); };
+const phaseAt = (t) => { let n = 'start'; for (const [at, name] of PHASE.log) { if (at > t) break; n = name; } return n; };
+// v0.9.3: every call the walk makes to the page is tracked (its method name, fixed text): one that sits 15 s gets a diagnosis
+// (does the page's script answer, does it draw frames, when did its own timer last tick); one that sits CALL_MAX ends the
+// profile with those words, instead of a job that sits until its time runs out (v0.9.2: 'fit walk 3d 375 · closing', 31 min).
+// After that every call fails at once, so the walk unwinds to its report. Counts, method names and seconds only.
+const CALL_MAX = +(process.env.LA_CALL_MAX || 120) * 1000;
+const W = { calls: new Map(), n: 0, stuck: null, slow: [], raw: null, tag: '', freeze: { n1: 0, n5: 0, n10: 0, max: 0, maxIn: '', audit: 0, auditMax: 0, auditIn: '' }, evals: [] };
+const stuckErr = () => Object.assign(new Error('stuck'), { name: 'PageStuck' });
+function track(name, pr, limit = CALL_MAX, own = false) {
+  if (W.stuck) { pr.catch(() => {}); return Promise.reject(stuckErr()); }
+  const id = ++W.n, rec = { name, at: Date.now(), phase: PHASE.now, limit, diag: null, ev: own };
+  let stop; const gate = new Promise((res, rej) => { stop = rej; }); gate.catch(() => {});
+  rec.stop = () => stop(stuckErr());
+  W.calls.set(id, rec); pr.catch(() => {});
+  return Promise.race([pr, gate]).finally(() => { W.calls.delete(id); if (rec.ev) { W.evals.push([rec.at, Date.now()]); if (W.evals.length > 4000) W.evals.splice(0, 1000); } });
+}
+// a Playwright object whose promise-returning methods are tracked (the page, its keyboard, mouse and touchscreen, its locators)
+const SUB = new Set(['keyboard', 'mouse', 'touchscreen']);
+function watched(obj, label) {
+  return new Proxy(obj, {
+    get(t, k) {
+      const v = Reflect.get(t, k, t);
+      if (typeof k !== 'string') return v;
+      if (SUB.has(k) && v && typeof v === 'object') return watched(v, k);
+      if (typeof v !== 'function') return v;
+      if (k === 'on' || k === 'once' || k === 'off' || k.startsWith('_')) return v.bind(t);
+      // a reload or a new address starts a fresh page timer: what the old one saw is read first
+      if (label === 'page' && (k === 'reload' || k === 'goto')) return (...a) => track(`${label}.${k}`, hbRead(t).then(() => v.apply(t, a)));
+      return (...a) => {
+        const out = v.apply(t, a);
+        // the audit's own page-side readers (TEXT_OVERLAP, EDGES, ENUM…: named in capitals, not async) hold the main thread themselves
+        const own = k === 'evaluate' && typeof a[0] === 'function' && a[0].constructor.name !== 'AsyncFunction' && /^[A-Z][A-Z_]{2,}$/.test(a[0].name);
+        if (out && typeof out.then === 'function') return track(`${label}.${k}`, out, CALL_MAX, own);
+        if (out && typeof out === 'object' && out.constructor && out.constructor.name === 'Locator') return watched(out, 'locator');
+        return out;
+      };
+    },
+  });
+}
+const within = (pr, ms) => { pr.catch(() => {}); return Promise.race([pr, sleep(ms).then(() => '__timeout')]); };
+// what the page is doing while a call sits (the raw page, never tracked): fixed words and numbers only
+async function diagnose(page) {
+  const js = await within(page.evaluate(() => ({ tick: window.__laHB ? Math.round((performance.now() - window.__laHB.last) / 1000) : -1, hidden: document.hidden, anim: document.getAnimations().filter((a) => a.playState === 'running').length })), 5000);
+  if (js === '__timeout' || !js) return 'the script is stuck (no answer in 5 s)';
+  const fr = await within(page.evaluate(() => new Promise((res) => { let n = 0; const t = performance.now(); const f = () => { n++; if (performance.now() - t < 1000) requestAnimationFrame(f); else res(n); }; requestAnimationFrame(f); setTimeout(() => res(n), 3000); })), 8000);
+  return `the script answers (its timer ticked ${js.tick} s ago${js.hidden ? ', the page is hidden' : ''}, ${js.anim} animations running), ${fr === '__timeout' ? 'the frame probe got no answer' : fr ? `${fr} frames in 1 s` : 'no frame drawn in 3 s'}`;
+}
+setInterval(async () => {
+  if (!W.raw || W.stuck) return;
+  const now = Date.now();
+  for (const rec of W.calls.values()) {
+    const age = now - rec.at;
+    if (age >= 15000 && !rec.diag) {
+      rec.diag = 'reading';
+      rec.diag = await diagnose(W.raw).catch(() => 'the diagnosis failed');
+      if (W.slow.length < 12) W.slow.push(`'${rec.name}' sat ${Math.round((Date.now() - rec.at) / 1000)} s in '${rec.phase}': ${rec.diag}`);
+      console.log(`[${W.tag}] slow call: '${rec.name}' unanswered for ${Math.round((Date.now() - rec.at) / 1000)} s in '${rec.phase}': ${rec.diag}`);
+    }
+    if (age >= rec.limit && !W.stuck) {
+      const d = rec.diag && rec.diag !== 'reading' ? rec.diag : await diagnose(W.raw).catch(() => 'the diagnosis failed');
+      W.stuck = `'${rec.name}' unanswered for ${Math.round(age / 1000)} s in '${rec.phase}': ${d}`;
+      console.log(`[${W.tag}] stuck: ${W.stuck}`);
+      for (const r of W.calls.values()) r.stop();
+      return;
+    }
+  }
+}, 5000).unref();
+// the page's own timer (an init script) ticks every 200 ms: a gap over 1 s is the main thread held that long. Read back at the
+// end of each step, filed under the phase it began in, and set apart when the audit's own script (an evaluate) ran over it
+const HB_INIT = () => {
+  if (window.__laHB || window.top !== window) return;
+  const H = window.__laHB = { last: performance.now(), gaps: [] };
+  setInterval(() => { const t = performance.now(), g = t - H.last; H.last = t; if (g > 1000 && H.gaps.length < 400) H.gaps.push([Date.now(), Math.round(g)]); }, 200);
+};
+async function hbRead(page) {
+  const g = await within(page.evaluate(() => { const H = window.__laHB; if (!H) return []; const x = H.gaps; H.gaps = []; return x; }), 5000);
+  if (!Array.isArray(g)) return;
+  const F = W.freeze;
+  for (const [end, ms] of g) {
+    const t0 = end - ms, ph = phaseAt(t0);
+    // the audit's own evaluate held the main thread for most of the gap: its reading, not the page's
+    const own = W.evals.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, end) - Math.max(a, t0)), 0) > ms * 0.5;
+    if (own) { F.audit++; if (ms > F.auditMax) { F.auditMax = ms; F.auditIn = ph; } continue; }
+    F.n1++; if (ms > 5000) F.n5++; if (ms > 10000) F.n10++;
+    if (ms > F.max) { F.max = ms; F.maxIn = ph; }
+  }
+}
 const LOCALDBG = process.env.LA_DEBUG === '1' && /^http:\/\/127\.0\.0\.1[:/]/.test(PAGE_URL); // local fixture runs only
 const errName = (e) => (LOCALDBG && console.error(e), 0) || String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 24) || 'Error';
 // where a page error was thrown: the top stack frame's function name and line in the page's own code
@@ -989,7 +1076,9 @@ const JUNK = () => /\bNaN\b|\bundefined\b|\bInfinity\b|\[object /.test(document.
 async function runProfile(tag, browserType, ctxOpts, wantBuild) {
   const R = recorder(tag), t0 = Date.now(), T = {};
   phase('unlock');
-  const wd = setInterval(() => { const m = (Date.now() - PHASE.at) / 60e3; if (m >= 5) console.log(`[${tag}] still in '${PHASE.now}' after ${Math.floor(m)} min (last check: ${R.last || '—'})`); }, 300e3);
+  Object.assign(W, { calls: new Map(), stuck: null, slow: [], raw: null, tag, freeze: { n1: 0, n5: 0, n10: 0, max: 0, maxIn: '', audit: 0, auditMax: 0, auditIn: '' }, evals: [] });
+  const oldest = () => { let o = null; for (const r of W.calls.values()) if (!o || r.at < o.at) o = r; return o ? `; the call in flight: '${o.name}' for ${Math.round((Date.now() - o.at) / 1000)} s` : '; no call in flight'; };
+  const wd = setInterval(() => { const m = (Date.now() - PHASE.at) / 60e3; if (m >= 5) console.log(`[${tag}] still in '${PHASE.now}' after ${Math.floor(m)} min (last check: ${R.last || '—'}${oldest()})`); }, 300e3);
   wd.unref(); // never keeps the process up
   const fails = {}; // kind -> count
   const failAs = (kind, why) => { const k = `${kind} (${why})`; fails[k] = (fails[k] || 0) + 1; };
@@ -999,6 +1088,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
     browser = await pw[browserType].launch();
     const ctx = await browser.newContext({ ...ctxOpts, serviceWorkers: 'block' });
     await ctx.addInitScript(INIT);
+    await ctx.addInitScript(HB_INIT); // v0.9.3: the page's main thread, watched from inside (a 200 ms timer)
     await ctx.addInitScript(() => { window.__lpsHooks = window.__lpsHooks || {}; }); // v0.8.5: the page's read-only audit hooks (pool ids, open a pool's History): the numbers walk
     // --plant (local fixture runs only): planted faults the audit must catch
     if (args.includes('--plant') && /^http:\/\/127\.0\.0\.1[:/]/.test(PAGE_URL)) await ctx.addInitScript(() => {
@@ -1006,12 +1096,14 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
       document.addEventListener('click', (e) => { if (e.target.closest('[data-act="more"]')) e.stopImmediatePropagation(); }, true);
       addEventListener('load', () => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Open in a window'); b.textContent = 'open'; document.querySelector('footer').append(b); });
     });
-    const page = await ctx.newPage();
-    // a page that stops answering anywhere in the walk ends this profile with the phase it was in (a WebKit job once sat
-    // 38 minutes after the click walk until it was cancelled, without a word), instead of holding the job to its limit
-    { const ev0 = page.evaluate.bind(page); page.evaluate = (fn, arg) => Promise.race([ev0(fn, arg), new Promise((res, rej) => setTimeout(() => rej(Object.assign(new Error('stuck'), { name: 'PageStuck' })), 150000))]); }
+    const raw = await ctx.newPage();
+    // a page that stops answering anywhere in the walk ends this profile with the call and the phase it was in (a WebKit job
+    // once sat 38 minutes after the click walk until it was cancelled, without a word), instead of holding the job to its
+    // limit: every call to the page is tracked (see track), and one that sits 2 minutes ends the walk
+    W.raw = raw;
+    const page = watched(raw, 'page');
     let newPages = 0; // a page opened by the dashboard itself (open-in-window): counted, then closed
-    ctx.on('page', (p) => { if (p !== page) { newPages++; p.close().catch(() => {}); } });
+    ctx.on('page', (p) => { if (p !== raw) { newPages++; p.close().catch(() => {}); } });
     const errs = { page: 0, console: 0, failedLoads: 0, kinds: {} }; // page errors by class name only
     page.on('pageerror', (e) => { errs.page++; const k = errName(e) + whereIn(e); errs.kinds[k] = (errs.kinds[k] || 0) + 1; });
     page.on('console', (m) => { if (m.type() === 'error') { if (/Failed to load resource/.test(m.text())) errs.failedLoads++; else errs.console++; } });
@@ -1060,7 +1152,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
     const probe = await page.evaluate(() => { const h = document.querySelector('#best h2'); return h ? h.textContent.trim() : ''; });
 
     // click audit
-    t = Date.now();
+    t = Date.now(); phase('click walk');
     const visited = new Set(), seen = new Set(), perKind = {}, CAP = 10, MAX = 160, BUDGET = 6 * 60 * 1000;
     let junkAfter = 0, hscrollAfter = 0, stuck = 0, hung = null, pressing = 'walk';
     const hsWho = []; // what scrolled the page sideways, after which kind of press (structure only)
@@ -1116,8 +1208,7 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
     } } catch (e) {
       if (e.name !== 'PageStuck') throw e;
       hung = pressing;
-      const pe = page.evaluate(() => 1); pe.catch(() => {});
-      const alive = await Promise.race([pe, sleep(5000).then(() => 0)]); // the script still answering: no frames drawn (the wait needs them)
+      const alive = await within(raw.evaluate(() => 1), 5000); // the script still answering: no frames drawn (the wait needs them)
       failAs(pressing, `${calling || 'a call'} unanswered for 90 s, ${alive === 1 ? 'the script answers' : 'the script is stuck'}`);
     }
     T.clicks = secs(t); phase('after the click walk');
@@ -1196,16 +1287,24 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
     R.ok('errors: no page errors', errs.page === 0);
     R.ok('errors: no console errors', errs.console === 0);
   } catch (e) {
-    console.log(`[${tag}] stopped: ${errName(e)}${e && e.name === 'PageStuck' ? ' (the page stopped answering for 150 s; the timings below say after which phase)' : ''}`);
+    console.log(`[${tag}] stopped: ${errName(e)}${e && e.name === 'PageStuck' ? ` (${W.stuck || 'the page stopped answering'}; the timings below say after which step)` : ''}`);
     R.ok('profile ran to the end', false);
   }
   return finish();
-  function finish() {
+  async function finish() {
     clearInterval(wd);
     T.total = secs(t0);
+    if (W.raw) await hbRead(W.raw);
+    W.raw = null;
+    const F = W.freeze, s1 = (ms) => (ms / 1000).toFixed(1) + ' s';
     console.log(`[${tag}] timings: ${Object.entries(T).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    // v0.9.3: what an iPhone user would feel: the page's main thread held (its own work, the audit's reading set apart)
+    console.log(`[${tag}] main thread: ${F.n1} holds over 1 s, ${F.n5} over 5 s, longest ${s1(F.max)}${F.max ? ` (in '${F.maxIn}')` : ''}; the audit's own reading: ${F.audit} over 1 s, longest ${s1(F.auditMax)}${F.auditMax ? ` (in '${F.auditIn}')` : ''}`);
+    for (const l of W.slow) console.log(`[${tag}]   slow call: ${l}`);
+    R.ok('page: its main thread never held for more than 10 s (a freeze an iPhone user would feel)', F.n10 === 0);
+    R.ok('page: answered every call of the walk (none sat 2 minutes)', !W.stuck);
     const f = R.print();
-    if (browser) browser.close().catch(() => {});
+    if (browser) within(browser.close(), 20000);
     return f;
   }
 }

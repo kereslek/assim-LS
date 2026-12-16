@@ -38,6 +38,8 @@
 //            VELNA/WETH's (three of them on the very same spot), and an outlier per window that stretches the axes to
 //            five-digit tick labels: −1,240% backtest on 7 days, about −11,000% on 24 hours (v0.7.5: the live audit met the
 //            scatter's text colliding on real data)
+//   big      the default data at the live dashboard's size: 300 pools, each copy with its own history (v0.9.3: the WebKit live
+//            audit hung only on live data)
 //   keyed, keyedgone, keyedchange, keyedup, mismatch: v0.7.0 key slots (guests, members, the shared guest password, the recovery
 //            key, a passphrase change, the alarm): see below
 import fs from 'node:fs';
@@ -49,7 +51,7 @@ import { inboxKeys } from '../../lib/inbox.mjs';
 import { buildKeysFile, guestKek, splitPrivate, wrapSlot } from '../../lib/keyring.mjs';
 
 export const FIXTURE_PASSPHRASE = 'made-up fixture passphrase';
-export const CASES = ['default', 'amber', 'stale', 'nogems', 'nofiles', 'rekeyed', 'nomarket', 'long', 'olddepth', 'nolinks', 'nodisc', 'oddlanes', 'stress', 'tiny', 'spike', 'cluster', 'absurd', 'keyed', 'keyedgone', 'keyedchange', 'keyedup', 'mismatch'];
+export const CASES = ['default', 'amber', 'stale', 'nogems', 'nofiles', 'rekeyed', 'nomarket', 'long', 'olddepth', 'nolinks', 'nodisc', 'oddlanes', 'stress', 'tiny', 'spike', 'cluster', 'absurd', 'big', 'keyed', 'keyedgone', 'keyedchange', 'keyedup', 'mismatch'];
 export const PLANTED = { unverifiedGem: 'TALI/WETH', htmlTicker: '<img src=x onerror="window.__xss=1">' };
 
 const H = 3600e3, D = 24 * H;
@@ -1004,6 +1006,27 @@ export function stressCase(data) {
   return L;
 }
 
+// big (v0.9.3): the default data at the live dashboard's size (the WebKit live audit hung only on live data, about 290 pools
+// with full histories): copies of the pools that have a history, each with its own copy of that history, up to BIG_POOLS
+// pools, placed in the discovery lanes beside their originals. Plain tickers and lengths (the long and stress cases test those)
+export const BIG_POOLS = 300;
+export function bigCase(data) {
+  const live = structuredClone(data.live), hist = structuredClone(data.history);
+  const CH = ['ethereum', 'base'], src = live.pools.filter((p) => !/[<>]/.test(p.pair) && hist.pools[p.id]), copies = new Map();
+  for (let k = 1; live.pools.length < BIG_POOLS && k < 16; k++) for (const p of src) {
+    if (live.pools.length >= BIG_POOLS) break;
+    const q = structuredClone(p);
+    q.id = p.id.slice(0, 36) + (0x100 + k).toString(16).padStart(6, '0');
+    q.chain = CH[k % CH.length];
+    hist.pools[q.id] = structuredClone(hist.pools[p.id]);
+    live.pools.push(q);
+    if (!copies.has(p.id)) copies.set(p.id, []);
+    copies.get(p.id).push(q.id);
+  }
+  if (live.discovery) for (const [k, ids] of Object.entries(live.discovery)) if (Array.isArray(ids)) live.discovery[k] = ids.flatMap((id) => [id, ...(copies.get(id) || []).slice(0, 2)]);
+  return { ...data, live, history: hist };
+}
+
 // 30 days of fees per $1,000 and net, plus the shape of the fee stream (pattern, burst) and the gem's tags.
 // Parts are renamed to "Gem now" (yield now 45, thinness 25, flow 20, staying power 10); totals stay as scored.
 function addDaily(r, p, now) {
@@ -1433,6 +1456,7 @@ export function writeFixtures(outDir, { now = Date.now(), iterations = ITERATION
   sealCase(path.join(outDir, 'nomarket'), keys, unreadMarket(data), now);
   sealCase(path.join(outDir, 'long'), keys, longCase(data), now);
   sealCase(path.join(outDir, 'stress'), keys, stressCase(data), now);
+  sealCase(path.join(outDir, 'big'), keys, bigCase(data), now);
   sealCase(path.join(outDir, 'tiny'), keys, tinyCase(data), now);
   sealCase(path.join(outDir, 'spike'), keys, spikeCase(data), now);
   sealCase(path.join(outDir, 'cluster'), keys, clusterCase(data), now);
