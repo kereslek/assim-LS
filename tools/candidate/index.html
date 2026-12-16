@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-BmCRH1TVUCYtW5GJpWSu+TucVV9XvnW+KVF5PwnJeoA='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-5ltcs+ZRuw+QFNCxYiBtD1n7MoFkQCAKnWcRs1n7fZ0='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -5349,7 +5349,7 @@ function tipPut(html, ax, ay, touch) {
     // its key runs below it, so the chart's box fills the screen and the only room left is over the bars, between the edge buttons,
     // under the price pill: about 280 × 80 px, where a 300 × 85 note never fits): none of those is clear: the clear spot nearest
     // the pointer. A clear spot can always slide up, then left, until it meets the edge of something it keeps off or the screen's
-    // margin, so those edges are the only places to try (exact: a few thousand quick tests, never a scan). Then the note in its
+    // margin, so those edges are the places to try (exact: a few thousand quick tests), with v0.9.2's spots by the pointer. Then the note in its
     // compact form (smaller type, tighter), as wide as it likes and then 240, 200 and 170 px, before it ever covers a label or a
     // button; where nothing is clear even then, the least covered of the first tries, at its own size
     if (least > 0) {
@@ -5358,6 +5358,7 @@ function tipPut(html, ax, ay, touch) {
         const X1 = Math.max(8, innerWidth - W - 8), Y1 = Math.max(top0, innerHeight - bbInset() - Hh - 8), xs = new Set([8, X1]), ys = new Set([Math.round(top0), Math.round(Y1)]), c = [];
         for (const r of av) { xs.add(Math.round(r.right + 1)); xs.add(Math.round(r.left - W - 1)); ys.add(Math.round(r.bottom + 1)); ys.add(Math.round(r.top - Hh - 1)); }
         for (const X of xs) { if (X < 8 || X > X1) continue; for (const Y of ys) if (Y >= top0 && Y <= Y1) c.push([Math.abs(Y + Hh / 2 - ay) + Math.abs(X + W / 2 - ax) / 4, X, Y]); }
+        for (const tx of [ax - W / 2, ax + 18, ax - W - 18]) { const X = clamp(tx, 8, X1); for (let Y = top0; Y <= Y1; Y += 6) c.push([Math.abs(Y + Hh / 2 - ay) + Math.abs(X + W / 2 - ax) / 4, X, Y]); } // and v0.9.2's spots by the pointer: never farther from it
         c.sort((a, b) => a[0] - b[0]);
         for (const [, X, Y] of c) if (clear(X, Y, W, Hh)) return [X, Y];
         return null;
