@@ -76,10 +76,27 @@ function watched(obj, label) {
 const within = (pr, ms) => { pr.catch(() => {}); return Promise.race([pr, sleep(ms).then(() => '__timeout')]); };
 // v0.9.3: the WebKit content process's memory (Linux, by process name; MB only): a page that grows without end slows WebKit down
 const webMB = () => { try { const o = execFileSync('ps', ['-C', 'WPEWebProcess,WebKitWebProcess', '-o', 'rss='], { encoding: 'utf8', timeout: 5000 }); const kb = o.split(/\s+/).filter(Boolean).map(Number); return kb.length ? Math.round(Math.max(...kb) / 1024) : null; } catch (e) { return null; } };
+// v0.9.3: the WebKit content process seen from the OS (Linux): is a silent page busy (its main thread on the CPU: script, layout,
+// a collection) or blocked (asleep, waiting on another process or a lock)? Each thread's CPU over 2 s, the main thread's state and
+// the busiest thread's name (the engine's own thread names, never anything of the page)
+async function procDiag(names = 'WPEWebProcess,WebKitWebProcess') {
+  try {
+    const rows = execFileSync('ps', ['-C', names, '-o', 'pid=,rss='], { encoding: 'utf8', timeout: 5000 }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter((r) => r.length === 2);
+    if (!rows.length) return '';
+    const pid = rows.sort((a, b) => b[1] - a[1])[0][0];
+    const read = () => { const o = {}; for (const tid of fs.readdirSync(`/proc/${pid}/task`)) { try { const st = fs.readFileSync(`/proc/${pid}/task/${tid}/stat`, 'utf8'), f = st.slice(st.lastIndexOf(')') + 2).split(' '); o[tid] = { state: f[0], cpu: +f[11] + +f[12], comm: fs.readFileSync(`/proc/${pid}/task/${tid}/comm`, 'utf8').trim().replace(/[^\w .:-]/g, '').slice(0, 24) }; } catch (e) { /* a thread that ended */ } } return o; };
+    const a = read(); await sleep(2000); const b = read();
+    const pct = (tid) => (a[tid] && b[tid] ? Math.round(b[tid].cpu - a[tid].cpu) : 0); // clock ticks of 10 ms over 2 s = %/2... ×0.5
+    const all = Object.keys(b).map((t) => [t, pct(t) / 2]).sort((x, y) => y[1] - x[1]);
+    let wchan = ''; try { wchan = fs.readFileSync(`/proc/${pid}/task/${pid}/wchan`, 'utf8').trim().replace(/[^\w]/g, '').slice(0, 30); } catch (e) { /* not readable */ }
+    const main = b[String(pid)] || {};
+    return `; its main thread ${main.state === 'R' ? 'running' : main.state === 'S' ? 'asleep' : main.state === 'D' ? 'in the disk' : main.state || '?'}${wchan && wchan !== '0' ? ` (${wchan})` : ''} at ${pct(String(pid)) / 2}% CPU, the process at ${Math.round(all.reduce((x, y) => x + y[1], 0))}% over 2 s, its busiest thread '${b[all[0][0]] ? b[all[0][0]].comm : '?'}' at ${all[0][1]}%`;
+  } catch (e) { return ''; }
+}
 // what the page is doing while a call sits (the raw page, never tracked): fixed words and numbers only
 async function diagnose(page) {
   const js = await within(page.evaluate(() => ({ tick: window.__laHB ? Math.round((performance.now() - window.__laHB.last) / 1000) : -1, hidden: document.hidden, anim: document.getAnimations().filter((a) => a.playState === 'running').length })), 5000);
-  const mb = webMB(), mem = mb ? `; the web process holds ${mb} MB` : '';
+  const mb = webMB(), mem = mb ? `; the web process holds ${mb} MB${await procDiag()}` : '';
   if (js === '__timeout' || !js) return `the script is stuck (no answer in 5 s)${mem}`;
   const fr = await within(page.evaluate(() => new Promise((res) => { let n = 0; const t = performance.now(); const f = () => { n++; if (performance.now() - t < 1000) requestAnimationFrame(f); else res(n); }; requestAnimationFrame(f); setTimeout(() => res(n), 3000); })), 8000);
   return `the script answers (its timer ticked ${js.tick} s ago${js.hidden ? ', the page is hidden' : ''}, ${js.anim} animations running), ${fr === '__timeout' ? 'the frame probe got no answer' : fr ? `${fr} frames in 1 s` : 'no frame drawn in 3 s'}${mem}`;
