@@ -374,8 +374,9 @@ export const ELLIPSIS_CUT = (opts = {}) => {
 //   hovercard  the chart note (#ctip) over its chart's own labels and buttons: the "parked" and "beyond" labels, the price pill, the
 //              ticks, the toolbar, the title (it may cover the bars it describes, never what names them)
 //   spill      text running out of the box that holds it (a cell, a chip, a card's line) with nothing cutting it: past its padding into
-//              the border or the neighbour by more than 2 px, the box's own scroll width confirming it (a glyph's overhang is not a
-//              spill); TEXT_OVERLAP sees it only when the neighbour has text right there
+//              the border or the neighbour: past the inner edge of the box that draws it (a tile, a cell, a chip), or more than 6 px
+//              past its own box, the box's own scroll width confirming it (a glyph's overhang is not a spill; v0.9.1's bench figure ran
+//              8 px out on a phone); TEXT_OVERLAP sees it only when the neighbour has text right there
 // The test pages' MOCKUP ribbons are left out (made-up data only; the live page has none).
 // opts.safe: element kinds (tag and first class) and pixels only, never text (the live audit, real data). opts.only: kinds to report.
 export const EDGES = (opts = {}) => {
@@ -553,6 +554,12 @@ export const EDGES = (opts = {}) => {
       const q = b.getBoundingClientRect(), L = q.left + (parseFloat(cs.borderLeftWidth) || 0), Rr = q.right - (parseFloat(cs.borderRightWidth) || 0);
       const over = Math.max(it.r.right + 0.5 - Rr, L - (it.r.left - 0.5));
       if (over <= 2 || b.scrollWidth <= b.clientWidth + 1) continue;
+      // past the box it sits in by more than 6 px, or past the inner edge of the box that draws it (the tile, the cell, the chip)
+      let pc = b;
+      while (pc && pc !== document.body && !(alpha(getComputedStyle(pc).backgroundColor) >= 0.5 || ['Left', 'Right'].some((x) => parseFloat(getComputedStyle(pc)['border' + x + 'Width']) >= 0.5))) pc = pc.parentElement;
+      const pq = pc && pc !== document.body ? pc.getBoundingClientRect() : null, pcs = pq && getComputedStyle(pc);
+      const overP = pq ? Math.max(it.r.right + 0.5 - (pq.right - (parseFloat(pcs.borderRightWidth) || 0)), pq.left + (parseFloat(pcs.borderLeftWidth) || 0) - (it.r.left - 0.5)) : over;
+      if (over <= 6 && overP <= 0.5) continue;
       if (!shown(b, { left: Math.min(it.r.left, q.left), top: it.r.top, right: Math.max(it.r.right, q.right), bottom: it.r.bottom }, false)) continue; // the whole page: a box below the fold spills too
       done.add(b);
       out.push({ kind: 'spill', sec: desc(b.closest('[data-chartbox], section[id], #sheet, #ws, #gemwhy, #hx, #pop, #bmore, header, footer') || b), a: desc(b, it.txt), b: `${Math.round(over)}px` });
