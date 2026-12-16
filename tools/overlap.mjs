@@ -493,17 +493,16 @@ export const EDGES = (opts = {}) => {
       stuckOf.set(s, v);
       return v;
     };
-    const stOf = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) if (stick.includes(a)) return a; return null; };
-    const held = (s) => { for (let a = s; a && a !== document.body; a = a.parentElement) if (stick.includes(a) && stuck(a)) return true; return false; }; // it, or a sticky box around it, holds on (the All pools header copy's first cell)
+    const stSet = new Set(stick), stOf = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) if (stSet.has(a)) return a; return null; };
+    const held = (s) => { for (let a = s; a && a !== document.body; a = a.parentElement) if (stSet.has(a) && stuck(a)) return true; return false; }; // it, or a sticky box around it, holds on (the All pools header copy's first cell)
     const lay = new Map(), layerOf = (el) => { if (lay.has(el)) return lay.get(el); let l = null; for (let a = el; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).position === 'fixed') { l = a; break; } lay.set(el, l); return l; };
     const done = new Set();
     for (const s of stick) {
       const sb = shown(s);
       if (!sb) continue;
       for (const it of items) {
-        if (s.contains(it.el) || it.el.contains(s)) continue;
         const m = meet(it.r, sb, 1);
-        if (!m) continue;
+        if (!m || s.contains(it.el) || it.el.contains(s)) continue;
         const ist = stOf(it.el);
         if (ist && (ist.contains(s) || s.contains(ist))) continue;
         if (layerOf(s) !== layerOf(it.el)) continue; // one floating layer over another (the workspace over the page) is intended
@@ -544,11 +543,10 @@ export const EDGES = (opts = {}) => {
   }
   // ---- spill ----
   if (want('spill')) {
-    const done = new Set();
+    const done = new Set(), blk = new Map(), blockOf = (el) => { if (blk.has(el)) return blk.get(el); let b = el; while (b && b !== document.body && /^(inline|contents)$/.test(getComputedStyle(b).display)) b = b.parentElement; blk.set(el, b); return b; };
     for (const it of items) {
       if (!it.node || it.ctl) continue;
-      let b = it.el;
-      while (b && b !== document.body && /^(inline|contents)$/.test(getComputedStyle(b).display)) b = b.parentElement;
+      const b = blockOf(it.el);
       if (!b || b === document.body || done.has(b)) continue;
       const cs = getComputedStyle(b);
       if (cs.overflowX !== 'visible' || cs.textOverflow === 'ellipsis') continue; // a box that clips or scrolls: TEXT_OVERLAP's "clip"

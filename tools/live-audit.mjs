@@ -833,7 +833,7 @@ async function overlaps(page, run, tag) {
   let views = 0;
   // v0.9.2: and EDGES (a panel's Close inside 8 px of its edge or on its head's rule, a sticky box over text, text spilling out of its
   // box), which v0.9.1's audit never ran: it read "overlap: 0 findings" while the owner saw them (kinds and pixels only)
-  const look = async (root) => { views++; for (const x of [...await page.evaluate(TEXT_OVERLAP, { root, safe: true }), ...await page.evaluate(EDGES, { root, safe: true, only: ['closeedge', 'sticky', 'spill'] })]) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; } };
+  const look = async (root) => { views++; const ph = PHASE.now; phase(ph + ' · reading'); for (const x of [...await page.evaluate(TEXT_OVERLAP, { root, safe: true }), ...await page.evaluate(EDGES, { root, safe: true, only: ['closeedge', 'sticky', 'spill'] })]) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; } phase(ph); };
   const press = (sel) => page.evaluate((sel) => { const b = document.querySelector(sel); if (!b || b.disabled) return false; window.dispatchEvent(new WheelEvent('wheel')); b.scrollIntoView({ block: 'center' }); b.click(); return true; }, sel);
   const esc = async () => { await page.keyboard.press('Escape'); await sleep(150); };
   await page.evaluate(() => scrollTo(0, 0)); await sleep(250);
@@ -938,8 +938,11 @@ async function overlaps(page, run, tag) {
 // v0.8.4: one pass through the views the overlap walk added (counts and element kinds only, never a word of the page)
 async function fitWalk(page, look, press, esc, rep) {
   const add = (k) => { rep[k] = (rep[k] || 0) + 1; };
+  const base = PHASE.now, step = (x) => phase(`${base} · ${x}`);
+  step('the page');
   await page.evaluate(() => { window.dispatchEvent(new WheelEvent('wheel')); scrollTo(0, 0); }); await sleep(250);
   await look();
+  step('Discovery');
   for (const k of ['newPools', 'cexLed', 'retailUp']) {
     const n = await page.evaluate((k) => { const x = document.querySelector('#dl-' + k); if (!x) return -1; window.dispatchEvent(new WheelEvent('wheel')); x.scrollIntoView({ block: 'center' }); return Math.min(12, Math.ceil(x.scrollWidth / Math.max(1, x.clientWidth * 0.9))); }, k);
     for (let i = 0; i <= n; i++) { await page.evaluate(([k, i]) => { const x = document.querySelector('#dl-' + k); x.scrollLeft = i * x.clientWidth * 0.9; }, [k, i]); await sleep(90); await look('#disc'); }
@@ -947,27 +950,36 @@ async function fitWalk(page, look, press, esc, rep) {
   }
   const df = await page.evaluate(DISC_FOOT);
   if (df.bad.length) add(`foot #disc: a card's History pill over its own lines (${df.bad.length} of ${df.n} cards)`);
+  step('the why');
   if (await press('#best [data-act="gemwhy"]')) { await page.waitForSelector('#gemwhy:not([hidden])', { timeout: 3000 }).catch(() => {}); await sleep(400); await look(); await esc(); await sleep(200); }
+  step('the panel');
   if (await press('#best [data-act="detail"]')) { await page.waitForSelector('#sheet:not([hidden])', { timeout: 5000 }).catch(() => {}); await sleep(500); await look('#sheet'); await page.click('#sheet-close').catch(() => {}); await sleep(300); }
   const q = await page.evaluate(() => { const t = document.querySelector('#best h2'); return t ? t.textContent.trim().slice(0, 2) : ''; }); // two letters, kept in memory only
+  step('the workspace');
   if (!(await press('#best [data-act="ws-hist"]'))) return;
   await page.waitForFunction(() => { const w = document.querySelector('#ws'); return w && !w.hidden && !!document.querySelector('#ws-body > .ws-in'); }, null, { timeout: 8000 }).catch(() => {}); await sleep(400);
   const tab = async (v) => { await page.evaluate((v) => { const b = document.querySelector(`#ws-tabs [data-v="${v}"]`); if (b) b.click(); }, v); await sleep(600); };
   for (const v of ['overview', 'liquidity', 'pair', 'history']) { await tab(v); await look('#ws'); }
+  step('History ranges');
   for (const d of ['30', '365', '0', '90']) { await page.evaluate((d) => { const b = document.querySelector(`#ws [data-act="ws-range"][data-v="${d}"]`); if (b) b.click(); }, d); await sleep(450); if (d !== '90') await look('#ws'); }
   if (await page.evaluate(() => { const b = [...document.querySelectorAll('#ws [data-act="ws-tier"]')].find((x) => x.dataset.v !== 'all'); if (!b) return false; b.click(); return true; })) { await sleep(350); await look('#ws'); await page.evaluate(() => { const b = document.querySelector('#ws [data-act="ws-tier"][data-v="all"]'); if (b) b.click(); }); await sleep(300); }
+  step('the day table');
   await page.evaluate(() => { const b = document.querySelector('#ws-body'); if (b) b.scrollTop = b.scrollHeight; }); await sleep(300); await look('#ws');
+  step('Compare');
   await tab('compare'); await look('#ws');
   if (q && (await page.evaluate(() => { const b = document.querySelector('#ws [data-act="ws-cmp-add"]'); if (!b) return false; b.click(); return true; }))) {
     await sleep(400);
     await page.evaluate(() => { const f = document.querySelector('#ws-q'); if (f) f.focus(); });
+    step('Compare search');
     await page.keyboard.type(q, { delay: 40 }); await sleep(400);
     await look('#ws');
     const vp = page.viewportSize();
+    step('the keyboard up');
     if (vp && vp.width < 700) { await page.setViewportSize({ width: vp.width, height: Math.min(vp.height, 420) }); await sleep(350); await look('#ws'); await page.setViewportSize(vp); await sleep(300); }
     await page.evaluate(() => { const b = document.querySelector('#ws .ws-sug [data-act="ws-cmp-pick"]'); if (b) b.click(); }); await sleep(600);
     await look('#ws');
   }
+  step('closing');
   await esc(); await esc();
   await page.waitForFunction(() => { const w = document.querySelector('#ws'); return !w || w.hidden; }, null, { timeout: 4000 }).catch(() => {});
 }
