@@ -67,7 +67,7 @@ function watched(obj, label) {
         const own = k === 'evaluate' && typeof a[0] === 'function' && a[0].constructor.name !== 'AsyncFunction' && /^[A-Z][A-Z_]{2,}$/.test(a[0].name);
         const fnName = k === 'evaluate' && typeof a[0] === 'function' && /^[A-Za-z_]\w{0,30}$/.test(a[0].name) ? `(${a[0].name})` : ''; // the audit's own function names (fixed text)
         if (out && typeof out.then === 'function') return track(`${label}.${k}${fnName}`, out, CALL_MAX, own);
-        if (out && typeof out === 'object' && out.constructor && out.constructor.name === 'Locator') return watched(out, 'locator');
+        if (out && typeof out === 'object' && typeof out.first === 'function' && typeof out.boundingBox === 'function' && typeof out.scrollIntoViewIfNeeded === 'function') return watched(out, 'locator'); // a locator (its class is renamed in the bundle)
         return out;
       };
     },
@@ -104,6 +104,7 @@ async function diagnose(page) {
 setInterval(async () => {
   if (!W.raw || W.stuck) return;
   const now = Date.now();
+  if (LOCALDBG && process.env.LA_DEBUG_CALLS) console.error('in flight:', [...W.calls.values()].map((r) => `${r.name} ${Math.round((now - r.at) / 1000)}s ${r.diag || ''}`).join(' | ') || 'none', '· phase', PHASE.now);
   for (const rec of W.calls.values()) {
     const age = now - rec.at;
     if (age >= 15000 && !rec.diag) {
@@ -1122,6 +1123,12 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
       document.addEventListener('click', (e) => { if (e.target.closest('[data-act="more"]')) e.stopImmediatePropagation(); }, true);
       addEventListener('load', () => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Open in a window'); b.textContent = 'open'; document.querySelector('footer').append(b); });
     });
+    // LA_PLANT_FREEZE (local fixture runs only, v0.9.3): the page's first pool panel holds the main thread 15 s ('hold') or for good
+    // ('stuck'): the audit must fail on both (the main-thread check; the stuck call, named), never pass or sit
+    if (/^(hold|stuck)$/.test(process.env.LA_PLANT_FREEZE || '') && /^http:\/\/127\.0\.0\.1[:/]/.test(PAGE_URL)) await ctx.addInitScript((mode) => {
+      let done = false;
+      document.addEventListener('click', (e) => { if (done || !e.target.closest || !e.target.closest('[data-act="detail"]')) return; done = true; const t = Date.now(); while (mode === 'stuck' || Date.now() - t < 15000) { /* a planted freeze */ } }, true);
+    }, process.env.LA_PLANT_FREEZE);
     const raw = await ctx.newPage();
     // a page that stops answering anywhere in the walk ends this profile with the call and the phase it was in (a WebKit job
     // once sat 38 minutes after the click walk until it was cancelled, without a word), instead of holding the job to its
