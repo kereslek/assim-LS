@@ -65,7 +65,8 @@ function watched(obj, label) {
         const out = v.apply(t, a);
         // the audit's own page-side readers (TEXT_OVERLAP, EDGES, ENUM…: named in capitals, not async) hold the main thread themselves
         const own = k === 'evaluate' && typeof a[0] === 'function' && a[0].constructor.name !== 'AsyncFunction' && /^[A-Z][A-Z_]{2,}$/.test(a[0].name);
-        if (out && typeof out.then === 'function') return track(`${label}.${k}`, out, CALL_MAX, own);
+        const fnName = k === 'evaluate' && typeof a[0] === 'function' && /^[A-Za-z_]\w{0,30}$/.test(a[0].name) ? `(${a[0].name})` : ''; // the audit's own function names (fixed text)
+        if (out && typeof out.then === 'function') return track(`${label}.${k}${fnName}`, out, CALL_MAX, own);
         if (out && typeof out === 'object' && out.constructor && out.constructor.name === 'Locator') return watched(out, 'locator');
         return out;
       };
@@ -73,12 +74,15 @@ function watched(obj, label) {
   });
 }
 const within = (pr, ms) => { pr.catch(() => {}); return Promise.race([pr, sleep(ms).then(() => '__timeout')]); };
+// v0.9.3: the WebKit content process's memory (Linux, by process name; MB only): a page that grows without end slows WebKit down
+const webMB = () => { try { const o = execFileSync('ps', ['-C', 'WPEWebProcess,WebKitWebProcess', '-o', 'rss='], { encoding: 'utf8', timeout: 5000 }); const kb = o.split(/\s+/).filter(Boolean).map(Number); return kb.length ? Math.round(Math.max(...kb) / 1024) : null; } catch (e) { return null; } };
 // what the page is doing while a call sits (the raw page, never tracked): fixed words and numbers only
 async function diagnose(page) {
   const js = await within(page.evaluate(() => ({ tick: window.__laHB ? Math.round((performance.now() - window.__laHB.last) / 1000) : -1, hidden: document.hidden, anim: document.getAnimations().filter((a) => a.playState === 'running').length })), 5000);
-  if (js === '__timeout' || !js) return 'the script is stuck (no answer in 5 s)';
+  const mb = webMB(), mem = mb ? `; the web process holds ${mb} MB` : '';
+  if (js === '__timeout' || !js) return `the script is stuck (no answer in 5 s)${mem}`;
   const fr = await within(page.evaluate(() => new Promise((res) => { let n = 0; const t = performance.now(); const f = () => { n++; if (performance.now() - t < 1000) requestAnimationFrame(f); else res(n); }; requestAnimationFrame(f); setTimeout(() => res(n), 3000); })), 8000);
-  return `the script answers (its timer ticked ${js.tick} s ago${js.hidden ? ', the page is hidden' : ''}, ${js.anim} animations running), ${fr === '__timeout' ? 'the frame probe got no answer' : fr ? `${fr} frames in 1 s` : 'no frame drawn in 3 s'}`;
+  return `the script answers (its timer ticked ${js.tick} s ago${js.hidden ? ', the page is hidden' : ''}, ${js.anim} animations running), ${fr === '__timeout' ? 'the frame probe got no answer' : fr ? `${fr} frames in 1 s` : 'no frame drawn in 3 s'}${mem}`;
 }
 setInterval(async () => {
   if (!W.raw || W.stuck) return;
@@ -94,6 +98,7 @@ setInterval(async () => {
     if (age >= rec.limit && !W.stuck) {
       const d = rec.diag && rec.diag !== 'reading' ? rec.diag : await diagnose(W.raw).catch(() => 'the diagnosis failed');
       W.stuck = `'${rec.name}' unanswered for ${Math.round(age / 1000)} s in '${rec.phase}': ${d}`;
+      W.stuckAt = rec.at;
       console.log(`[${W.tag}] stuck: ${W.stuck}`);
       for (const r of W.calls.values()) r.stop();
       return;
@@ -533,6 +538,7 @@ async function numbersWalk(page, R, tag, errTotal) {
   let walked = 0, views = 0, lines = 0, lineBad = 0, cover = null;
   const mv = { pools: 0, f: 0, v: 0, tv: 0, a: 0, badges: 0, badgeOff: 0 }; // v0.8.6
   for (let i = 0; i < n && Date.now() - t0 < NUM_WALK_MS; i++) {
+    phase(`numbers walk · pool ${i + 1} of ${n}`);
     const g = await page.evaluate(LA_GO, { i, R: null });
     if (g === 'none') break;
     for (const Rg of ['0', def]) {
@@ -993,7 +999,7 @@ async function overlaps(page, run, tag) {
         if (Date.now() - hv0 > 120e3) break;
         await Promise.race([page.mouse.move(bb.x + bb.width * fx, bb.y + bb.height * fy, { steps: 2 }).catch(() => {}), sleep(20e3).then(() => { throw Object.assign(new Error('stuck'), { name: 'PageStuck' }); })]); await sleep(90); // a page that stops answering ends the profile with a word
         views++;
-        for (const x of await page.evaluate(EDGES, { safe: true, only: ['hovercard'] })) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; }
+        for (const x of await page.evaluate(EDGES, { safe: true, only: ['hovercard'] })) { const k = `${x.kind} ${x.sec}: ${x.a} × ${x.b}`; rep[k] = (rep[k] || 0) + 1; if (LOCALDBG) console.error('hovercard', id, fx, fy, k, JSON.stringify(await page.evaluate(() => { const t = document.querySelector('#ctip').getBoundingClientRect(), r = (e) => { const q = e.getBoundingClientRect(); return [Math.round(q.left), Math.round(q.top), Math.round(q.right), Math.round(q.bottom)]; }; return { tip: r(document.querySelector('#ctip')), vw: innerWidth, vh: innerHeight, pills: [...document.querySelectorAll('#sheet .cpill, #sheet .pz-edge:not([hidden])')].map(r) }; }))); }
       }
       await page.mouse.move(1, 1).catch(() => {}); await sleep(60);
     }
@@ -1294,10 +1300,18 @@ async function runProfile(tag, browserType, ctxOpts, wantBuild) {
   async function finish() {
     clearInterval(wd);
     T.total = secs(t0);
+    // a page that stopped answering: how long until its script answers again (LA_STUCK_WAIT s at most), so the report says how
+    // long the freeze lasted (its own timer then reads the hold) or that it never ended
+    if (W.raw && W.stuck) {
+      const wait = +(process.env.LA_STUCK_WAIT || 240) * 1000, t1 = Date.now();
+      let back = null;
+      while (Date.now() - t1 < wait) { if ((await within(W.raw.evaluate(() => 1), 10000)) === 1) { back = Date.now(); break; } await sleep(5000); }
+      console.log(`[${tag}] after the stuck call: ${back ? `the script answered again ${Math.round((back - W.stuckAt) / 1000)} s after the call began` : `the script did not answer again within ${Math.round((Date.now() - W.stuckAt) / 1000)} s of the call`}${webMB() ? ` (the web process holds ${webMB()} MB)` : ''}`);
+    }
     if (W.raw) await hbRead(W.raw);
     W.raw = null;
     const F = W.freeze, s1 = (ms) => (ms / 1000).toFixed(1) + ' s';
-    console.log(`[${tag}] timings: ${Object.entries(T).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    console.log(`[${tag}] timings: ${Object.entries(T).map(([k, v]) => `${k} ${v}`).join(', ')}${webMB() ? ` · the web process holds ${webMB()} MB` : ''}`);
     // v0.9.3: what an iPhone user would feel: the page's main thread held (its own work, the audit's reading set apart)
     console.log(`[${tag}] main thread: ${F.n1} holds over 1 s, ${F.n5} over 5 s, longest ${s1(F.max)}${F.max ? ` (in '${F.maxIn}')` : ''}; the audit's own reading: ${F.audit} over 1 s, longest ${s1(F.auditMax)}${F.auditMax ? ` (in '${F.auditIn}')` : ''}`);
     for (const l of W.slow) console.log(`[${tag}]   slow call: ${l}`);
