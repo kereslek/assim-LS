@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-5ltcs+ZRuw+QFNCxYiBtD1n7MoFkQCAKnWcRs1n7fZ0='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-cACbJdgec9s5ZmhIxjYsNNznU26vHBOg/cOK7tOjW0E='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -2700,7 +2700,7 @@ return { start: d3Start, stop: d3Stop, mark: d3Mark };
 <script>
 (() => {
 'use strict';
-const BUILD = 'v0.9.3';
+const BUILD = 'v0.9.4';
 // v0.7.9: never inside another site's frame (a meta CSP can't say frame-ancestors). A framed page goes blank and never asks
 // for the passphrase; only the dashboard's own full view (same origin, ?full=1) may frame it.
 const FRAMED = (() => {
@@ -2914,7 +2914,11 @@ const aprPd = (apr, o = {}) => (!isNum(apr) ? DASH : `<span class="apr-v" data-a
 // the lead line: what the example ticket earns a day, then the yearly rate
 // v0.9.1: one compact line by the lead in the pool panel: the net without the 3 biggest days (netEx3), what σ was measured on
 const SIG_BASIS = { '1h': 'hourly', '1h-pool': 'hourly (pool’s own price)', '1d': 'daily' }; // v0.9.2: '1h' the market's hours, '1h-pool' the pool's own (no market hours), '1d' the daily closes
-const ex3Line = (w) => { const a = []; if (w && isNum(w.netEx3)) a.push(`Without its 3 biggest days: net <b class="${w.netEx3 < 0 ? 'neg' : ''}">${pct(w.netEx3)}</b>`); if (w && SIG_BASIS[w.sigBasis]) a.push(`${a.length ? 's' : 'S'}wings measured ${SIG_BASIS[w.sigBasis]}`); return a.length ? `<p class="lead2" data-ex3>${a.join(' · ')}</p>` : ''; };
+// v0.9.4 (the owner's "yes 24h"): the 24 h window has no 3 biggest days (top3Share, netEx3 null by design), so it borrows the pool's
+// own 7-day figures, labelled (7D) and "the last 7 days'"; only when that window has them. 7D and 30D keep their own.
+const ex3W = (p, wk = S.win) => { const w = W(p, wk); if (!w) return null; if (wk !== '24h' || isNum(w.top3Share) || isNum(w.netEx3)) return { top3Share: w.top3Share, netEx3: w.netEx3, d7: false };
+  const s = W(p, '7d'); return s && (isNum(s.top3Share) || isNum(s.netEx3)) ? { top3Share: s.top3Share, netEx3: s.netEx3, d7: true } : null; };
+const ex3Line = (w, x = w) => { const a = []; if (x && isNum(x.netEx3)) a.push(`Without its 3 biggest days${x.d7 ? ' (7D)' : ''}: net <b class="${x.netEx3 < 0 ? 'neg' : ''}">${pct(x.netEx3)}</b>`); if (w && SIG_BASIS[w.sigBasis]) a.push(`${a.length ? 's' : 'S'}wings measured ${SIG_BASIS[w.sigBasis]}`); return a.length ? `<p class="lead2" data-ex3>${a.join(' · ')}</p>` : ''; };
 const leadLine = (w) => (w ? `At ${usdFull(ticketUsd())}: fees ≈ <b>${pdTxt(w.feeApr)}</b> · ${term('lvr', 'LVR')} <b>${pdTxt(isNum(w.lvr) ? -w.lvr : null)}</b> · net ${isLoss(w.net) ? `<b class="neg">${lossTxt(w.net, true).replace(/ at .*$/, '')}</b>` : `≈ <b class="${w.net < 0 ? 'neg' : ''}">${pdTxt(w.net)}</b>`} (${pct(w.net)} a year)` : ''); // v0.9.2: "net loses ≈ $0.55/day (−20% a year)"
 // ---------- v0.7.1 · APR up front (the owner's A+B+C+E+F, 20 Nov 2026) ----------
 // Net APR (fee APR − LVR − swaps − gas, at the example ticket) is the headline number wherever a pool shows. Missing is a dash,
@@ -3066,8 +3070,8 @@ const lostOut = (ranked, wk, n) => { let kept = 0, lost = 0; for (const p of ran
 const lostTxt = (n, up) => (n ? (up ? `${n} LOSING LEFT OUT` : `${n} losing pool${n === 1 ? '' : 's'} left out`) : '');
 const LOST_T = 'Pools whose net in this window is 0 or less, or not read: never a find, whatever their gem score. All pools lists them.';
 // v0.9.1 · spiky: over half the window's fees from its 3 biggest days (live.json top3Share), the net without them (netEx3)
-const spiky = (w) => !!(w && isNum(w.top3Share) && w.top3Share > 0.5);
-const spikyTip = (w) => `${pct(w.top3Share, { dp: 0 })} of the fees came from the 3 biggest days · net without them ${pct(w.netEx3)}`;
+const spiky = (w) => !!(w && isNum(w.top3Share) && w.top3Share > 0.5); // w: a window, or ex3W's figures (24 h: the 7-day ones)
+const spikyTip = (w) => (w.d7 ? `${pct(w.top3Share, { dp: 0 })} of the last 7 days’ fees came from its 3 biggest days` : `${pct(w.top3Share, { dp: 0 })} of the fees came from the 3 biggest days`) + ` · net without them ${pct(w.netEx3)}`;
 
 function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   const t = [], x = (k, h) => (explain ? termB(k, h) : h);
@@ -3079,7 +3083,8 @@ function tagsHtml(p, wk = S.win, slim = false, explain = false) {
   if (gt.includes('unchecked') && !(slim && p.verified === null)) t.push(x('unchecked', '<span class="tag amber" title="A safety check didn’t run: the gem is capped at 40">UNCHECKED</span>'));
   if (gt.includes('unconfirmed') && !slim) t.push(x('unconfirmed', '<span class="tag amber">UNCONFIRMED</span>'));
   if (gt.includes('one-off') && !slim) t.push(x('oneoff', '<span class="tag amber">ONE-OFF</span>'));
-  if (spiky(W(p, wk)) && !slim) t.push(x('spiky', `<span class="tag amber spk" title="${esc(spikyTip(W(p, wk)))}">SPIKY</span>`)); // v0.9.1
+  const e3 = ex3W(p, wk); // v0.9.4: in 24 h, the 7-day figures
+  if (spiky(e3) && !slim) t.push(x('spiky', `<span class="tag amber spk" title="${esc(spikyTip(e3))}">SPIKY</span>`)); // v0.9.1
   if (hasHook(p)) t.push(x('hook', '<span class="tag amber">HOOK</span>'));
   if (p.offMarket && !slim) t.push(x('offmarket', '<span class="tag amber">OFF MARKET</span>'));
   const w = W(p, wk);
@@ -3103,7 +3108,7 @@ const GLOSS = {
   hook: ['Hook', 'A hook is extra code attached to a Uniswap v4 pool. It can change fees or move tokens; unverified hooks are a risk.'],
   fee: ['Fee tier', 'What every swap pays the pool, as a share of the trade: 0.30% means $3 on a $1,000 swap. The LPs in range split it, minus any protocol cut. Where the protocol takes a part, the label is the whole fee a swap pays and its note splits it (1% LPs + 0.1% protocol); “dyn” marks a dynamic fee, which the pool’s hook can change swap by swap (the label shows the rate now).'],
   feesplit: ['Fee split', 'How a swap’s fee divides between the pool’s LPs and the protocol. On v3 the protocol takes a share of the tier; on v4 its fee comes on top of the LPs’ fee. The fee label shows the whole fee a swap pays.'],
-  spiky: ['Spiky', 'More than half of the window’s fees came from its 3 biggest days, so a typical day earned much less. Its note gives the net APR without those 3 days.'],
+  spiky: ['Spiky', 'More than half of the window’s fees came from its 3 biggest days, so a typical day earned much less. Its note gives the net APR without those 3 days. A single day has no 3 biggest days, so the 24 h window reads the last 7 days.'],
   v3: ['Uniswap v3', 'Each LP picks a price range and earns fees only while the price is inside it. The classic concentrated-liquidity pool.'],
   v4: ['Uniswap v4', 'Works like v3, but every pool lives in one contract and a pool can carry a hook (extra code). Native ETH trades without wrapping.'],
   ethereum: ['Ethereum', 'The pool lives on Ethereum mainnet: the deepest markets, but every transaction costs more gas, so re-centring is dearer.'],
@@ -6781,7 +6786,7 @@ function renderDetail() {
   const lq = liqChart(p, w, 'liq-detail'), slpK = slpKeep(), slpO = slpOld(p); // v0.8.9: the what-if card moves into the redrawn panel as it is; its control keeps the focus
   $('#sheet-main').innerHTML = `<div class="dsec chartbox" data-chartbox="liq-detail"><div class="pane-title"><span class="lbl">Liquidity around the price · ${term('logscale', 'log')} · <span class="pz-cap1">${liqCap('liq-detail')}</span></span>${ztools('liq-detail', p.id)}</div>${lq}</div>` // the shape first
     + `<div class="best-head"><div class="grow"><div class="tags">${tagsHtml(p, wk, false, true)}</div>`
-    + `<p class="sentence lead" data-lead style="margin-top:8px">${w ? `${leadLine(w)} · ${term('net', 'net APR')} ${WIN_LABEL[wk]}` : `No ${WIN_WORD[wk]} reading for this pool yet (${DASH}).`}</p>${ex3Line(w)}</div>${gwRing(p, wk, ring(p.verified === false ? null : gemOf(p, wk), !isGem(p, wk)))}</div>`
+    + `<p class="sentence lead" data-lead style="margin-top:8px">${w ? `${leadLine(w)} · ${term('net', 'net APR')} ${WIN_LABEL[wk]}` : `No ${WIN_WORD[wk]} reading for this pool yet (${DASH}).`}</p>${ex3Line(w, ex3W(p, wk))}</div>${gwRing(p, wk, ring(p.verified === false ? null : gemOf(p, wk), !isGem(p, wk)))}</div>`
     + (w ? `<div class="dsec"><span class="lbl">Breakdown · ${WIN_LABEL[wk]}</span>${breakdown(w)}</div>` : '')
     + slpSlot(p, slpO) // v0.8.9: "Should I LP here?"
     + `<div class="dsec"><span class="lbl">Every window</span>${wt}</div>`
