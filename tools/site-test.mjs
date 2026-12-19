@@ -40,7 +40,7 @@
 //                                                    hooks (v0.9.0: no HOOK tag for a v4 pool whose hooks is the zero address; a real hook keeps it)
 //                                                    chips (v0.9.0: every chip a toggle, "this" too; one left: its own map, re-fitted; double-tap alone/all; History)
 //                                                    nextbest (v0.9.1: a find pays: Next best, the best find and the Top 10 leave out losing pools and say how many;
-//                                                    SPIKY and its note; one fee label for v3 and v4 (the whole fee, the split, dyn); the panel's line without the 3 biggest days)
+//                                                    SPIKY and its note (v0.9.4: in 24 h from the 7-day figures, labelled); one fee label for v3 and v4 (the whole fee, the split, dyn); the panel's line without the 3 biggest days)
 //                                                    edges (v0.9.2: every panel's Close 8 px inside it, the safe area out, off its head's rule; nothing sticky over text;
 //                                                    the chart note off its chart's labels; no text spilling out of its box; 3 planted faults caught)
 //                                                    loss (v0.9.2: a net under 0 reads as a loss everywhere; New since and a pair's best to enter leave it out; 1h-pool)
@@ -9050,6 +9050,12 @@ function nbModel(wk) {
 }
 // the page's percent, as shown: 0 decimals from 9.95%, 1 from 0.095%, else 2; a true minus
 const nbPct = (x, dp) => { const v = x * 100, a = Math.abs(v), d = dp != null ? dp : a >= 9.95 ? 0 : a >= 0.095 ? 1 : 2, s = a.toFixed(d); return (v < 0 && Number(s) !== 0 ? '−' : '') + Number(s).toLocaleString('en-US', { maximumFractionDigits: d }) + '%'; };
+// v0.9.4 (the owner's "yes 24h"): the 24 h window has no 3 biggest days (null by design), so SPIKY and the panel's line read the
+// pool's own 7-day figures there, labelled; only when that window has them (missing is never zero). 7D and 30D keep their own.
+const nbE3 = (q, wk) => { const w = q.w[wk]; if (!w) return null; if (wk !== '24h' || Number.isFinite(w.top3Share) || Number.isFinite(w.netEx3)) return { s: w.top3Share, e: w.netEx3, d7: false };
+  const x = q.w['7d']; return x && (Number.isFinite(x.top3Share) || Number.isFinite(x.netEx3)) ? { s: x.top3Share, e: x.netEx3, d7: true } : null; };
+const nbSpiky = (x) => !!x && Number.isFinite(x.s) && x.s > 0.5;
+const nbSpkTxt = (x) => `${nbPct(x.s, 0)} of ${x.d7 ? 'the last 7 days’ fees came from its' : 'the fees came from the'} 3 biggest days · net without them ${Number.isFinite(x.e) ? nbPct(x.e) : '—'}`;
 const nbFee = (q) => { // the fee label: the whole fee with a protocol part, "dyn" for a dynamic fee; old data: the tier
   const sp = Number.isFinite(q.lpFeePct) && Number.isFinite(q.protoFeePct) && q.protoFeePct > 0;
   return ((sp ? q.lpFeePct + q.protoFeePct - (q.v === 4 ? (q.lpFeePct * q.protoFeePct) / 100 : 0) : q.feeTier * 100).toFixed(2)) + '%' + (q.dynamicFee ? ' dyn' : ''); // v4: protocol + LP − their product
@@ -9064,7 +9070,8 @@ const NB_READ = () => ({
 async function nbPanel(p, id) { // the pool's panel: its header, its fee facts, the line by the lead
   await orPanel(p, id);
   const r = await p.evaluate((f) => { const F = (new Function('return ' + f))(); const fz = document.querySelector('#sheet-meta .fz');
-    return { meta: (document.querySelector('#sheet-meta') || {}).textContent || '', tier: F('Fee tier'), split: F('Fee split'), ex3: (document.querySelector('#sheet [data-ex3]') || {}).textContent || null, fzNote: fz ? (fz.dataset.xt || fz.title) : null }; }, OR_FACT.toString());
+    const sk = document.querySelector('#sheet .tags .tag.spk');
+    return { spk: sk ? (sk.dataset.xt || sk.getAttribute('title') || '') : null, meta: (document.querySelector('#sheet-meta') || {}).textContent || '', tier: F('Fee tier'), split: F('Fee split'), ex3: (document.querySelector('#sheet [data-ex3]') || {}).textContent || null, fzNote: fz ? (fz.dataset.xt || fz.title) : null }; }, OR_FACT.toString());
   await p.click('#sheet-close'); await sleep(200);
   return r;
 }
@@ -9096,16 +9103,28 @@ async function testNextBest(browser) {
       ok(`nextbest ${tag} ${wk}: its sub line says how many losing pools it left out (${m.lost})`, m.lost ? lostRe.test(a.sub) : !lostRe.test(a.sub), a.sub);
       ok(`nextbest ${tag} ${wk}: the best find and the Top 10 tabs leave out pools that lost too (${m.topLost} left out, said in the label)`, a.tabs.join() === m.tabs.join() && (m.best == null || a.tabs.includes(m.best)) && (m.topLost ? a.kick.includes(`${m.topLost} LOSING LEFT OUT`) : !/LOSING/.test(a.kick))
         && (!m.best || /BEST FIND NOW/.test(a.bestKick)), JSON.stringify({ tabs: a.tabs.length, want: m.tabs.length, kick: a.kick.slice(0, 80), diff: a.tabs.filter((x, i) => x !== m.tabs[i]).length }));
-      const sp = a.rows.map((r) => { const q = P.find((x) => x.id === r.id), w = q.w[wk]; return { r, w, want: !!w && Number.isFinite(w.top3Share) && w.top3Share > 0.5 }; });
-      ok(`nextbest ${tag} ${wk}: SPIKY flags each row whose 3 biggest days paid over half its fees (${sp.filter((x) => x.want).length}), its note gives the share and the net without them`,
-        sp.every((x) => (x.want ? x.r.spk != null && x.r.spk.includes(nbPct(x.w.top3Share, 0) + ' of the fees came from the 3 biggest days') && x.r.spk.includes('net without them ' + (Number.isFinite(x.w.netEx3) ? nbPct(x.w.netEx3) : '—')) : x.r.spk == null)),
+      const sp = a.rows.map((r) => { const q = P.find((x) => x.id === r.id), e = nbE3(q, wk); return { r, e, want: nbSpiky(e) }; });
+      ok(`nextbest ${tag} ${wk}: SPIKY flags each row whose 3 biggest days paid over half its fees (${sp.filter((x) => x.want).length}${wk === '24h' ? ', from the 7-day figures' : ''}), its note gives the share and the net without them`,
+        sp.every((x) => (x.want ? x.r.spk != null && x.r.spk.includes(nbSpkTxt(x.e)) : x.r.spk == null)),
         JSON.stringify(sp.map((x) => [x.want, x.r.spk])).slice(0, 220));
+      if (wk === '24h') { // v0.9.4: SPIKY in 24 h reads the 7-day figures, says so; none where they are null or at most half
+        const n7 = sp.filter((x) => x.want && x.e.d7).length, nNull = sp.filter((x) => x.e == null || !Number.isFinite(x.e.s)).length, nLow = sp.filter((x) => x.e && Number.isFinite(x.e.s) && x.e.s <= 0.5).length;
+        ok(`nextbest ${tag} 24h: SPIKY shows from the 7-day figures (${n7} rows), its note naming "the last 7 days"; none on the ${nNull} rows with no 7-day figures or the ${nLow} at 50% or less`,
+          n7 > 0 && nNull > 0 && nLow > 0 && sp.every((x) => (x.want ? /of the last 7 days’ fees came from its 3 biggest days/.test(x.r.spk) : x.r.spk == null)), JSON.stringify(sp.map((x) => [x.e && x.e.s, x.r.spk])).slice(0, 260));
+      }
       ok(`nextbest ${tag} ${wk}: each row's fee label is the whole fee a swap pays (old data: the tier)`, a.rows.every((r) => r.meta.startsWith(nbFee(P.find((q) => q.id === r.id)))), JSON.stringify(a.rows.map((r) => r.meta.slice(0, 18))));
     }
     await setWin(p, '24h');
     let a = await p.evaluate(NB_READ);
     ok(`nextbest ${tag}: the losing pool with a gem of ${nbGem(loser, '24h')} is in no list (Next best, the tabs)`, !a.rows.some((r) => r.id === loser.id) && !a.tabs.includes(loser.id), JSON.stringify({ rows: a.rows.length }));
-    ok(`nextbest ${tag}: no SPIKY in the 24 h window (a day has no 3 biggest days: top3Share null there)`, a.rows.every((r) => r.spk == null), JSON.stringify(a.rows.map((r) => r.spk)));
+    const s24 = nbSpkTxt(nbE3(spk, '24h')); // v0.9.4: "66% of the last 7 days’ fees came from its 3 biggest days · net without them 21%"
+    ok(`nextbest ${tag}: ${spk.pair} is flagged SPIKY in the 24 h window from its 7-day figures ("${s24}")`, spk.w['24h'].top3Share === null && a.rows.some((r) => r.id === spk.id && r.spk && r.spk.includes(s24)), JSON.stringify(a.rows.find((r) => r.id === spk.id)));
+    const card24 = await p.evaluate(async (id) => { const s = [...document.querySelectorAll('#next .nb-row')].find((r) => r.dataset.id === id)?.querySelector('.tag.spk'); if (!s || !window.__lpsHooks.hxShow) return null; window.__lpsHooks.hxShow(s); await new Promise((r) => setTimeout(r, 120)); return { k: s.dataset.x, t: document.querySelector('#hx-t').textContent, v: document.querySelector('#hx-v').textContent }; }, spk.id);
+    await p.keyboard.press('Escape'); await sleep(150);
+    ok(`nextbest ${tag}: in 24 h, holding SPIKY opens its card with the 7-day share and net`, card24 && card24.k === 'spiky' && card24.v.includes(s24), JSON.stringify(card24));
+    const bt = await p.evaluate(async (id) => { const b = document.querySelector(`#best [role="tab"][data-id="${id}"]`); if (!b) return { tab: false }; b.click(); await new Promise((r) => setTimeout(r, 250));
+      const sk = document.querySelector('#best .tags .tag.spk'); return { tab: true, spk: sk ? (sk.dataset.xt || sk.getAttribute('title') || '') : null }; }, spk.id);
+    ok(`nextbest ${tag}: in 24 h, the best find's tags flag ${spk.pair} SPIKY with the 7-day note`, bt.tab && !!bt.spk && bt.spk.includes(s24), JSON.stringify(bt));
     await setWin(p, '7d');
     a = await p.evaluate(NB_READ);
     const s7 = spk.w['7d'], spTxt = `${nbPct(s7.top3Share, 0)} of the fees came from the 3 biggest days · net without them ${nbPct(s7.netEx3)}`;
@@ -9139,9 +9158,12 @@ async function testNextBest(browser) {
     const ex = {}, ex24 = {};
     for (const [k, q] of [['spk', spk], ['ixor', ixor], ['old', old]]) ex[k] = (await nbPanel(p, q.id)).ex3; // the 7-day window
     await setWin(p, '24h');
-    for (const [k, q] of [['spk', spk], ['ixor', ixor], ['old', old]]) ex24[k] = (await nbPanel(p, q.id)).ex3;
+    const tg24 = {};
+    for (const [k, q] of [['spk', spk], ['ixor', ixor], ['old', old]]) { const r = await nbPanel(p, q.id); ex24[k] = r.ex3; tg24[k] = r.spk; }
     ok(`panel ${tag}: by "At $1,000", one line: "Without its 3 biggest days: net ${nbPct(s7.netEx3)} · swings measured hourly" (7D)`, ex.spk === `Without its 3 biggest days: net ${nbPct(s7.netEx3)} · swings measured hourly`, ex.spk);
-    ok(`panel ${tag}: a v4 pool's swings read daily; in the 24 h window (no netEx3) the line says the σ basis alone; old data has no line`, ex.ixor === `Without its 3 biggest days: net ${nbPct(ixor.w['7d'].netEx3)} · swings measured daily` && ex24.spk === 'Swings measured hourly' && ex24.ixor === 'Swings measured daily' && ex.old === null && ex24.old === null, JSON.stringify({ ex, ex24 }));
+    ok(`panel ${tag}: a v4 pool's swings read daily; old data has no line`, ex.ixor === `Without its 3 biggest days: net ${nbPct(ixor.w['7d'].netEx3)} · swings measured daily` && ex.old === null && ex24.old === null, JSON.stringify({ ex, ex24 }));
+    ok(`panel ${tag}: in 24 h the line reads the 7-day figures, labelled: "Without its 3 biggest days (7D): net ${nbPct(s7.netEx3)} · swings measured hourly"; none for old data`, ex24.spk === `Without its 3 biggest days (7D): net ${nbPct(s7.netEx3)} · swings measured hourly` && ex24.ixor === `Without its 3 biggest days (7D): net ${nbPct(ixor.w['7d'].netEx3)} · swings measured daily` && ex24.old === null, JSON.stringify(ex24)); // old data: no 7-day figures, no line (never "net 0%")
+    ok(`panel ${tag}: in 24 h the panel's tags flag ${spk.pair} SPIKY with the 7-day note; none for ${ixor.pair} (7 d at ${nbPct(ixor.w['7d'].top3Share, 1)}) or old data`, !!tg24.spk && tg24.spk.includes(s24) && tg24.ixor === null && tg24.old === null && ixor.w['7d'].top3Share <= 0.5, JSON.stringify(tg24));
     ok(`nextbest ${tag}: no page errors`, t.errors.length === 0, t.errors[0]);
     if (SHOTS) await snap(p, `nextbest-${tag}`);
     await t.ctx.close();
