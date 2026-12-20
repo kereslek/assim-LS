@@ -92,6 +92,9 @@ for (const chain of [...new Set((live?.pools || []).map((p) => p.chain))]) {
   for (const [id, x] of r.got) fresh.set(id, { ...x, t: r.t });
   const by = (f) => `v3 ${P.filter((p) => p.v === 3 && f(p)).length}, v4 ${P.filter((p) => p.v === 4 && f(p)).length}`;
   say(`DexScreener pairs now (${chain}): ${P.length} pools in ${r.calls} calls, ${Math.round((Date.now() - t0) / 1000)} s; answered ${r.got.size} (${by((p) => r.got.has(lower(p.id)))}), with a 24 h volume ${[...r.got.values()].filter((x) => isNum(x.volumeUsd24h)).length}; unread ${r.unread.size}; not listed ${P.length - r.got.size - r.unread.size} (${by((p) => !r.got.has(lower(p.id)) && !r.unread.has(lower(p.id)))})`);
+  // coverage against the pass (which pools the list's figure let the volume check run on): counts only
+  const ran = (p) => (p.checks || []).find((c) => c.id === 'volume-vs-aggregator')?.ok != null, has = (p) => isNum(r.got.get(lower(p.id))?.volumeUsd24h) && r.got.get(lower(p.id)).volumeUsd24h > 0;
+  say(`  coverage (${chain}): the pass ran volume-vs-aggregator on ${P.filter(ran).length}; of those the read now has a figure for ${P.filter((p) => ran(p) && has(p)).length} (lost ${P.filter((p) => ran(p) && !has(p)).length}: ${by((p) => ran(p) && !has(p))}); new ${P.filter((p) => !ran(p) && has(p)).length} pools the pass could not run it on`);
 }
 
 // ---- helpers ----
