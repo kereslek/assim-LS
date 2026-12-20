@@ -13,6 +13,9 @@
 //      missing window days, each marked tried once as the live cache's tries mark them, the loop's pass size: the days filled,
 //      the explorer's calls and cross-check, each filled day against this script's own swap maths, and the windows' 30-day LP
 //      fees a day before and after (the new code's windows, the same inputs). F0's two passes run with the fallback too.
+//   F6 (20 Dec 2026, the owner's "Use day prices") the same windows with every fee at its own day's market price (lib/windows.mjs
+//      DAYPX; the tokens' USD paths from DefiLlama's hourly and daily charts, lib/history.mjs usdPath) against today's prices:
+//      LP fees a day, fee APR, net, the top-3 share and netEx3, the gem, on F3's days and (with the fallback) F5's
 // Public market data of these public pools only: USD figures, ratios, counts, dates. Never a wallet, a position or anything
 // about the owner. makeFixCheck(env) → fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band,
 // tsOfBlock, ind }) with the probe's own per-pool values (scripts/aprcheck.mjs section I).
@@ -24,7 +27,7 @@ import { makeExplorerLogs, EXPLORER } from '../lib/etherscan.mjs';
 import { windowSeries } from '../lib/feehist.mjs';
 import { marketBook } from '../lib/sanity.mjs';
 import { allWindows, sigmaHours, gemWarnings, replayCheck, PARTS as WPARTS } from '../lib/windows.mjs';
-import { hourlyHistory, hourlyPath, dailyHistory, ratioAt } from '../lib/history.mjs';
+import { hourlyHistory, hourlyPath, dailyHistory, ratioAt, usdPath } from '../lib/history.mjs';
 import { DEFAULTS as CONFIG0 } from '../lib/config.mjs';
 import { markouts } from '../lib/flow.mjs';
 import { swapFees } from '../lib/swaps.mjs';
@@ -194,8 +197,12 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
     const desc = (k, sym) => { const a = hh.series.get(k); if (!a?.length) return `${sym} unread`; const gaps = a.slice(1).map((x, i) => x.t - a[i].t).sort((x, y) => x - y); return `${sym} ${a.length} points over ${r2((a.at(-1).t - a[0].t) / 86400, 1)} d, spacing median ${r2(gaps[Math.floor(gaps.length / 2)] / 60, 0)} min (max ${r2(gaps.at(-1) / 3600, 1)} h), last ${new Date(a.at(-1).t * 1000).toISOString().slice(5, 16)}`; };
     const path = hourlyPath(hh.series.get(k0), hh.series.get(k1));
     // the scan's own market path for the gate (scripts/scan.mjs p.mktPath: DefiLlama's daily chart, token0's moments)
-    let dailyPath = null;
-    try { const dh = await dailyHistory(getJson, [k0, k1], { days: 31 }); const a0 = dh.series.get(k0), c0 = dh.series.get(k1); dailyPath = a0 && c0 ? ratioAt(a0, c0, a0.map((x) => x.t)).map((x) => ({ t: x.t * 1000, px: x.price })) : null; } catch { /* the gate falls back to the hourly path */ }
+    let dailyPath = null, dSeries = new Map();
+    try { const dh = await dailyHistory(getJson, [k0, k1], { days: 31 }); dSeries = dh.series; const a0 = dh.series.get(k0), c0 = dh.series.get(k1); dailyPath = a0 && c0 ? ratioAt(a0, c0, a0.map((x) => x.t)).map((x) => ({ t: x.t * 1000, px: x.price })) : null; } catch { /* the gate falls back to the hourly path */ }
+    // F6 (20 Dec 2026) the day prices: each token's market USD path as the scan builds it (lib/history.mjs usdPath: the hourly
+    // points, the daily ones where they leave a stretch; checked against live.json's price at its pass)
+    const nowS6 = (isNum(live?.t) ? live.t : NOW) / 1000;
+    const usdHist = [usdPath(hh.series.get(k0), dSeries.get(k0), { usdNow: u0, nowS: nowS6 }), usdPath(hh.series.get(k1), dSeries.get(k1), { usdNow: u1, nowS: nowS6 })];
     const sm = (days0) => sigmaHours({ market: path || [], rows: [], from: NOW - days0 * DAY, to: NOW, minReturns: 12 });
     const m30 = sm(30), m7 = sm(7), m1 = sm(1);
     say(`F3 hourly market prices (DefiLlama period=1h, ${hh.calls} calls${hh.lastError ? `, ${hh.lastError}` : ''}): ${desc(k0, p.t0?.sym)} · ${desc(k1, p.t1?.sym)}; the pool's path ${path ? path.length + ' hours' : 'none'}`);
@@ -256,6 +263,23 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
       const L = ws[k], o = old[k], n = neu[k];
       say(`F3 ${k}: σ live ${pc(L?.sigma, 2)} (${L?.sigBasis ?? '—'}) · old ${pc(o?.sigma, 2)} (${o?.sigBasis ?? '—'}) → new ${pc(n?.sigma, 2)} (${n?.sigBasis ?? '—'}) | r ±${pc(L?.range, 0)} · ±${pc(o?.range, 0)} → ±${pc(n?.range, 0)} | LP fees/d live ${usd(fd(L))} ${JSON.stringify(L?.feeSrc ?? null)} · old ${usd(fd(o))} ${JSON.stringify(o?.feeSrc ?? null)} → new ${usd(fd(n))} ${JSON.stringify(n?.feeSrc ?? null)} | fee APR ${pc(L?.feeApr, 0)} · ${pc(o?.feeApr, 0)} → ${pc(n?.feeApr, 0)} | LVR ${pc(L?.lvr, 0)} · ${pc(o?.lvr, 0)} → ${pc(n?.lvr, 0)} | net ${pc(L?.net, 0)} · ${pc(o?.net, 0)} → ${pc(n?.net, 0)} | gem ${L?.gem?.total ?? '—'} · ${g(o)} → ${g(n)}`);
     }
+    // ---- F6 the day prices: the same windows with every fee at its own day's market price (lib/windows.mjs DAYPX) ----
+    let f6 = null;
+    try {
+      const pathOk = usdHist.map((x) => (x ? `${x.length} points, the oldest ${day(x[0].t)}` : 'none (today\'s price)')).join(' · ');
+      say(`F6 the tokens' market USD paths (DefiLlama hourly, its daily where they leave a stretch): ${p.t0?.sym} ${pathOk.split(' · ')[0]} · ${p.t1?.sym} ${pathOk.split(' · ')[1]}`);
+      const sets = [['F3 days', { marketH: path, replay: rp, exact: exNew }]];
+      if (f5) sets.push(['F5 days', { marketH: path, replay: rp, exact: windowDays(f5.e5, { d0, d1, mkt, from: TODAY - 32 * DAY }) }]);
+      for (const [lab, inp] of sets) {
+        const a = run(inp, newChecks), b = run({ ...inp, usdHist }, newChecks);
+        for (const k of ['24h', '7d', '30d']) {
+          const x = a[k], y = b[k];
+          say(`F6 ${lab} ${k}: LP fees/d today's prices ${usd(fd(x))} → day prices ${usd(fd(y))} (× ${r2(isNum(fd(x)) && fd(x) > 0 ? fd(y) / fd(x) : null, 3)}; days at their own market price ${y?.priceSrc?.m ?? '—'}, at today's ${y?.priceSrc?.t ?? '—'})${k === '30d' ? ` vs this script's independent ${usd(ind?.F)}/d` : ''} | fee APR ${pc(x?.feeApr, 0)} → ${pc(y?.feeApr, 0)} | net ${pc(x?.net, 0)} → ${pc(y?.net, 0)} | top 3 days ${pc(x?.top3Share, 0)} → ${pc(y?.top3Share, 0)}, net without them ${pc(x?.netEx3, 0)} → ${pc(y?.netEx3, 0)} | gem ${g(x)} → ${g(y)}`);
+        }
+        f6 = { lab, a: a['30d'], b: b['30d'] };
+      }
+      fsum.push(`${t.label} F6 (${f6.lab}) | 30d LP fees/d ${usd(fd(f6.a))} → ${usd(fd(f6.b))} vs ${usd(ind?.F)} independent | fee APR ${pc(f6.a?.feeApr, 0)} → ${pc(f6.b?.feeApr, 0)} | net ${pc(f6.a?.net, 0)} → ${pc(f6.b?.net, 0)} | priced today ${f6.b?.priceSrc?.t ?? '—'} d`);
+    } catch (err) { say(`F6 broke: ${String(err?.message || err).replace(/[^A-Za-z ]/g, ' ').trim().split(/\s+/).slice(0, 4).join(' ')}`); }
     if (f5) try { // the windows with the cache's held days only, then with the days the fallback filled (the new code, the same inputs)
       const before = run({ marketH: path, replay: rp, exact: exNow }, newChecks)['30d'], after = run({ marketH: path, replay: rp, exact: windowDays(f5.e5, { d0, d1, mkt, from: TODAY - 32 * DAY }) }, newChecks)['30d'];
       say(`F5 30d LP fees/d: before ${usd(fd(before))} ${JSON.stringify(before?.feeSrc ?? null)} → after ${usd(fd(after))} ${JSON.stringify(after?.feeSrc ?? null)}; this script's independent ${usd(ind?.F)}/d at each swap's own prices (section I); fee APR ${pc(before?.feeApr, 0)} → ${pc(after?.feeApr, 0)}, net ${pc(before?.net, 0)} → ${pc(after?.net, 0)}`);

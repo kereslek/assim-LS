@@ -214,7 +214,9 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
                                     // history.json shows; t = the next day's 00:00), 'x' = the fee counters over the daily
                                     // rows (or, for the last entry, the hourly ones). From 14 Dec 2026; older data has no src.
                                     // From 15 Dec 2026 the last entry is the day's swap replay ('s') when it covers 20 of
-                                    // the last 24 hours (Window lpFeesUsd), else the hourly counters ('x')
+                                    // the last 24 hours (Window lpFeesUsd), else the hourly counters ('x'). From 20 Dec
+                                    // 2026 each entry's fees stand at their own day's market price (Window priceSrc; the
+                                    // replay's swaps at their own moments), over today's value
   pattern: "steady"|"bursty"|"emerging"|"fading"|"mixed"|null,
   burst: { maxDay, medianDay, burstDays, oneTrader: <share of the biggest day's fees from its largest tx|null> },
   watch?: 1                     // on the owner's watch list ("Watch list" below). Owner-only: with key slots it moves to
@@ -245,6 +247,26 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
        //   the counters stand. traders = the window's distinct transactions (24h only), as before
   feeSrc: { s: <days from the swaps>, x: <days from the counters> }|null,   // how lpFeesUsd was made (null with no fees);
        //   s counts the exact days and the replay's stretch (in days, 2 decimals), x the rest
+  priceSrc: { m: <days at their own days' market prices>, t: <days at today's price> }|null,   // (20 Dec 2026, the owner's
+       //   "Use day prices"; lib/windows.mjs DAYPX) how lpFeesUsd was priced, in days (2 decimals; m + t = the fees' days; null
+       //   when lpFeesUsd is null). Every fee amount a window turns into USD is valued at the MARKET's USD price of each token
+       //   at the moment it was earned, not today's: a settled UTC day the swaps gave at that day's close (the price at the next
+       //   00:00), a counters interval at its end row, each swap of the last 24 hours' replay at its own moment (the market's
+       //   hourly points); the same for the daily record, the top-3 share and netEx3 (SPIKY), the gem's yield, the sparkline,
+       //   volUsd and protocolFeesUsd. Why: a token that fell over the window read its earlier days' fees at today's lower
+       //   price (ETH/LCX v4 30d LP fees $149 a day against $183 at each swap's own price, the APR probe of 20 Dec 2026; on
+       //   days its counters matched its swaps exactly, the same × 0.84). The market: each token's own USD price from the
+       //   aggregator (lib/history.mjs usdPath: DefiLlama's hourly points, out/cache/history-1h.json, and its daily history
+       //   where they leave a stretch of 12 hours or more, out/cache/history.json; the history the scan already reads for σ),
+       //   never the pool's own price (rule 12: a token with no path is never priced from the pool's price × the other's). A
+       //   moment's price: log-linear between the path's points either side when at most 2 days apart, else the nearest within
+       //   3 days. A moment with none, a token with no path, or a path whose price now is more than 10% off the pass's own
+       //   price (not the same market: a stale or low-confidence chart; the whole path set aside) takes TODAY's price for that
+       //   token's amount, and its days count in t, never 0 and never blank. A side with no price today stays unpriced, as
+       //   before (lpFeesUsd null). Pools without paths read exactly as before 20 Dec 2026 (t = every day). The 24h window's
+       //   window-vs-replay check (Pool checks) compares the counters with the replay both at today's prices, as before: it
+       //   judges the two reads of the same fees, not their prices. The public line `day prices` counts, per window, the pools
+       //   whose fees all stood at their own days' prices, and the tokens' paths (set aside, none)
   sigma: <daily volatility>, sigBasis: "1h"|"1h-pool"|"1d"|null, range: <half-width r, log>, rerangeDays: <n|null>,
        // sigma (from 15 Dec 2026, the APR audit's follow-up): hourly log returns of the MARKET's price first: the two tokens'
        //   hourly USD prices from DefiLlama's chart at period=1h (an aggregator's price; lib/history.mjs hourlyHistory, kept
@@ -267,6 +289,14 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
        //   market hours for its tokens, as every pool before 15 Dec 2026's '1h'); '1d' = daily closes; null: no σ
   inRangeUsd: <value already inside ±r: the "V" in fee APR = 365·F/(V+S); shown as ROOM>,
   feeApr, lvr, swapCost, gas, net, edge,               // annualised fractions at the ticket; edge = feeApr ÷ lvr
+       // the denominators at TODAY's value (20 Dec 2026): fee APR = the fees at their own days' prices ÷ today's capital
+       //   (V + S), the convention every fee APR is quoted in (what the fees were worth when earned, over what the position is
+       //   worth now); aggApr and thinness the same over today's TVL and V. LVR, swapCost and gas are rates of the position's
+       //   value at each moment (LVR = σ²/8 per year of it, lib/economics.mjs), so net = feeApr − lvr − swapCost − gas compares
+       //   like with like. Valuing the fees at today's price instead carried the price move of the fee tokens since they were
+       //   earned (a hold return on the fees, part of neither the fee yield nor LVR's loss against rebalancing), so the day
+       //   prices count no price risk twice and leave none out: only feeApr (and so net, edge and netEx3) moves, by the fees'
+       //   own change; σ, the range, V, LVR and the costs are the same (test/dayprices.test.mjs)
        // swapCost = re-ranges a year × ½ × (the pool's routeTier + 0.05% impact): the pair's cheapest liquid pool, else the
        //   pool's own tier (before 14 Dec 2026 min(tier, 0.3%), a cheaper route assumed: 1%+ pools cost about 3× that)
   aggApr: <fees ÷ total TVL: "what trackers show">,

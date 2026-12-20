@@ -23,7 +23,7 @@ import { hollowness, shapeTag, bandStats, depthHistogram, nearestWalls, depthPro
 import { SWAP_TOPICS, EXTRA_TOPICS, decodeSwap, decodeExtra, hookReturnsSwapDelta, summarize, usdOfPair, swapFees } from '../lib/swaps.mjs';
 import { dailySigma, ratioByDay, markouts } from '../lib/flow.mjs';
 import { scorePool, recentMoves } from '../lib/score.mjs';
-import { tokenHistory, makeHistoryCache, ratioAt, hourlyHistory, makeHourlyCache, hourlyPath } from '../lib/history.mjs';
+import { tokenHistory, makeHistoryCache, ratioAt, hourlyHistory, makeHourlyCache, hourlyPath, usdPath } from '../lib/history.mjs';
 import { makeApiCounter } from '../lib/apicount.mjs';
 import { MULTICALL3 } from '../lib/multicall.mjs';
 import { verifiedSources, makeVerifiedCache, makeExplorerLogs, EXPLORER } from '../lib/etherscan.mjs';
@@ -449,7 +449,22 @@ async function scanChain(CH, list) {
   const gp = await rpc.call('eth_gasPrice', []), ethUsd = tok.get(WETH)?.usd;
   const gasUsd = gp && ethUsd > 0 ? ((parseInt(gp, 16) * RERANGE_GAS) / 1e18) * ethUsd : null;
   Object.assign(X, { gp, gasUsd });
+  // Day prices (the owner's "Use day prices", 20 Dec 2026; lib/windows.mjs DAYPX): each token's market USD path for the
+  // windows, which value every fee amount at its own day's price: the hourly cache's points, the daily history's where they
+  // leave a stretch (lib/history.mjs usdPath); null for a token with neither, or whose path's price now is more than 10% off
+  // today's (not the same market: today's price stands, counted). One path a token, shared by its pools.
+  const usdPaths = new Map();
+  X.usdPaths = usdPaths;
+  const usdHistOf = (a) => {
+    const k = keyOf(a), now = tok.get(a)?.usd ?? null, id = `${k}|${now}`;
+    if (!usdPaths.has(id)) {
+      const hp = hhcache.get(k), dp = hist.series.get(k), path = usdPath(hp, dp, { usdNow: now, nowS: nowSec });
+      usdPaths.set(id, { path, had: !!(hp?.length || dp?.length) });
+    }
+    return usdPaths.get(id).path;
+  };
   for (const p of mapped) {
+    p.usdHist = [usdHistOf(p.t0), usdHistOf(p.t1)];
     const a = hist.series.get(keyOf(p.t0)), c = hist.series.get(keyOf(p.t1));
     // the market's token0-in-token1 at the pool's own sample moments (or by UTC day without them)
     const ratio = a && c ? (p.dailyPx.length >= 8 ? ratioAt(a, c, p.dailyPx.map((x) => x.t)) : ratioByDay(a, c)) : null;
@@ -1049,7 +1064,7 @@ async function writeOutputs() {
     const winsWith = (cks, over = {}) => allWindows({
       series, cur, chain: p.chain, config,
       pool: { feeTier, routeTier: p.routeTier ?? null, lpKeeps: keeps, d0: t0.decimals, d1: t1.decimals, usd0: t0.usd ?? null, usd1: t1.usd ?? null, tvlUsd: p.tvl ?? p.mapUsd ?? null,
-        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex, market: p.mktPath ?? null, marketH: p.mktPathH ?? null, exact: exactDays, replay,
+        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex, market: p.mktPath ?? null, marketH: p.mktPathH ?? null, exact: exactDays, replay, usdHist: p.usdHist ?? null,
         flow: (() => {
           if (X.unreadIds.has(p.id)) return {};
           // traders a week: distinct senders over the last 7 days (lib/flowq.mjs sendersWeek), for every window's gem
@@ -1073,7 +1088,8 @@ async function writeOutputs() {
     // (fee-identity passed), so the counters' one liquidity figure an interval is what is off (liquidity moved, or the price
     // crossed a large position's edge, within the hour) and the windows count the replay (pool.replay) in their place. A
     // replay that is not whole (null) leaves the counters in the windows, and the difference unexplained: a fail, as before.
-    const w24 = winsWith([...checks, { id: 'window-vs-replay', ok: null }], { replay: null })['24h'];
+    // (both at today's prices, as p.fees24h: the check compares the two reads of the same fees, not their prices)
+    const w24 = winsWith([...checks, { id: 'window-vs-replay', ok: null }], { replay: null, usdHist: null })['24h'];
     const wr = w24?.lpFeesUsd != null && p.fees24h > 0 ? w24.lpFeesUsd / p.fees24h : null;
     const fid = checks.find((c) => c.id === 'fee-identity')?.ok ?? null;
     checks.push({ id: 'window-vs-replay', label: '24 h fees from the counters vs the swap replay', ok: replayCheck(wr, { feeIdentity: fid, replay: replay != null }) });
@@ -1137,6 +1153,11 @@ async function writeOutputs() {
   // σ's sources (lib/windows.mjs SIGMA): the hourly market prices read and each window's basis, counts only
   const basisOf = (wk) => ['1h', '1h-pool', '1d'].map((b) => `${b} ${out.filter((x) => x.w[wk]?.sigBasis === b).length}`).join(', ');
   pub(`σ basis: ${windows.map((wk) => `${wk} ${basisOf(wk)}`).join('; ')}; hourly market prices ${ctxs.map((X) => `${X.CH.id} ${X.hourly ? `${X.hourly.read} of ${X.hourly.due} due tokens read in ${X.hourly.calls} calls${X.hourly.skipped ? `, ${X.hourly.skipped} left for later` : ''}${X.hourly.lastError ? ` (${X.hourly.lastError})` : ''}` : 'unread'}`).join('; ')}; pools with an hourly market path ${mapped.filter((p) => p.mktPathH).length} of ${mapped.length}`);
+  // day prices (lib/windows.mjs DAYPX): per window, the pools whose fees all stood at their own days' market prices, and the
+  // tokens' USD paths (counts only)
+  const tokP = ctxs.flatMap((X) => [...(X.usdPaths?.values() || [])]);
+  const dayPx = (wk) => { const ps = out.map((x) => x.w[wk]?.priceSrc).filter(Boolean); return `${wk} ${ps.filter((x) => !(x.t > 0)).length} of ${ps.length}`; };
+  pub(`day prices: pools whose window fees all stood at their own days' market prices ${windows.map(dayPx).join(', ')} (the rest: some days at today's price, no market price within 3 days); token USD paths ${tokP.filter((x) => x.path).length} of ${tokP.length} (set aside, not today's market: ${tokP.filter((x) => x.had && !x.path).length}; none: ${tokP.filter((x) => !x.had).length})`);
   // flow quality, the exchange screen and the discovery lanes (docs/DATA.md): counts only in the public log
   const dw = (x) => x.w[defaultWindow];
   const fq = (k) => out.filter((x) => dw(x)?.flow?.[k] != null).length;

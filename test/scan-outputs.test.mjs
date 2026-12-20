@@ -16,10 +16,11 @@ import { whyTotal } from '../lib/gem.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DUMMY = 'scan outputs test dummy passphrase, not a secret';
 const LIVE_KEYS = ['v', 't', 'phase', 'build', 'next', 'ticket', 'stopLoss', 'windows', 'defaultWindow', 'gemAt', 'chains', 'health', 'bench', 'pools', 'market'];
-// lpFeePct, protoFeePct, routeTier and the windows' top3Share, netEx3, sigBasis, feeSrc: the APR audit's fields (14 Dec 2026)
+// lpFeePct, protoFeePct, routeTier and the windows' top3Share, netEx3, sigBasis, feeSrc: the APR audit's fields (14 Dec 2026);
+// priceSrc: the day prices (20 Dec 2026)
 const POOL_KEYS = ['id', 'chain', 'v', 'pair', 't0', 't1', 'feeTier', 'dynamicFee', 'lpKeeps', 'lpFeePct', 'protoFeePct', 'routeTier', 'hooks', 'verified', 'firstSeen', 'createdAt', 'pairAgeDays', 'young',
   'tvlUsd', 'mapUsd', 'aggUsd', 'price', 'marketRatio', 'offMarket', 'shape', 'w', 'checks', 'gemFirstAt'];
-const WIN_KEYS = ['days', 'partial', 'volUsd', 'lpFeesUsd', 'protocolFeesUsd', 'feeSrc', 'swaps', 'traders', 'sigma', 'sigBasis', 'range', 'rerangeDays', 'inRangeUsd', 'feeApr', 'lvr',
+const WIN_KEYS = ['days', 'partial', 'volUsd', 'lpFeesUsd', 'protocolFeesUsd', 'feeSrc', 'priceSrc', 'swaps', 'traders', 'sigma', 'sigBasis', 'range', 'rerangeDays', 'inRangeUsd', 'feeApr', 'lvr',
   'swapCost', 'gas', 'net', 'edge', 'aggApr', 'top3Share', 'netEx3', 'parkedAvg', 'strandedShare', 'markout', 'gem', 'lenses', 'spark'];
 const finite = (x) => x === null || typeof x !== 'number' || Number.isFinite(x);
 const walk = (x) => (Array.isArray(x) ? x.every(walk) : x && typeof x === 'object' ? Object.values(x).every((v) => v !== undefined && walk(v)) : finite(x));
@@ -78,6 +79,16 @@ test('the scan writes sealed outputs per docs/DATA.md and prints only areas, pas
   assert.equal(live.gemAt, 57);
   assert.ok(live.pools.every((p) => p.w['30d'] && p.w['30d'].days >= 29), 'the backfill gives a full 30-day window on the first pass');
   assert.ok(live.pools.every((p) => p.w['24h'] && p.w['24h'].days >= 0.95 && p.w['24h'].lpFeesUsd != null), 'the hourly backfill covers the 24-hour window on the first pass');
+  // day prices (20 Dec 2026, lib/windows.mjs DAYPX): every window with fees says how they were priced, in days (m: at their
+  // own days' market prices, t: today's), the two adding up to the window's days; the fake world's tokens have hourly market
+  // prices, so the fees stand at their days' prices; the public log counts it
+  for (const p of live.pools) for (const wk of live.windows) {
+    const w = p.w[wk];
+    if (!w || w.lpFeesUsd == null) continue;
+    assert.ok(w.priceSrc && Number.isFinite(w.priceSrc.m) && Number.isFinite(w.priceSrc.t) && Math.abs(w.priceSrc.m + w.priceSrc.t - w.days) < 0.1, `${p.pair} ${wk}: ${JSON.stringify(w.priceSrc)} over ${w.days} d`);
+  }
+  assert.ok(live.pools.some((p) => p.w['30d']?.priceSrc?.m > 20), 'the fake world\'s fees stand at their days\' prices');
+  assert.ok(pub.some((l) => /^day prices: pools whose window fees all stood at their own days' market prices 24h \d+ of \d+, 7d \d+ of \d+, 30d \d+ of \d+ .*token USD paths \d+ of \d+/.test(l)), 'the counts line');
   assert.ok(hist.v === 1 && Object.keys(hist.pools).length === live.pools.length && Array.isArray(hist.health));
   assert.ok(snaps.v === 1 && Object.keys(snaps.pools).length === live.pools.length);
   assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'out', 'shortlist.json'), 'utf8')).ids.length >= 1);
