@@ -214,6 +214,10 @@ new features or schedule changes in the live loop, anything that costs money or 
 
 ### 4.1 Running the scanner off GitHub (rented Linux server)
 
+> **Zero cost (owner, 20 Dec 2026):** the server is an Oracle Cloud **Always Free** account (home region Zurich). Only Always Free
+> resources (one A1.Flex at 1 OCPU / 6 GB, default boot volume and network); never upgrade to Pay As You Go; a $1 budget alert
+> emails the owner on any spend. If Oracle reclaims or refuses the server, GitHub's loop takes over by itself: don't pay to avoid it.
+
 **Built: `tools/server/`** (13 Dec 2026; the owner's pick: an Oracle Cloud Always Free VM, Ampere A1 Flex, sized for 1 OCPU
 / 6 GB, Ubuntu 24.04; GitHub stays as the standby). The owner's click-by-click steps (account, VM, install, secrets, start,
 pause, update, rebuild) are in **`tools/server/README.md`**; this section is the summary.
