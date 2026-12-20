@@ -197,6 +197,18 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
   flowDaily: [[<UTC day ms>, <retailShare|null>, <lpFeesUsd|null>, <routing|null>]],   // up to 30 days, carried pass to
                                 // pass; the 7d and 30d windows' retailShare and routing read it
   checks: [{ id: "<id>", label: "<short>", ok: true|false|null }],   // the per-pool checklist, e.g. "12/12 checks pass"
+       // volume-vs-aggregator (±25%) and fees-vs-aggregator (±10%; data checks: false blocks the gem): the day's swaps against
+       //   the aggregator's 24 h volume (× the pool's whole fee rate for the fees). From 20 Dec 2026 both sides cover the same
+       //   24 hours at the same prices: the aggregator's figure is DexScreener's, read at the scan right after its own day of
+       //   swaps (api.dexscreener.com/latest/dex/pairs/{chain}/{ids}, 30 pools a call, within the scan's `aggregator` read cap;
+       //   lib/aggregators.mjs dexScreenerPairsNow), and each swap's volume and whole fee (LP + protocol) is valued at the
+       //   market's USD price of its own moment, as the windows value fees (DAYPX; lib/checks.mjs aggDay). Before, the pool
+       //   list's figure (read once a list rebuild, every 6 hours; Base's list up to 2 days old) described a day that ended
+       //   hours before the scan's, and the swaps were valued at the pass's prices: 70 of the 128 pools the fee check ran on
+       //   failed it in a live pass (the benchmark UNI/WETH 0.3% among them: 0.999 with the days aligned, 1.11-1.22 with the
+       //   aggregator's ending 1 to 8 hours earlier; scripts/aggfee.mjs, diag part aggfee). A pool DexScreener does not list,
+       //   or a call it did not answer, has no figure: both checks not run (null), never a pass, and never the list's older
+       //   figure. The public line `aggregator checks:` counts both checks and the read (pools answered, unread, its cap).
        // window-vs-replay (a data check: false blocks the gem): the 24h window's LP fees from the counters alone ÷ the day's
        //   swap replay within 10%; from 15 Dec 2026, a larger gap passes when the swaps reproduce the pool's own fee counters
        //   along their price path (fee-identity true: the counters' growth is right, their one liquidity figure an interval is

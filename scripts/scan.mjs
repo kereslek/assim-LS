@@ -31,7 +31,8 @@ import { findBalanceKey, sellTest, SELL_ROUTERS } from '../lib/selltest.mjs';
 import { stickyShare, strandedShare } from '../lib/persistence.mjs';
 import { persistenceScore, flowScore, gemScore } from '../lib/gem.mjs';
 import { logsAdaptive } from '../lib/logs-adaptive.mjs';
-import { feeIdentity, replayFeeGrowth, feeIdentityPath, pathIndex, priceRatio, creationCheck, feesVsAggregator, tokenAgeRank, lpBook } from '../lib/checks.mjs';
+import { feeIdentity, replayFeeGrowth, feeIdentityPath, pathIndex, priceRatio, creationCheck, feesVsAggregator, aggDay, tokenAgeRank, lpBook } from '../lib/checks.mjs';
+import { dexScreenerPairsNow } from '../lib/aggregators.mjs';
 import { installSealedLogs } from '../lib/quietlogs.mjs';
 import { openLock } from '../lib/lock.mjs';
 import { DEFAULTS as CONFIG_DEFAULTS, loadConfig } from '../lib/config.mjs';
@@ -42,7 +43,7 @@ import { BACKFILL, blockClock, storePoints, planBackfill, runBudgeted, retryJobs
 import { FEEHIST, DEEP_RANK, deepMoments, foldDeep, feeYear, fetchVolumes, packGt, unpackGt, windowSeries, median as midOf } from '../lib/feehist.mjs';
 import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, explorerLine, windowDays, replayOf, FILTER_TOPICS } from '../lib/exactfees.mjs';
 import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines, splitWanted } from '../lib/tvlhist.mjs';
-import { allWindows, gemWarnings, isHooked, replayCheck } from '../lib/windows.mjs';
+import { allWindows, gemWarnings, isHooked, replayCheck, marketAt, DAYPX } from '../lib/windows.mjs';
 import { buildPairs, pairKey } from '../lib/pairs.mjs';
 import { routeTiers, ROUTE } from '../lib/economics.mjs';
 import { historyRows } from '../lib/charts.mjs';
@@ -53,7 +54,7 @@ import { classifySwaps, retailShare, driftCorr, routingShare, sendersOf, txSampl
 import { routerName } from '../lib/routers.mjs';
 import { cexVolumes, makeCexCache, cexScreen, CEX_BUDGET } from '../lib/cex.mjs';
 import { lensCexLed } from '../lib/lenses.mjs';
-import { makeBudget, capRpc, UNLIMITED } from '../lib/budget.mjs';
+import { makeBudget, capRpc, capGetJson, UNLIMITED } from '../lib/budget.mjs';
 import { makeLinksCache, resolveLinks } from '../lib/links.mjs';
 import { d1Pass } from '../lib/d1.mjs';
 import { readWatchList, watchSets, isWatched, choosePools, watchLine, WATCH_WORDS_SHARE } from '../lib/watch.mjs';
@@ -329,6 +330,14 @@ async function scanChain(CH, list) {
   const meta = new Map(mapped.map((p) => [p.id, p.v === 3 ? { fee: p.fee, feeProtocol: p.s.feeProtocol, dex: p.dex } : { protocolFee: p.s.protocolFee }]));
   const sums = summarize(swaps, meta);
   Object.assign(X, { unreadIds, byPoolEarly, extrasByPool, meta, sums, swapGroups: groups.length, unreadGroups });
+  // The aggregator's 24 h volume for the two aggregator checks, read now, right after the day's swaps, so both describe the
+  // same 24 hours (lib/aggregators.mjs dexScreenerPairsNow; 20 Dec 2026). The pool list's figure (p.aggVolumeUsd24h) is as
+  // old as the list, rebuilt every 6 hours (Base's kept up to 2 days): its day ended hours before this one, and it no longer
+  // feeds a check. A pool DexScreener does not answer has no figure (null): its checks do not run, never a pass.
+  const aggCap = cap('aggregator');
+  const aggRead = await tm('aggregator', () => dexScreenerPairsNow(capGetJson(getJson, aggCap), CH.dexscreener, mapped.map((p) => p.id)));
+  for (const p of mapped) { const a = aggRead.got.get(p.id); p.aggVolNow = a && isNum(a.volumeUsd24h) ? a.volumeUsd24h : null; }
+  X.aggRead = { pools: mapped.length, answered: aggRead.got.size, unread: aggRead.unread.size, calls: aggRead.calls, note: aggCap.note() };
   let lpUsd = 0, protoUsd = 0, volUsd = 0, unpricedPools = 0;
   const volRatio = [];
   for (const p of mapped) {
@@ -342,7 +351,7 @@ async function scanChain(CH, list) {
     p.proto24h = pr;
     if (p.fees24h == null) { unpricedPools++; continue; }
     lpUsd += p.fees24h; protoUsd += pr ?? 0; volUsd += p.vol24h ?? 0;
-    if (p.aggVolumeUsd24h > 0 && p.vol24h != null) volRatio.push(p.vol24h / p.aggVolumeUsd24h);
+    if (p.aggVolNow > 0 && p.vol24h != null) volRatio.push(p.vol24h / p.aggVolNow);
   }
   say(unreadGroups ? null : true, 'swaps', `${swaps.length} swaps in the last ${DAY_BLOCKS} blocks across ${sums.size} of ${mapped.length} pools (plus ${extras.filter((e) => e.kind === 'flash').length} v3 flash loans and ${extras.filter((e) => e.kind === 'donate').length} v4 donations); ${unreadGroups} of ${groups.length} log groups unread; ${dupLogs} duplicate logs dropped`);
   const protoOn = mapped.filter((p) => (p.v === 3 ? p.s.feeProtocol > 0 : p.s.protocolFee > 0));
@@ -1006,18 +1015,23 @@ async function writeOutputs() {
     const sides = X.fgSides.filter((x) => x.p === p && x.neu != null);
     const inside = (x, lo, hi) => (x == null || !Number.isFinite(x) ? null : x >= lo && x <= hi);
     const fullRecord = X.CH.id === 'ethereum' && p.v === 3 && p.dex === 'uniswap' && X.list.v3EventsComplete === true;
+    // the day's swaps as the aggregators count them (lib/checks.mjs aggDay): each at its own moment's market price, as the
+    // windows value fees (lib/windows.mjs DAYPX), today's where the market has none near enough; a token with no price
+    // today stays unpriced
+    const usdAt = (side, t) => { const now = side === 0 ? t0.usd : t1.usd, path = p.usdHist?.[side], m = path && isNum(t) ? marketAt(path, t, DAYPX) : null; return now > 0 ? (m > 0 ? m : now) : null; };
+    const dayAgg = X.unreadIds.has(p.id) ? null : aggDay(X.byPoolEarly.get(p.id) || [], X.meta.get(p.id), { d0: t0.decimals, d1: t1.decimals, usdAt, timeOf: (b) => X.passT - (X.block - b) * X.CH.secPerBlock * 1000 });
     const checks = [
       { id: 'maps-complete', label: 'map complete', ok: true },
       { id: 'map-vs-balances', label: 'map within the pool balances', ok: p.v === 3 && p.tvl > 0 && p.mapUsd != null ? p.mapUsd / p.tvl <= 1.02 : null },
       { id: 'price-vs-market', label: 'price vs market', ok: inside(ratio, 0.98, 1.02) },
       { id: 'fee-identity', label: 'swaps reproduce the fee counters', ok: sides.length ? sides.every((x) => in2(x.neu)) : null },
       { id: 'verified', label: 'no hook settles swaps outside the pool', ok: p.verified ?? null },
-      { id: 'volume-vs-aggregator', label: 'volume vs aggregator', ok: p.aggVolumeUsd24h > 0 && p.vol24h != null ? inside(p.vol24h / p.aggVolumeUsd24h, 0.75, 1.25) : null },
+      { id: 'volume-vs-aggregator', label: 'volume vs aggregator', ok: p.aggVolNow > 0 && dayAgg?.volUsd != null ? inside(dayAgg.volUsd / p.aggVolNow, 0.75, 1.25) : null },
       { id: 'volatility-xcheck', label: 'pool vs market volatility', ok: p.sigmaChain > 0 && p.sigmaMarket > 0 ? inside(p.sigmaChain / p.sigmaMarket, 0.7, 1.3) : null },
       { id: 'swaps-read', label: 'a day of swaps read', ok: X.unreadIds.has(p.id) ? null : true },
       { id: 'markouts-read', label: 'markouts read', ok: p.markout != null ? true : null },
       { id: 'creation-events', label: 'creation event found', ok: creationCheck({ createdAt: p.createdAt, complete: fullRecord }) },
-      { id: 'fees-vs-aggregator', label: 'fees vs aggregator', ok: feesVsAggregator({ feesUsd: p.fees24h != null && p.proto24h != null ? p.fees24h + p.proto24h : null, aggVolumeUsd: p.aggVolumeUsd24h, feeTier: p.v === 4 && p.fee === DYNAMIC_FEE ? null : feeTier }).ok },
+      { id: 'fees-vs-aggregator', label: 'fees vs aggregator', ok: feesVsAggregator({ feesUsd: dayAgg?.feesUsd ?? null, aggVolumeUsd: p.aggVolNow, feeTier: p.v === 4 && p.fee === DYNAMIC_FEE ? null : feeTier }).ok },
       { id: 'contract-verified', label: 'both tokens\' source verified', ok: bothVerified(p) },
       ...(p.v === 3 ? [{ id: 'sell-test', label: 'a small sell goes through (≥ 95% of the quote)', ok: sellOf.get(p.id) ?? null }] : []),
       // the LP book is read for Ethereum v4 pools only so far (v3 needs the position manager's history): v3 lists neither
@@ -1144,12 +1158,14 @@ async function writeOutputs() {
   fs.writeFileSync('out/shortlist.json', JSON.stringify({ t: passT, ids: short }));
   const tallyCheck = (id) => { const c = out.map((x) => x.checks.find((k) => k.id === id)?.ok); return `${id} ${c.filter((v) => v === true).length} pass / ${c.filter((v) => v === false).length} fail / ${c.filter((v) => v == null).length} not run`; };
   say(true, 'pool checks', ['creation-events', 'fees-vs-aggregator', 'token-age-rank', 'contract-verified', 'lp-book', 'lp-concentration', 'sell-test', 'window-vs-replay'].map(tallyCheck).join('; '));
+  // the aggregator checks and the read they compare with, in the public log: counts only
+  pub(`aggregator checks: ${['volume-vs-aggregator', 'fees-vs-aggregator'].map(tallyCheck).join('; ')}; DexScreener's 24 h read at the scan: ${ctxs.map((X) => (X.aggRead ? `${X.CH.id} ${X.aggRead.answered} of ${X.aggRead.pools} pools answered, ${X.aggRead.unread} unread (${X.aggRead.note})` : `${X.CH.id} not read`)).join('; ')}`);
   const wvr = mapped.map((p) => p.windowVsReplay).filter((x) => x != null), bm = ETHX.mapped.find((p) => p.id === BENCH);
   say(wvr.length ? wvr.filter((x) => Math.abs(x - 1) <= 0.1).length / wvr.length >= 0.8 : null, 'window vs replay',
     `24 h LP fees from the fee counters within 10% of the swap replay for ${wvr.filter((x) => Math.abs(x - 1) <= 0.1).length} of ${wvr.length} pools; median ratio ${median(wvr)?.toFixed(3) ?? '—'}`);
   // the benchmark (UNI/WETH 0.3%, public market data): 24 h LP fees ÷ (aggregator volume × 0.3% × LP share)
   const b24 = out.find((x) => x.id === BENCH)?.w['24h'];
-  const bRatio = b24?.lpFeesUsd != null && bm?.aggVolumeUsd24h > 0 ? b24.lpFeesUsd / (bm.aggVolumeUsd24h * 0.003 * (out.find((x) => x.id === BENCH).lpKeeps ?? 1)) : null;
+  const bRatio = b24?.lpFeesUsd != null && bm?.aggVolNow > 0 ? b24.lpFeesUsd / (bm.aggVolNow * 0.003 * (out.find((x) => x.id === BENCH).lpKeeps ?? 1)) : null;
   pub(`benchmark UNI/WETH 0.3%: 24 h LP fees ÷ (aggregator 24 h volume × 0.3% × LP share) = ${bRatio == null ? 'unread' : bRatio.toFixed(3)}`);
   const nWin = (wk) => out.filter((x) => x.w[wk] != null).length;
   say(true, 'windows', `${out.length} pools: ${windows.map((wk) => `${wk} ${nWin(wk)}`).join(', ')} with a window (under a day of snapshots is blank); ${out.filter((x) => gemOf(x) >= 0).length} with a gem score; shortlist ${short.length}; backfill: ${bf.wanted} pool moments missing, ${bf.planned} planned in ${bf.jobs} batches (${bf.retried} read again at a corrected block; ${bf.skipped} left by the time budget), ${bf.rows} rows read, ${bf.unbornMoments} before a pool existed (no row); block-time probes ${bf.probesRead} of ${bf.probesTried}; batches answered with today's state, dropped: ${bf.stale} of ${bf.batches}, unread ${bf.unread}; rows kept for ${[...keepChains].filter((c) => ctxs.some((X) => X.CH.id === c)).join(', ')}`);

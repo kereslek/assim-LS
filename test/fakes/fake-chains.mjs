@@ -15,6 +15,11 @@
 // balanceOf(pool) on a pool's tokens answers its made-up balances (× FAKE_BAL, default 1: the TVL history's taint test
 // scales them), and 0 for a pool not deployed yet at that block, as a token contract answers for any empty address.
 // FAULT=bal-revert: every balanceOf reverts (the TVL history must stay null, never 0). Requests are counted.
+// DexScreener's pairs endpoint (the aggregator checks' 24 h, read at the scan) answers each v3 pool's day of made-up swaps
+// at the fake USD prices (v4 pools unlisted, as in the pool list). FAULT=agg-mix plants three at once: the pool list's own
+// figure for pool a is 1.6× its day (a list whose 24 h ended hours before the scan's, when it traded more) while DexScreener
+// answers the day; DexScreener answers 2× the day for the UNI pool (a real disagreement); and Base's DexScreener calls are
+// refused (unreachable). Requests are counted.
 // FAKE_WATCH=1: the owner's watch list (lib/watch.mjs) as the pool list found it: a made-up token no rank lists (T4, its
 // own planted ticker) and its one Ethereum pool, about $11k, far below the floor; the test seals the list itself.
 // FAULT=off-market (with FAKE_WATCH=1): the watched pool's price at archive blocks 3 to 60 days old is pushed to the lowest
@@ -100,6 +105,7 @@ const NOW_POOL = (p) => NET[p.chain].block;
 const swapBlock = (p, k) => (p.chain === 'base' ? NET.base.block - 600 - k * 15000 : NET.ethereum.block - 100 - k * 500);
 const txHash = (p, k) => '0x' + (p.id.slice(2, 12) + k.toString(16).padStart(6, '0')).padEnd(64, '7');
 const created = (p) => (p.young ? NOW - 30 * 3600 : null);
+const dayVolume = (p) => p.n * swapOf(p) * USD[p.t0]; // the day's made-up swaps (token0 sold) at the fake USD price
 
 // the pool lists scripts/pools.mjs would write
 fs.mkdirSync('out', { recursive: true });
@@ -109,7 +115,7 @@ const listOf = (chain) => {
   const toks = [...new Set([...ps.flatMap((p) => [p.t0, p.t1]), ...quotes.filter((q) => q in DEC)])];
   return {
     t: Date.now(), chain, block: NET[chain].block - 1000, v3EventsComplete: false,
-    v3: ps.filter((p) => p.v === 3).map((p) => ({ id: p.id, dex: p.dex, t0: p.t0, t1: p.t1, fee: p.fee, tvl: p.tvl, aggReserveUsd: p.tvl * 0.98, aggVolumeUsd24h: p.n * swapOf(p) * USD[p.t0], createdAt: created(p) })),
+    v3: ps.filter((p) => p.v === 3).map((p) => ({ id: p.id, dex: p.dex, t0: p.t0, t1: p.t1, fee: p.fee, tvl: p.tvl, aggReserveUsd: p.tvl * 0.98, aggVolumeUsd24h: (process.env.FAULT === 'agg-mix' && p.id === A('a') ? 1.6 : 1) * dayVolume(p), createdAt: created(p) })),
     v4: ps.filter((p) => p.v === 4).map((p) => ({ id: p.id, dex: 'uniswap', t0: p.t0, t1: p.t1, fee: p.fee, tickSpacing: p.ts, hooks: ZERO, liquidity: String(p.L), aggReserveUsd: 2e6, aggVolumeUsd24h: null })),
     tokens: toks.map((a) => ({ address: a, decimals: DEC[a], symbol: SYM[a], usd: USD[a], quote: quotes.includes(a), rank: [T1, T2, T3, UNI].includes(a) ? 500 : null, firstPoolAt: NOW - 400 * 86400, cg: COIN[a] })),
     ...(WATCHED && chain === 'ethereum' ? { watch: { read: true, entries: [{ a: T4, c: 'ethereum' }], found: [{ a: T4, c: 'ethereum', kind: 'token', tokens: [T4], pools: [] }], extra: [T4] } } : {}),
@@ -202,7 +208,7 @@ function rpc(chain, q) {
 }
 const json = (j) => ({ ok: true, status: 200, json: async () => j });
 const notFound = { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
-let gtCalls = 0;
+let gtCalls = 0, dsCalls = 0;
 const gtCandles = (p, limit, scale) => {
   const day = Math.floor(NOW / 86400) * 86400, out = [];
   for (let k = 0; k < Math.min(limit, 400); k++) {
@@ -242,11 +248,19 @@ globalThis.fetch = async (url, init = {}) => {
     const coins = Object.fromEntries(keys.map((k, j) => [k, { prices: Array.from({ length: 31 }, (_, i) => ({ timestamp: now - (30 - i) * 86400, price: (USD[k.split(':')[1]] ?? 1) * Math.exp((i % 2 ? 1 : -1) * 0.01 * (j + 1)) })) }]));
     return json({ coins });
   }
+  if (u.includes('api.dexscreener.com/latest/dex/pairs/')) {
+    dsCalls++;
+    const [chainId, ids] = u.split('/latest/dex/pairs/')[1].split('/'), want = new Set(ids.split(',')), mix = process.env.FAULT === 'agg-mix';
+    if (mix && chainId === 'base') throw new TypeError('fetch failed');
+    const k = (p) => (mix && p.id === '0x1d42064fc4beb5f8aaf85f4617ae8b3b5b8bd801' ? 2 : 1);
+    const pairs = pools.filter((p) => p.chain === chainId && p.v === 3 && want.has(p.id)).map((p) => ({ chainId, dexId: p.dex, labels: ['v3'], pairAddress: p.id, baseToken: { address: p.t0 }, quoteToken: { address: p.t1, symbol: SYM[p.t1] }, liquidity: { usd: p.tvl * 0.98 }, volume: { h24: k(p) * dayVolume(p) } }));
+    return json({ schemaVersion: '1.0.0', pairs });
+  }
   if ((init.method || 'GET') !== 'POST') return notFound;
   const chain = /base/.test(u) ? 'base' : 'ethereum';
   if (chain === 'base' && process.env.FAULT === 'base-slow') await new Promise((r) => setTimeout(r, 300));
   const b = JSON.parse(init.body);
   return json(Array.isArray(b) ? b.map((q) => rpc(chain, q)) : rpc(chain, b));
 };
-process.on('exit', () => process.stderr.write(`[fake-chains] RPC requests: ethereum ${calls.ethereum}, base ${calls.base}; GeckoTerminal requests: ${gtCalls}; balanceOf calls: ethereum ${balCalls.ethereum}, base ${balCalls.base}\n`)); // past the sealed log's console
+process.on('exit', () => process.stderr.write(`[fake-chains] RPC requests: ethereum ${calls.ethereum}, base ${calls.base}; GeckoTerminal requests: ${gtCalls}; DexScreener requests: ${dsCalls}; balanceOf calls: ethereum ${balCalls.ethereum}, base ${balCalls.base}\n`)); // past the sealed log's console
 await import('../../scripts/scan.mjs');
