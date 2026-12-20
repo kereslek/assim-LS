@@ -4,6 +4,7 @@
 // allowlist and the sealed-envelope shape (shape only), the watchdog cron and its rate guard against a made-up GitHub, the
 // assim-ls* guard on every Cloudflare call (a kt-* name throws before any request), the deploy's cron budget, and the
 // archive's sealed copy leaving the lease row out. Made-up data and throwaway keys only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

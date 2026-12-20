@@ -2,6 +2,7 @@
 // failed passes never end it, health counters are right and persist between runs inside the sealed
 // live.json, the public log holds pass/fail, counts and timings only, no successor before 30 minutes or
 // in a rehearsal, and the watchdog's decision. Each check also runs against a planted fault.
+import { GIT_ISOLATE } from './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -232,7 +233,7 @@ test('the watchdog dispatches only when nothing runs and the data is stale or mi
 test('end to end through the script: 3 rehearsal passes, one planted failure, sealed outputs, nothing private printed', () => {
   const { root } = setup();
   const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'loop.mjs'), '--mode', 'rehearsal', '--pass', `"${process.execPath}" "${path.join(ROOT, 'scripts', 'loop.mjs')}" rehearsal-pass`,
-    '--spacing', '1', '--max-passes', '3', '--no-restore'], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCK_PASSPHRASE: DUMMY, REHEARSAL_FAIL_PASS: '2' } });
+    '--spacing', '1', '--max-passes', '3', '--no-restore'], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, ...GIT_ISOLATE, LOCK_PASSPHRASE: DUMMY, REHEARSAL_FAIL_PASS: '2' } });
   const out = r.stdout.split('\n').filter(Boolean);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(out.filter((l) => /^pass \d: (ok|FAILED)/.test(l)).length, 3);
@@ -247,7 +248,7 @@ test('end to end through the script: 3 rehearsal passes, one planted failure, se
   const store = openStore({ lockDir: path.join(root, 'lock'), outDir: path.join(root, 'out', 'data'), env: { LOCK_PASSPHRASE: DUMMY } });
   assert.ok(countersRight(store.get('live.json').health.loop, { passes: 3, ok: 2 }));
   // a wrong passphrase stops the loop before anything runs
-  const bad = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'loop.mjs'), '--pass', 'true', '--max-passes', '1', '--no-restore'], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, LOCK_PASSPHRASE: 'wrong' } });
+  const bad = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'loop.mjs'), '--pass', 'true', '--max-passes', '1', '--no-restore'], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, ...GIT_ISOLATE, LOCK_PASSPHRASE: 'wrong' } });
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /wrong passphrase/);
 });

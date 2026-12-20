@@ -1,5 +1,6 @@
 // Leak check: planted private strings in an old file version on another branch, a commit message, a
 // file name, a ref name and a run log must each be found; a clean repo passes. Made-up values only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,6 +1,7 @@
 // Done inbox requests: kept for good (compact keys, no cap), a done id is refused even when its file is still there or
 // comes back, done files leave inbox/ on the code branch in one counts-only commit, and only after a real publish.
 // Made-up requests and passphrases only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

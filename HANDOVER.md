@@ -193,7 +193,7 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 
 | Task | Command |
 |---|---|
-| Unit tests (local, made-up data) | `node --test test/*.test.mjs` |
+| Unit tests (local, made-up data) | `node --test test/*.test.mjs` (test git never reads the machine's git config: a test file that runs git imports `test/gitenv.mjs` first, so a host whose global config signs commits, as a cloud session's does, can't fail a throwaway commit) |
 | Browser tests (local) | `npm i playwright@1.63.0` outside the repo, then `node tools/site-test.mjs --browser webkit --device "iPhone 15" --mode 3d [--page tools/candidate/index.html]`; after editing page script: `node tools/site-test.mjs --fix-csp` |
 | One scan on GitHub | `gh api -X POST repos/$R/actions/workflows/pools.yml/dispatches -f ref=$B` |
 | One scan locally | `export COINGECKO_KEY=… ETHERSCAN_KEY=… LOCK_PASSPHRASE=…; node scripts/publish-data.mjs --restore; node scripts/pools.mjs && node scripts/scan.mjs` (add `node scripts/publish-data.mjs` to publish) |

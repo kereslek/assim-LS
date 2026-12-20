@@ -4,6 +4,7 @@
 // keeps the newest 4 and deletes only weekly keys; data/latest is replaced; a second run the same day skips; a flipped byte
 // fails the run; a failed archive export keeps the previous copy marked stale; the size guard; the restore; and no printed
 // line ever holds the account id, a key, the token, the endpoint or another bucket's name.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

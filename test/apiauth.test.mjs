@@ -4,6 +4,7 @@
 // live slots keep the generation before for 6 hours, never longer, even across loop runs; test entries are left alone; a sync
 // with nothing new sends no request; it never throws, and its line holds counts or one word. The jobs deploy, test, sync and
 // clean up, print no id, token, hash or account, and fail on a Worker that serves an ended token or any origin.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

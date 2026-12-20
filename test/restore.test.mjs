@@ -4,6 +4,7 @@
 // file, a stale backup, a broken shape, a time from the future, counts far from the live data); the restore is a
 // dry run unless confirmed exactly, refuses while the loop runs, tags the old tip before it replaces the data
 // branch, and stops when the branch moved. Throwaway lock (dummy passphrase), local bare remotes, made-up data.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

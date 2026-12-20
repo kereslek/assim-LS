@@ -4,6 +4,7 @@
 // published, no successor); a ready server gets it back after a pass; a renew in the background keeps a long pass covered,
 // and a lease lost mid-pass stops that pass's publish; anything unread changes nothing (fail open); each publish's data
 // commit is mirrored blob by blob; the GitHub watchdog stands down for a live server lease. Made-up data, throwaway keys.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

@@ -4,6 +4,7 @@
 // removes, expires and rotates; a stray slot rotates; a recovery key opens both data keys; a passphrase change keeps the
 // old and the new passphrase valid until the loop runs on the new one, then drops the old; a passphrase that opens no slot
 // stops everything. Throwaway lock (dummy passphrase, 1,000 rounds), made-up data only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

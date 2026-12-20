@@ -4,6 +4,7 @@
 // its own market file under the current data key (owner-only fields split off); a second migration's guest salt is
 // refused; a wrong passphrase stops the publish; backups and the drill read keys.json; requests are read from inbox/
 // at the code branch's tip. Throwaway lock (dummy passphrase), local bare remotes, made-up data only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

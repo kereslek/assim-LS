@@ -1,6 +1,7 @@
 // Backups: the data branch's sealed files and the lock files go into a dated folder on the backup branch;
 // anything unsealed refuses the whole backup; folders older than 30 days go; the restore rehearsal checks
 // the newest folder without decrypting. Made-up data only: a made-up lock, made-up sealed files.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

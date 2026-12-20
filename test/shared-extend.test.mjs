@@ -4,6 +4,7 @@
 // guest is refused; a slot past its date that the loop hasn't dropped yet is restarted, one the loop already dropped is refused
 // (noted for the owner's page); the same file again does nothing. add-shared-guest without days lasts 180 days.
 // Throwaway lock (dummy passphrase, 1,000 rounds), made-up data only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

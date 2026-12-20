@@ -3,6 +3,7 @@
 // its venue, a v4 pool id); a watched token outside the ranks joins the universe and its pools are found and kept below the
 // floor; a removal drops them; the flag never reaches a guest's file; unread answers stay null, never 0; and no public line
 // holds a planted address or ticker. Throwaway lock (dummy passphrase, 1,000 rounds), made-up addresses and tickers only.
+import { GIT_ISOLATE } from './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -306,7 +307,7 @@ test('the watch flag is the owner\'s: it moves to owner.json, a guest\'s live.js
 test('the scan: a watched token\'s pool far below the floor is scanned and flagged; the public log holds no address or ticker; a removal drops it', () => {
   const dir = tmp(), T4 = '0x' + '4'.repeat(40), SYM4 = 'MADEUPWX';
   initLock({ dir: path.join(dir, 'lock'), passphrase: DUMMY, iterations: 1000 });
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, LOCK_PASSPHRASE: DUMMY, FAKE_WATCH: '1' };
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...GIT_ISOLATE, LOCK_PASSPHRASE: DUMMY, FAKE_WATCH: '1' };
   const run = () => spawnSync(process.execPath, [path.join(ROOT, 'test', 'fakes', 'fake-chains.mjs')], { cwd: dir, encoding: 'utf8', env });
   const store = openStore({ lockDir: path.join(dir, 'lock'), outDir: path.join(dir, 'out', 'data'), env: { LOCK_PASSPHRASE: DUMMY } });
   const list = (watch) => store.put('guests.json', { v: 1, t: Date.now(), gen: 0, guests: [], done: [], watch });

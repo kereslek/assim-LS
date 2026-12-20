@@ -4,6 +4,7 @@
 // and mirrored to /live; the GitHub loop holding it → ready, no pass, exit 75; a wrong signature is unread → no pass; the
 // stop file and SIGTERM release it; runLoop never publishes a pass during which the lease went to GitHub. Each check also
 // runs against a planted fault.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

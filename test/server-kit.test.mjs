@@ -4,6 +4,7 @@
 // dispatch-backup.sh read only their notes. Everything runs against a made-up repository (a local bare "origin"), a
 // made-up loop.mjs and a fake GitHub API on 127.0.0.1: no network, no real secret (the scripts get made-up values and a
 // clean environment). Each check also runs against a planted fault.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

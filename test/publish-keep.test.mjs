@@ -1,6 +1,7 @@
 // Publishing to the data branch keeps every job's newest file: the daily backtest's backtest.json lands and
 // stays when the loop, which restored an older copy at its start (or none), publishes after it. Throwaway
 // lock (dummy passphrase), local bare "origin", made-up files. The planted fault (newest-wins off) drops it.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

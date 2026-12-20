@@ -2,6 +2,7 @@
 // notes ok/failed for status.sh and ends when the stop file exists or loop/PIN on the code branch moved; a PIN that can't
 // be read never stops it; without --host server nothing changes. A throwaway lock (dummy passphrase), local git repos
 // only (no network). Each check also runs against a planted fault.
+import { GIT_ISOLATE } from './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -141,7 +142,7 @@ test('serverOpts: the PIN must be a full SHA, the branch comes from BRANCH', () 
 
 test('through the script: --host server with a stop file ends after one pass; without --host server it is ignored', () => {
   const run = (extra, root) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'loop.mjs'), '--mode', 'rehearsal', '--pass', `"${process.execPath}" "${path.join(ROOT, 'scripts', 'loop.mjs')}" rehearsal-pass`,
-    '--spacing', '1', '--max-passes', '3', '--no-restore', ...extra], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCK_PASSPHRASE: DUMMY } });
+    '--spacing', '1', '--max-passes', '3', '--no-restore', ...extra], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, ...GIT_ISOLATE, LOCK_PASSPHRASE: DUMMY } });
   const a = setup();
   const stop = path.join(a.root, 'stop'), state = path.join(a.root, 'state');
   fs.writeFileSync(stop, '');

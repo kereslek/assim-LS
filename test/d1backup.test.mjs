@@ -3,6 +3,7 @@
 // a wrong passphrase stops everything before D1 is read; the copy against the live database row by row, with planted faults;
 // the restore writes only what is missing, within the budget, only with the exact confirmation; nothing private is printed.
 // A fake D1 REST API over in-memory SQLite (node:sqlite) and made-up data only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

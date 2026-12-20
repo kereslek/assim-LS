@@ -1,5 +1,6 @@
 // The D1 archive (lib/d1.mjs): SQL literals, rows from history.json, the source-rank rule run on real SQLite (node:sqlite)
 // with planted faults, batching, the REST client's retries and categories, and the pass that never fails. Made-up data.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

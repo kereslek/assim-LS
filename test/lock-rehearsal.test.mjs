@@ -3,6 +3,7 @@
 // run, then for real to a local bare "origin") → a second pass replaces the data commit and keeps the
 // other job's file → a wrong passphrase stops everything and reseals nothing → data aimed at the code
 // branch is refused. Made-up values only.
+import { GIT_ISOLATE } from './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -22,7 +23,7 @@ const GOOD = { LOCK_PASSPHRASE: DUMMY };
 const BAD = { LOCK_PASSPHRASE: 'rehearsal wrong passphrase' };
 const CODE = 'code-branch';
 
-const sh = (cwd, cmd, args, { env = {}, input } = {}) => spawnSync(cmd, args, { cwd, input, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } });
+const sh = (cwd, cmd, args, { env = {}, input } = {}) => spawnSync(cmd, args, { cwd, input, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, ...GIT_ISOLATE, ...env } });
 const git = (cwd, ...a) => { const r = sh(cwd, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a]); if (r.status) throw new Error(r.stderr); return r.stdout.trim(); };
 const node = (cwd, script, args = [], opts = {}) => sh(cwd, process.execPath, [script, ...args], opts);
 const hashDir = (d) => fs.existsSync(d) ? fs.readdirSync(d).sort().map((n) => n + ':' + crypto.createHash('sha256').update(fs.readFileSync(path.join(d, n))).digest('hex')).join(',') : '';

@@ -1,6 +1,7 @@
 // The Cloudflare Pages mirror (scripts/mirror.mjs, .github/workflows/mirror.yml): the guard (only assim-ls*, never another
 // project's kt-* resources), the project made only when missing, the folder identical to what pages.yml publishes plus
 // _headers, the lock file's fields, the deployed-copy check, and a workflow that prints nothing private. Made-up values only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,6 +1,7 @@
 // After a passphrase change (a new owner slot in keys.json; lock.json's own check still the old passphrase's), the
 // tools that check the passphrase outside the loop (lock-init --verify, the leak check's sealed config) must read keys.json
 // and accept an owner slot. No keys.json: the lock's own check, as before. Made-up passphrases only.
+import './gitenv.mjs'; // first: test git never reads the machine's git config (test/gitenv.mjs)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
