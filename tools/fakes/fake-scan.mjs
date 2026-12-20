@@ -88,32 +88,68 @@ function aggregate3(data, tag) {
   return '0x' + W(0x20) + W(n) + head + body;
 }
 const BLOCK = 20001000;
+// FAKE_EXPLORER=<a v4 pool's id> (tests of the exact-day reader's explorer fallback): every pool also swaps on past days (one
+// swap every 1,200 blocks before the last 7,200), the log node never answers that pool's exact-day filter for a past day (a
+// refusal), and a fake Etherscan answers getLogs from the same swaps (and getsourcecode for the contract check)
+const XP = process.env.FAKE_EXPLORER ? process.env.FAKE_EXPLORER.toLowerCase() : null;
+// one pool's swaps in [from, to], as the log node returns them
+function logsOf(p, from, to) {
+  const v4 = p.v === 4, out = [];
+  const amt0 = BigInt(SWAP) * 10n ** BigInt(DEC[p.t0]); // SWAP token0 in
+  const amt1 = BigInt(Math.floor(SWAP * (USD[p.t0] / USD[p.t1]) * 10 ** DEC[p.t1]));
+  const one = (b, k, sp, tx = '0xt' + p.id.slice(2, 8) + k) => {
+    const data = v4 ? W(-amt0) + W(amt1) + W(sp) + W(p.L) + W(p.tick) + W(p.fee) : W(amt0) + W(-amt1) + W(sp) + W(p.L) + W(p.tick);
+    out.push({ address: v4 ? C.v4PoolManager : p.id, topics: v4 ? [SWAP_TOPICS.v4, p.id, '0x' + W(7)] : [SWAP_TOPICS.v3, '0x' + W(7), '0x' + W(8)], data: '0x' + data, blockNumber: '0x' + b.toString(16), logIndex: '0x' + k.toString(16), transactionHash: tx });
+  };
+  if (XP) for (let b = Math.max(from, BLOCK - 45 * 7200); b <= Math.min(to, BLOCK - 7201); b++) if (b % 1200 === 77) one(b, b % 3, p.sim.steps[0], '0xp' + p.id.slice(2, 8) + b.toString(16));
+  for (let k = 0; k < 12; k++) {
+    const b = BLOCK - 100 - k * 500;
+    if (b < from || b > to) continue;
+    one(b, k, p.sim.steps[k]);
+  }
+  return out;
+}
 function swapsFor(f) {
   const from = parseInt(f.fromBlock, 16), to = parseInt(f.toBlock, 16), out = [];
   for (const p of pools) {
     const v4 = p.v === 4;
     if (v4 ? !(typeof f.address === 'string' && f.address.toLowerCase() === C.v4PoolManager && f.topics[1].includes(p.id)) : !(Array.isArray(f.address) && f.address.includes(p.id))) continue;
-    for (let k = 0; k < 12; k++) {
-      const b = BLOCK - 100 - k * 500;
-      if (b < from || b > to) continue;
-      const amt0 = BigInt(SWAP) * 10n ** BigInt(DEC[p.t0]); // SWAP token0 in
-      const amt1 = BigInt(Math.floor(SWAP * (USD[p.t0] / USD[p.t1]) * 10 ** DEC[p.t1]));
-      const data = v4 ? W(-amt0) + W(amt1) + W(p.sim.steps[k]) + W(p.L) + W(p.tick) + W(p.fee) : W(amt0) + W(-amt1) + W(p.sim.steps[k]) + W(p.L) + W(p.tick);
-      out.push({ address: v4 ? C.v4PoolManager : p.id, topics: v4 ? [SWAP_TOPICS.v4, p.id, '0x' + W(7)] : [SWAP_TOPICS.v3, '0x' + W(7), '0x' + W(8)], data: '0x' + data, blockNumber: '0x' + b.toString(16), logIndex: '0x' + k.toString(16), transactionHash: '0xt' + p.id.slice(2, 8) + k });
-    }
+    out.push(...logsOf(p, from, to));
   }
   return out;
+}
+// the fake Etherscan: getLogs by address (a v3 pool's) or by the PoolManager and topic1 (a v4 pool's id), topic0 optional,
+// page 1 of `offset` rows, as Etherscan answers (logIndex "0x" for 0, "No records found" for none)
+function etherscan(u) {
+  const q = new URL(u).searchParams, ok = (result) => ({ status: '1', message: 'OK', result });
+  if (q.get('module') === 'contract') return ok([{ SourceCode: 'contract Fake {}', ContractName: 'Fake' }]);
+  if (q.get('module') !== 'logs' || q.get('action') !== 'getLogs') return { status: '0', message: 'NOTOK', result: 'Error! Missing Or invalid Module name' };
+  const a = Number(q.get('fromBlock')), b = Number(q.get('toBlock')), addr = String(q.get('address') || '').toLowerCase(), t0 = q.get('topic0'), t1 = q.get('topic1');
+  const rows = [];
+  for (const p of pools) {
+    if (p.v === 4 ? !(addr === C.v4PoolManager && t1 === p.id) : addr !== p.id) continue;
+    for (const l of logsOf(p, a, b)) if (!t0 || l.topics[0] === t0) rows.push({ ...l, logIndex: l.logIndex === '0x0' ? '0x' : l.logIndex, timeStamp: '0x0', gasPrice: '0x1', gasUsed: '0x1', transactionIndex: '0x' });
+  }
+  const page = rows.slice(0, Number(q.get('offset')) || 1000);
+  return page.length ? ok(page) : { status: '0', message: 'No records found', result: [] };
 }
 function rpc(q) {
   const r = (result) => ({ jsonrpc: '2.0', id: q.id, result });
   if (q.method === 'eth_blockNumber') return r('0x' + BLOCK.toString(16));
   if (q.method === 'eth_gasPrice') return r('0x' + (2e9).toString(16));
   if (q.method === 'eth_call' && q.params[0].to.toLowerCase() === '0xca11bde05977b3631167028862be2a173976ca11') return r(aggregate3(q.params[0].data, q.params[1]));
-  if (q.method === 'eth_getLogs') { const f = q.params[0]; if (parseInt(f.toBlock, 16) - parseInt(f.fromBlock, 16) > 1500) return { jsonrpc: '2.0', id: q.id, error: { code: -32005, message: 'range too large' } }; return r(swapsFor(f)); }
+  if (q.method === 'eth_getLogs') {
+    const f = q.params[0];
+    if (parseInt(f.toBlock, 16) - parseInt(f.fromBlock, 16) > 1500) return { jsonrpc: '2.0', id: q.id, error: { code: -32005, message: 'range too large' } };
+    // the stuck pool's past days: never answered by the log node
+    if (XP && Array.isArray(f.topics?.[0]) && f.topics[0].includes(SWAP_TOPICS.v4) && Array.isArray(f.topics[1]) && f.topics[1].includes(XP) && parseInt(f.toBlock, 16) < BLOCK - 7200) return { jsonrpc: '2.0', id: q.id, error: { code: -32000, message: 'query timeout' } };
+    return r(swapsFor(f));
+  }
   return { jsonrpc: '2.0', id: q.id, error: { code: -32000, message: 'no' } };
 }
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
+  if (u.startsWith('https://api.etherscan.io/')) { const j = etherscan(u); return { ok: true, status: 200, json: async () => j }; }
   if (u.includes('api.coingecko.com') && u.includes('/market_chart')) { // hourly for 30 days; UNI is left to the DefiLlama fallback
     const addr = u.split('/contract/')[1].split('/')[0], j = Object.keys(USD).indexOf(addr);
     if (addr === UNI || j < 0) return { ok: false, status: 404, json: async () => ({ error: 'coin not found' }) };

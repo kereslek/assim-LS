@@ -26,7 +26,7 @@ import { scorePool, recentMoves } from '../lib/score.mjs';
 import { tokenHistory, makeHistoryCache, ratioAt, hourlyHistory, makeHourlyCache, hourlyPath } from '../lib/history.mjs';
 import { makeApiCounter } from '../lib/apicount.mjs';
 import { MULTICALL3 } from '../lib/multicall.mjs';
-import { verifiedSources, makeVerifiedCache } from '../lib/etherscan.mjs';
+import { verifiedSources, makeVerifiedCache, makeExplorerLogs, EXPLORER } from '../lib/etherscan.mjs';
 import { findBalanceKey, sellTest, SELL_ROUTERS } from '../lib/selltest.mjs';
 import { stickyShare, strandedShare } from '../lib/persistence.mjs';
 import { persistenceScore, flowScore, gemScore } from '../lib/gem.mjs';
@@ -40,7 +40,7 @@ import { marketBlock, carryMarket } from '../lib/market.mjs';
 import { DAY, parseStore, serializeStore, mergeStore, pastBlockAnswer } from '../lib/snapshots.mjs';
 import { BACKFILL, blockClock, storePoints, planBackfill, runBudgeted, retryJobs, readBackfill, probeMoments, oldestMissing } from '../lib/backfill.mjs';
 import { FEEHIST, DEEP_RANK, deepMoments, foldDeep, feeYear, fetchVolumes, packGt, unpackGt, windowSeries, median as midOf } from '../lib/feehist.mjs';
-import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, windowDays, replayOf } from '../lib/exactfees.mjs';
+import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, explorerLine, windowDays, replayOf, FILTER_TOPICS } from '../lib/exactfees.mjs';
 import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines, splitWanted } from '../lib/tvlhist.mjs';
 import { allWindows, gemWarnings, isHooked, replayCheck } from '../lib/windows.mjs';
 import { buildPairs, pairKey } from '../lib/pairs.mjs';
@@ -1182,7 +1182,11 @@ async function writeOutputs() {
       // its swaps cap cut short still reads within its own cap
       // Base: no day past its archive nodes' reach (lib/chains.mjs archiveDays); those days stay null
       const reachMs = isNum(X.CH.archiveDays) ? X.CH.archiveDays * DAY : null;
-      const r = await exactFeesChain({ chain: X.CH.id, pools, cache: sxCache, now: X.passT, reachMs, io: chainIo(X.CH, { budget, head: X.block }), budget, hold: X.swapGroups && X.unreadGroups === X.swapGroups ? 'swaps unread' : null });
+      // the explorer's fallback for days the log node never reads within a pass (lib/etherscan.mjs makeExplorerLogs, Ethereum
+      // only): at most EXPLORER.perSec calls a second, perPass this pass, perDay today (every Etherscan call of the day, the
+      // API counter); the key travels only in the request
+      const explorer = EXPLORER.chains.includes(X.CH.id) && process.env.ETHERSCAN_KEY ? makeExplorerLogs({ getJson, key: process.env.ETHERSCAN_KEY, chainId: X.CH.etherscan, poolManager: X.CH.c.v4PoolManager, topics: FILTER_TOPICS, dayUsed: () => apis.used('etherscan') }) : null;
+      const r = await exactFeesChain({ chain: X.CH.id, pools, cache: sxCache, now: X.passT, reachMs, io: chainIo(X.CH, { budget, head: X.block }), budget, explorer, hold: X.swapGroups && X.unreadGroups === X.swapGroups ? 'swaps unread' : null });
       return { ...r, ms: budget.elapsed(), calls: budget.used() };
     } catch (e) { console.error(e); return { chain: X.CH.id, broke: errWord(e), changed: false }; }
   }))) : [];
@@ -1208,6 +1212,9 @@ async function writeOutputs() {
     const ef = exactLine(exRuns, { xs: [...fyOf.values()].flatMap((f) => f.xs), sDays: [...fyOf.values()].reduce((a, f) => a + f.yp.sw, 0) });
     say(ef.ok, 'exact fees', ef.line);
     pub(`exact fees: ${ef.line}`);
+    // the explorer's fallback: counts only (no pool, no id, no key); a cross-check that differed is a FAIL
+    const xl = explorerLine(exRuns, { today: apis.used('etherscan'), perDay: EXPLORER.perDay });
+    if (xl) { say(xl.ok, 'exact explorer', xl.line); pub(xl.line); }
   }
   if (!store) { say(null, 'sealed outputs', 'no lock in this run: live.json, history.json and snapshots.json not written'); return; }
 
