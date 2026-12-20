@@ -395,8 +395,9 @@ test('C: hourlyHistory reads DefiLlama at period=1h in chunks, batches coins, sp
   const keys = ['ethereum:0xa', 'ethereum:0xb'];
   const r = await H.hourlyHistory(getJson, keys, { now, spacingMs: 0 });
   assert.ok(urls.every((u) => /period=1h/.test(u) && /coins\.llama\.fi\/chart\//.test(u)), 'the daily history\'s host, hourly');
-  assert.equal(urls.length, Math.ceil((31 * 24) / H.HOURLY.span), 'one call a chunk, both coins in it');
-  assert.ok(urls.every((u) => Number(new URL(u).searchParams.get('span')) <= H.HOURLY.span));
+  // DefiLlama's limit (20 Dec 2026): coins × points at most 500 a call, so both coins' 745 hours read in 3 calls of 250 points
+  assert.equal(urls.length, Math.ceil((31 * 24 + 1) / (H.HOURLY.maxPoints / 2)), 'one call a chunk, both coins in it');
+  assert.ok(urls.every((u) => 2 * Number(new URL(u).searchParams.get('span')) <= H.HOURLY.maxPoints));
   const a = r.series.get('ethereum:0xa');
   assert.ok(a.length >= 31 * 24 - 2 && a.every((p, i) => i === 0 || p.t - a[i - 1].t === 3600), `${a.length} hourly points, ascending, no duplicates at the chunks' seams`);
   // a refused batch is split in halves: the good coin is read, the bad one unread
@@ -435,7 +436,10 @@ test('C: the scan reads the market\'s hourly prices and the 24 h replay into eve
   const r = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'fakes', 'fake-scan.mjs')], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCK_PASSPHRASE: DUMMY } });
   assert.ok(r.stdout.includes('PASS sealed outputs'), r.stdout + r.stderr);
   const line = r.stdout.split('\n').find((l) => l.startsWith('σ basis: '));
-  assert.ok(line && /30d 1h [1-9]/.test(line) && /hourly market prices ethereum \d+ of \d+ due tokens read/.test(line) && !/\$\d|0x[0-9a-f]{6,}/i.test(line), line);
+  assert.ok(line && /30d 1h [1-9]/.test(line) && !/\$\d|0x[0-9a-f]{6,}/i.test(line), line);
+  // the hourly prices' own line (20 Dec 2026), counts only: the fake DefiLlama refuses a call over 500 points, as the real one
+  const hl = r.stdout.split('\n').find((l) => l.startsWith('hourly prices: '));
+  assert.ok(hl && /^hourly prices: ethereum (\d+) tokens asked, \1 answered, 0 refused, 0 unknown to DefiLlama, 0 unanswered, 0 left for later, \d+ cached; \d+ calls, 0 splits/.test(hl) && !/\$\d|0x[0-9a-f]{6,}/i.test(hl), hl);
   const live = openStore({ lockDir: path.join(dir, 'lock'), outDir: path.join(dir, 'out', 'data'), env: { LOCK_PASSPHRASE: DUMMY } }).get('live.json');
   const w30 = live.pools.map((p) => p.w['30d']).filter(Boolean);
   assert.ok(w30.length && w30.every((w) => ['1h', '1h-pool', '1d', null].includes(w.sigBasis)) && w30.some((w) => w.sigBasis === '1h'), JSON.stringify(w30.map((w) => w.sigBasis)));

@@ -149,44 +149,30 @@ if (mode === 'hourly') {
     grid.push(`${n}×${s}=${n * s}: ${r.status === 200 ? `200 (${r.coins}c ${r.pts}p)` : `${r.status} ${errText(r).slice(0, 40)}`}`);
   }
   say('grid coins×span', grid.join('; '));
-  // 3. the scanner's own tokens (the market-data cache, when restored): counts only
-  let cache = null;
-  try { cache = JSON.parse(fs.readFileSync('out/cache/history-1h.json', 'utf8')); } catch { /* not restored */ }
-  if (cache?.entries) {
+  // 3. the scanner's own tokens, counts only: the loop's market-data cache (pinned/out/cache) and the pool-list runs' (out/cache),
+  //    whichever were restored; the reader in this checkout on each chain's due tokens within the chain's own cap
+  const { hourlyHistory, makeHourlyCache } = await import('../lib/history.mjs');
+  const { makeBudget } = await import('../lib/budget.mjs');
+  const { CHAINS } = await import('../lib/chains.mjs');
+  let any = false;
+  for (const [lineage, file] of [['loop', 'pinned/out/cache/history-1h.json'], ['pool-list runs', 'out/cache/history-1h.json']]) {
+    let cache = null;
+    try { cache = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* not restored */ }
+    if (!cache?.entries) continue;
+    any = true;
     const keys = Object.keys(cache.entries), last = (x) => { const p = cache.entries[x]?.pts || []; return p.length ? p[p.length - 1][0] : null; };
     const withPts = keys.filter((x) => last(x) != null), ages = withPts.map((x) => (now - last(x)) / 3600).sort((a, b) => a - b);
-    const startOf = (x) => Math.max(now - 744 * 3600, last(x) != null ? Math.floor(last(x) / 3600) * 3600 : -Infinity);
-    const groups = new Map();
-    for (const x of keys) { const s = startOf(x); if (!groups.has(s)) groups.set(s, []); groups.get(s).push(x); }
-    say('scanner tokens', `${keys.length} in the hourly cache (${keys.filter((x) => x.startsWith('ethereum:')).length} ethereum, ${keys.filter((x) => x.startsWith('base:')).length} base), ${withPts.length} with points; last point age median ${ages.length ? ages[Math.floor(ages.length / 2)].toFixed(1) : '—'} h, max ${ages.length ? ages.at(-1).toFixed(1) : '—'} h; ${groups.size} distinct start hours (the scan's batches never mix them)`);
-    const malformed = keys.filter((x) => !/^(ethereum|base):0x[0-9a-f]{40}$/.test(x)).length;
-    say('scanner keys', `${malformed} not of the form chain:0x + 40 hex`);
-    // the scan's old request for the first batches of the three largest start groups, and the same with no point ahead of now
-    const big = [...groups].sort((a, b) => b[1].length - a[1].length).slice(0, 3);
-    const tally = { old: {}, fixed: {} };
-    for (const [s, ks] of big) {
-      const part = ks.slice(0, 8).join(','), nO = Math.min(240, Math.ceil((now - s) / 3600) + 1), nF = Math.min(240, Math.floor((now - s) / 3600) + 1);
-      const o = await ask(q(part, `start=${s}&span=${nO}&period=1h&searchWidth=600`)), f = await ask(q(part, `start=${s}&span=${nF}&period=1h&searchWidth=600`));
-      const cat = (r) => (r.status === 200 ? `200 ${r.coins}/${Math.min(8, ks.length)} coins` : `${r.status} ${errText(r).slice(0, 60)}`);
-      tally.old[cat(o)] = (tally.old[cat(o)] || 0) + 1; tally.fixed[cat(f)] = (tally.fixed[cat(f)] || 0) + 1;
+    const hc = makeHourlyCache(file);
+    say(`scanner tokens (${lineage} cache)`, `${keys.length} held (${keys.filter((x) => x.startsWith('ethereum:')).length} ethereum, ${keys.filter((x) => x.startsWith('base:')).length} base), ${withPts.length} with points, ${keys.filter((x) => hc.due(x)).length} due; last point age median ${ages.length ? ages[Math.floor(ages.length / 2)].toFixed(1) : '—'} h, max ${ages.length ? ages.at(-1).toFixed(1) : '—'} h; keys not chain:0x + 40 hex ${keys.filter((x) => !/^(ethereum|base):0x[0-9a-f]{40}$/.test(x)).length}`);
+    for (const chain of ['ethereum', 'base']) {
+      const ks = keys.filter((x) => x.startsWith(chain + ':') && hc.due(x));
+      if (!ks.length) continue;
+      const t0 = Date.now(), r = await hourlyHistory(getJson, ks, { from: new Map(ks.map((x) => [x, hc.last(x)])), budget: makeBudget(CHAINS[chain].caps.hourly) });
+      const first = ks.filter((x) => hc.last(x) == null).length;
+      say(`reader ${chain} (${lineage} cache)`, `${ks.length} due (${first} first reads), ${r.series.size} answered in ${r.calls} calls, ${Math.round((Date.now() - t0) / 1000)} s; refused ${r.refused.length}${r.refused.length ? ` (${r.why})` : ''}, unknown ${r.absent.length}, left for later ${r.skipped.length}, unanswered ${ks.length - r.series.size - r.refused.length - r.absent.length - r.skipped.length}${r.lastError ? ` (last error ${r.lastError})` : ''}; ${r.splits} splits; points a call at most ${r.maxPoints}`);
     }
-    say('scanner batches', `old form: ${Object.entries(tally.old).map(([c, n]) => `${n}× ${c}`).join('; ')} · no point ahead of now: ${Object.entries(tally.fixed).map(([c, n]) => `${n}× ${c}`).join('; ')}`);
-    // single coins, no point ahead of now: does any coin of the set 400 alone?
-    const one = { ok: 0, empty: 0, refused: 0, why: {} };
-    for (const x of keys.filter((_, i) => i % Math.max(1, Math.floor(keys.length / 12)) === 0).slice(0, 12)) {
-      const r = await ask(q(x, `start=${now - 3 * 3600}&span=4&period=1h&searchWidth=600`));
-      if (r.status !== 200) { one.refused++; one.why[errText(r).slice(0, 50)] = (one.why[errText(r).slice(0, 50)] || 0) + 1; } else if (r.pts) one.ok++; else one.empty++;
-    }
-    say('scanner single coins', `12 sampled, span 4: answered with points ${one.ok}, answered empty ${one.empty}, refused ${one.refused}${one.refused ? ` (${Object.entries(one.why).map(([c, n]) => `${n}× ${c}`).join('; ')})` : ''}`);
-    // the scanner's own reader, as it is in this checkout, on the whole set with the production budget
-    const { hourlyHistory } = await import('../lib/history.mjs');
-    const { makeBudget } = await import('../lib/budget.mjs');
-    for (const [chain, cap] of [['ethereum', { ms: 20e3, calls: 12 }], ['base', { ms: 15e3, calls: 8 }]]) {
-      const ks = keys.filter((x) => x.startsWith(chain + ':'));
-      const t0 = Date.now(), r = await hourlyHistory(getJson, ks, { from: new Map(ks.map((x) => [x, last(x)])), budget: makeBudget(cap) });
-      say(`reader ${chain}`, `${r.series.size} of ${ks.length} tokens answered in ${r.calls} calls, ${Math.round((Date.now() - t0) / 1000)} s; ${r.skipped.length} left for later; unread ${r.unread.length}${r.lastError ? ` (${r.lastError})` : ''}${r.stats ? `; ${JSON.stringify(r.stats)}` : ''}`);
-    }
-  } else say('scanner tokens', 'no market-data cache restored');
+  }
+  if (!any) say('scanner tokens', 'no market-data cache restored');
   done();
 }
 

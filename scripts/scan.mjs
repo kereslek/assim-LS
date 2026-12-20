@@ -419,13 +419,16 @@ async function scanChain(CH, list) {
   // The market's hourly prices, σ's first source (lib/windows.mjs SIGMA; the APR audit's follow-up, 15 Dec 2026: a thin,
   // high-fee pool's own hourly price bounces inside the arbitrage band, which is no price risk): DefiLlama's chart at
   // period=1h (lib/history.mjs hourlyHistory, the host the daily history reads), each token read on from its last hour held
-  // when due (every 2 hours), within this chain's 'hourly' cap; the rest wait for a later pass. A coin it doesn't answer is
-  // asked again when next due. Each pool's path: token1 per token0 at token0's hourly points (lib/history.mjs hourlyPath).
+  // when due (every 2 hours), within this chain's 'hourly' cap; the rest wait for a later pass. The calls stay within
+  // DefiLlama's 500 points (coins × hours) a call, the incremental reads first, many coins a call (20 Dec 2026: the reader
+  // before was refused on nearly every call). A coin it doesn't answer is asked again when next due; one it answered without
+  // or refused alone, 12 hours on. Each pool's path: token1 per token0 at token0's hourly points (lib/history.mjs hourlyPath).
   const hDue = histKeys.filter((k) => hhcache.due(k));
   const hh = await tm('hourly history', () => hourlyHistory(getJson, hDue, { from: new Map(hDue.map((k) => [k, hhcache.last(k)])), budget: cap('hourly') }));
-  const hSkipped = new Set(hh.skipped);
-  for (const k of hDue) if (!hSkipped.has(k)) hhcache.put(k, hh.series.get(k) || []);
-  X.hourly = { due: hDue.length, read: hh.series.size, skipped: hSkipped.size, calls: hh.calls, lastError: hh.lastError };
+  const hSkipped = new Set(hh.skipped), hNo = new Set([...hh.absent, ...hh.refused]);
+  for (const k of hDue) if (!hSkipped.has(k)) hhcache.put(k, hh.series.get(k) || [], { no: hNo.has(k) });
+  X.hourly = { due: hDue.length, cached: histKeys.length - hDue.length, read: hh.series.size, skipped: hSkipped.size, refused: hh.refused.length, absent: hh.absent.length,
+    failed: hDue.length - hh.series.size - hSkipped.size - hh.refused.length - hh.absent.length, calls: hh.calls, splits: hh.splits, why: hh.why, lastError: hh.lastError };
   // Each pool's own price at 31 daily blocks (archive state): that price is what range exits and LVR
   // follow. Each block's own timestamp comes along (Multicall3), so the market is sampled at the same moments.
   const pxCalls = [tsCall, ...mapped.map((p) => (p.v === 3 ? { target: p.id, data: encodeCall('slot0()') } : v4Slot0Call(C.v4StateView, p.id)))];
@@ -1152,7 +1155,12 @@ async function writeOutputs() {
   say(true, 'windows', `${out.length} pools: ${windows.map((wk) => `${wk} ${nWin(wk)}`).join(', ')} with a window (under a day of snapshots is blank); ${out.filter((x) => gemOf(x) >= 0).length} with a gem score; shortlist ${short.length}; backfill: ${bf.wanted} pool moments missing, ${bf.planned} planned in ${bf.jobs} batches (${bf.retried} read again at a corrected block; ${bf.skipped} left by the time budget), ${bf.rows} rows read, ${bf.unbornMoments} before a pool existed (no row); block-time probes ${bf.probesRead} of ${bf.probesTried}; batches answered with today's state, dropped: ${bf.stale} of ${bf.batches}, unread ${bf.unread}; rows kept for ${[...keepChains].filter((c) => ctxs.some((X) => X.CH.id === c)).join(', ')}`);
   // σ's sources (lib/windows.mjs SIGMA): the hourly market prices read and each window's basis, counts only
   const basisOf = (wk) => ['1h', '1h-pool', '1d'].map((b) => `${b} ${out.filter((x) => x.w[wk]?.sigBasis === b).length}`).join(', ');
-  pub(`σ basis: ${windows.map((wk) => `${wk} ${basisOf(wk)}`).join('; ')}; hourly market prices ${ctxs.map((X) => `${X.CH.id} ${X.hourly ? `${X.hourly.read} of ${X.hourly.due} due tokens read in ${X.hourly.calls} calls${X.hourly.skipped ? `, ${X.hourly.skipped} left for later` : ''}${X.hourly.lastError ? ` (${X.hourly.lastError})` : ''}` : 'unread'}`).join('; ')}; pools with an hourly market path ${mapped.filter((p) => p.mktPathH).length} of ${mapped.length}`);
+  pub(`σ basis: ${windows.map((wk) => `${wk} ${basisOf(wk)}`).join('; ')}; pools with an hourly market path ${mapped.filter((p) => p.mktPathH).length} of ${mapped.length}`);
+  // the hourly market prices (DefiLlama period=1h, lib/history.mjs hourlyHistory) per chain, counts and categories only: asked =
+  // due this pass, cached = held and not due; refused = refused alone; unknown = left out of an answer; unanswered = a failed
+  // call's (or a refused part's past the split cap), asked again when next due
+  const hLine = (h) => `${h.due} tokens asked, ${h.read} answered, ${h.refused} refused${h.refused ? ` (${h.why || 'error'})` : ''}, ${h.absent} unknown to DefiLlama, ${h.failed} unanswered${h.failed && h.lastError ? ` (${h.lastError})` : ''}, ${h.skipped} left for later, ${h.cached} cached; ${h.calls} calls, ${h.splits} splits`;
+  pub(`hourly prices: ${ctxs.map((X) => `${X.CH.id} ${X.hourly ? hLine(X.hourly) : 'unread'}`).join('; ')}`);
   // day prices (lib/windows.mjs DAYPX): per window, the pools whose fees all stood at their own days' market prices, and the
   // tokens' USD paths (counts only)
   const tokP = ctxs.flatMap((X) => [...(X.usdPaths?.values() || [])]);

@@ -162,8 +162,12 @@ globalThis.fetch = async (url, init = {}) => {
     const now = Math.floor(Date.now() / 1000), q = new URL(u).searchParams;
     if (q.get('period') === '1h') { // the market's hourly prices (lib/history.mjs hourlyHistory): a gentle made-up swing per token
       const start = Number(q.get('start')), span = Number(q.get('span'));
+      // DefiLlama's own limit (scripts/diag.mjs hourly, 20 Dec 2026): coins × points at most 500 a call
+      if (keys.length * span > 500) { const body = JSON.stringify({ message: `Requested ${keys.length * span} data points exceeds the maximum of 500` }); return { ok: false, status: 400, text: async () => body, json: async () => JSON.parse(body) }; }
       const hourly = (k) => { const a = k.split(':')[1], j = Object.keys(USD).indexOf(a); return Array.from({ length: span }, (_, i) => start + i * 3600 + 60).filter((t) => t <= now).map((t) => ({ timestamp: t, price: (USD[a] ?? 1) * Math.exp(0.004 * Math.sin(t / 9000 + j)) })); };
-      return { ok: true, status: 200, json: async () => ({ coins: Object.fromEntries(keys.map((k) => [k, { prices: hourly(k) }])) }) };
+      // FAKE_LLAMA_HOURLY_UNKNOWN=<address>: that coin left out of every answer, as DefiLlama does with a coin it doesn't know
+      const left = process.env.FAKE_LLAMA_HOURLY_UNKNOWN ? `ethereum:${process.env.FAKE_LLAMA_HOURLY_UNKNOWN}` : null;
+      return { ok: true, status: 200, json: async () => ({ coins: Object.fromEntries(keys.filter((k) => k !== left).map((k) => [k, { prices: hourly(k) }])) }) };
     }
     const coins = Object.fromEntries(keys.map((k, j) => [k, { prices: Array.from({ length: 31 }, (_, i) => ({ timestamp: now - (30 - i) * 86400, price: (USD[k.split(':')[1]] ?? 1) * Math.exp((i % 2 ? 1 : -1) * 0.01 * (j + 1)) })) }]));
     return { ok: true, status: 200, json: async () => ({ coins }) };

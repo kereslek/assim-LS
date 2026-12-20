@@ -13,7 +13,8 @@ name: diag
 # sealed data here, read-only, and prints the scanner's figures for a few named PUBLIC pools next to an independent rebuild from
 # chain logs; pool: a ';'-separated list of "PAIR FEE CHAIN VERSION", else the script's own list; public market data only).
 # hourly: DefiLlama's chart at period=1h (scripts/diag.mjs hourly): the request shapes on well-known tokens (URLs, statuses, the
-# error text), the coins × points limit, and the scanner's own token set from the market-data cache as counts only.
+# error text), the coins × points limit, and the reader on the scanner's own due tokens (the loop's market-data cache, restored
+# read only, and the pool-list runs') as counts only.
 # aggfee: the pool check fees-vs-aggregator taken apart (scripts/aggfee.mjs: opens the sealed data here, read-only): for the
 # named PUBLIC pools (pool: as apr) our 24 h fees and volume from the day's swaps, the aggregators' 24 h volume, the implied
 # fee rate, each window's ends, GeckoTerminal's hourly candles over our own hours; and the pass's check counts. Market data only.
@@ -86,6 +87,13 @@ jobs:
           path: out/cache
           key: history-${{ github.run_id }}
           restore-keys: history-
+      - name: The loop's market-data caches, read only (hourly; never saved from here)
+        if: contains(inputs.parts, 'hourly')
+        uses: actions/cache/restore@v4
+        with:
+          path: pinned/out/cache
+          key: loop-cache-${{ github.run_id }}
+          restore-keys: loop-cache-
       - name: Hourly prices (DefiLlama period=1h request shapes; well-known tokens' URLs, the scanner's own tokens as counts only)
         if: contains(inputs.parts, 'hourly')
         # the restored cache is only read here: removed again unless a later part uses it, so this part saves no cache copy

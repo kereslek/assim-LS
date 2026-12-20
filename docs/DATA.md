@@ -270,7 +270,14 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
   sigma: <daily volatility>, sigBasis: "1h"|"1h-pool"|"1d"|null, range: <half-width r, log>, rerangeDays: <n|null>,
        // sigma (from 15 Dec 2026, the APR audit's follow-up): hourly log returns of the MARKET's price first: the two tokens'
        //   hourly USD prices from DefiLlama's chart at period=1h (an aggregator's price; lib/history.mjs hourlyHistory, kept
-       //   in out/cache/history-1h.json, each token read on from its last hour every 2 hours), token1 per token0 at token0's
+       //   in out/cache/history-1h.json, each token read on from its last hour every 2 hours; DefiLlama takes at most 500
+       //   points a call, coins × hours, and refuses more with 400, while a coin it doesn't know is only left out of the
+       //   answer: the probe of 20 Dec 2026, scripts/diag.mjs hourly, after the reader's 8 × 240 calls were refused and a
+       //   pass read 6 of 115 tokens. So (lib/history.mjs planHourly) the reads on from a few hours ago go first, up to 40
+       //   coins a call, and the 31-day first reads last, 2 coins × 250 hours a call, never a point after now, within the
+       //   chain's cap (Ethereum 12 calls, Base 8; the rest next pass); a coin left out or refused alone is asked again 12
+       //   hours on. Public line, counts only: `hourly prices: <chain> N tokens asked, A answered, R refused (category), U
+       //   unknown to DefiLlama, F unanswered, S left for later, C cached; K calls, P splits`), token1 per token0 at token0's
        //   points (lib/history.mjs hourlyPath); each return between two market points at most 3 hours apart, over the
        //   window's whole span (the 30d window its 30 days). Why: a thin, high-fee pool's own price bounces inside the
        //   arbitrage band (± its fee) every hour and comes back; its own hourly returns read that bounce as risk (ETH/LCX v4
