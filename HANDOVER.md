@@ -371,7 +371,8 @@ encryption protects the data.
   scripted `data` publish and `backup-trim`.
 - **Approvals:** irreversible steps (restores that write, deleting runs/logs/tags, history rewrites, schedule or feature
   changes in the live loop, anything that costs money, keys) need the owner's explicit yes. Deploying the page and backups
-  are pre-approved.
+  are pre-approved. Obvious fixes (a blank score, a refused data source, a flaky test, a number that disagrees with its
+  cross-check) are fixed, tested, audited and put live without asking, then reported (owner, 20 Dec 2026).
 - **Test before deploy:** every UI change on a phone width (≤ 430 px, WebKit) and a laptop (1300–1920 px); `live-audit.yml` after deploy. Mockups before code; never show fake data without a "MOCKUP" ribbon.
 - **Usage limits** for the AI operator are in CLAUDE.md ("Standing rules").
 
