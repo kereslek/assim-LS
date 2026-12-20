@@ -22,11 +22,14 @@ name: diag
 # free plan's real limits on Ethereum and Base (latency, eth_getLogs block range and answer size on a busy public pool, archive
 # state 30-730 days back against the public archive nodes, bursts and batches) and the exact-day reader's days filled per pass on
 # public pools, public nodes alone vs the provider first. Counts, statuses, spans and milliseconds only; never a key or URL path.
+# helius: does the HELIUS_KEY secret answer (Helius free plan, Solana; the planned expansion, no scanner code uses it;
+# scripts/probe-helius.mjs): getHealth, getSlot, getVersion and a block time ~30 days back; ok/fail, statuses, milliseconds,
+# the slot and version only; never the key or the URL.
 on:
   workflow_dispatch:
     inputs:
       parts:
-        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, hourly, rpckeys (comma list)'
+        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, hourly, rpckeys, helius (comma list)'
         default: 'probe'
       pool:
         description: 'spikes: the pool to look at, in public market terms'
@@ -85,6 +88,11 @@ jobs:
           ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}
           INFURA_KEY: ${{ secrets.INFURA_KEY }}
         run: node scripts/probe-keyrpc.mjs
+      - name: Helius (Solana RPC, the planned expansion; ok/fail, statuses, milliseconds, slot and version only)
+        if: contains(inputs.parts, 'helius')
+        env:
+          HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+        run: node scripts/probe-helius.mjs
       - name: Price-history sources
         if: contains(inputs.parts, 'probe')
         env:

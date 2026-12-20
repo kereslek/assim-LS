@@ -85,6 +85,11 @@ only into the server's secrets file (step 8).
      `assim-ls server`; permissions **Account · D1 · Edit** and **Account · Workers KV Storage · Edit**; Account resources:
      your account; **Continue to summary → Create Token** → copy. `CF_ACCOUNT_ID` is the same account id as GitHub's (on
      the dashboard's right-hand side, Account ID → copy).
+   - **Infura / Alchemy** (`INFURA_KEY`, `ALCHEMY_KEY`): optional. With a key the provider is the first Ethereum and Base node
+     (`lib/keyrpc.mjs`; each free plan's own budget guard), the public nodes the fallback; without, the public nodes alone.
+     Infura: developer.metamask.io → **API keys → Create new key** → enable **Ethereum Mainnet** and **Base Mainnet** → copy.
+     Alchemy: dashboard.alchemy.com → **Create new app** (Ethereum and Base) → **API key** → copy. A server key of its own
+     keeps the free quota apart from GitHub's (each process counts only its own host's calls).
    - `LOCK_PASSPHRASE`: the same passphrase as always (it opens the sealed data; a different one would refuse to run).
 8. **(you) Fill the secrets** (5 min): `sudoedit /etc/assim-ls/secrets.env`. Fill each line as `NAME=value`, with no quotes
    and no spaces: the values from step 7, plus `ASSIM_GH_TOKEN` = the token from step 6. Save and quit. The file is readable

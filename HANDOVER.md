@@ -105,6 +105,10 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
   changes; `lib/guests.mjs`), then removes the applied files. It also syncs API token hashes to KV (`lib/apiauth.mjs`).
 - **Alarm:** if `LOCK_PASSPHRASE` opens no owner slot, `scripts/alarm.mjs` publishes a readable `status.json` flag and opens one
   GitHub issue; the next good pass clears both.
+- **Keyed RPC providers** (`lib/keyrpc.mjs`, docs/DATA.md "Keyed RPC providers"; 20 Dec 2026; live once a `loop/PIN` names
+  this code): with `ALCHEMY_KEY` or `INFURA_KEY` set, that provider is first among each chain's nodes (Alchemy before Infura),
+  the public nodes the fallback, within each free plan's budget guard (a day's cap, paced, lanes, throughput, 429 back-off, the
+  plan's quota and log range); without a key the lists are the public nodes alone. Public line per provider, counts only.
 - **On a server** (section 4.1, `tools/server/`): the same loop, `scripts/loop.mjs --host server`, run by systemd
   (`assim-loop.service` → `run-loop.sh`). It holds the Worker's lease as `server` and publishes only while it does (fail
   closed); GitHub's loop then stays quiet (standby) and takes over by itself when the lease runs out.
@@ -151,6 +155,7 @@ with `LOCK_PASSPHRASE` re-derives it, and each deploy uploads it again) and `GH_
 |---|---|
 | Ethereum RPC | `1rpc.io`, `rpc.mevblocker.io`, `eth.drpc.org`, `ethereum-rpc.publicnode.com`, `rpc.flashbots.net`, `eth.llamarpc.com` |
 | Base RPC | `mainnet.base.org`, `base.drpc.org`, `base-rpc.publicnode.com` |
+| Keyed RPC (optional, only with their secret) | `eth-mainnet.g.alchemy.com`, `base-mainnet.g.alchemy.com` (`ALCHEMY_KEY`); `mainnet.infura.io`, `base-mainnet.infura.io` (`INFURA_KEY`): first among each chain's nodes, the public nodes the fallback (`lib/keyrpc.mjs`; the key travels only in the request path) |
 | Probes only (BNB, Arbitrum) | `bsc.drpc.org`, `bsc-rpc.publicnode.com`, `bsc-dataseed.bnbchain.org`, `arbitrum.drpc.org`, `arbitrum-one-rpc.publicnode.com`, `arb1.arbitrum.io` |
 | Explorers | `eth.blockscout.com`, `base.blockscout.com`, `api.etherscan.io` (key: contract verification, and from 20 Dec 2026 the exact-day reader's fallback for Ethereum pool-days the log nodes never read within a pass, `getLogs`, at most 3 calls a second, 40 a pass, 3,000 a day) |
 | Prices / market | `api.coingecko.com` (key), `coins.llama.fi` (daily charts; hourly charts for σ from 15 Dec 2026), `api.geckoterminal.com`, `api.dexscreener.com`, `api.exchange.coinbase.com`, `api.coinbase.com`, `api.kraken.com`, `www.okx.com`, `api.kucoin.com`, `api.gateio.ws`, `pro-api.coinmarketcap.com` (optional key) |
@@ -168,6 +173,9 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `COINGECKO_KEY` | GitHub Actions secret | CoinGecko Demo API (10,000 calls/month) | coingecko.com developer dashboard |
 | `ETHERSCAN_KEY` | GitHub Actions secret | Etherscan API (`lib/etherscan.mjs`): contract verification and, from 20 Dec 2026, the exact-day reader's `getLogs` fallback (Ethereum; a free key, about 100k calls a day, the loop uses at most 3,000). Without it the exact days read through the RPC only, as before | etherscan.io → API keys |
 | `CMC_API_KEY` | GitHub Actions secret (optional) | CoinMarketCap slugs for token links | pro.coinmarketcap.com dashboard |
+| `ALCHEMY_KEY` | GitHub Actions secret (optional; not set on 20 Dec 2026) | Alchemy free plan (30M CU a month): first among the Ethereum and Base nodes (`lib/keyrpc.mjs`), within a guard of 450,000 CU a day and 14M a month; the public nodes the fallback. Without it the public nodes alone, as before | alchemy.com dashboard → Apps → the app → API key (re-issue: create a new app or key, update the secret) |
+| `INFURA_KEY` | GitHub Actions secret (optional; added by the owner 20 Dec 2026, Ethereum and Base Mainnet enabled) | Infura / MetaMask Developer free plan (3M credits a day): first among the Ethereum and Base nodes after Alchemy (`lib/keyrpc.mjs`), within a guard of 1,200,000 credits a day; the public nodes the fallback. Without it the public nodes alone, as before | developer.metamask.io (Infura) dashboard → API keys (re-issue: a new key, enable Ethereum and Base Mainnet, update the secret) |
+| `HELIUS_KEY` | GitHub Actions secret (added 20 Dec 2026) | Helius Solana RPC (free plan) for the planned Solana expansion; not used by any code yet | helius.dev dashboard → API Keys |
 | `CF_ACCOUNT_ID` | GitHub Actions secret | Cloudflare account for D1/KV/Worker | Cloudflare dashboard (account home) |
 | `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain; **Cloudflare Pages: Edit** for `mirror.yml`; **Workers R2 Storage: Edit** for `worker.yml` deploy (makes the bucket `assim-ls-live`) (both added 13 Dec 2026) | Cloudflare → My Profile → API Tokens (edit the token, add Account → Cloudflare Pages → Edit and Account → Workers R2 Storage → Edit) |
 | `ASSIM_GH_TOKEN` | GitHub Actions secret (created 13 Dec 2026; a fine-grained token, 1 year) | The Cloudflare watchdog's GitHub token: `worker.yml` deploy copies it into the Worker secret `GH_DISPATCH_TOKEN`. A fine-grained token on this repository only, **Actions: Read and write** (list `loop.yml` runs, dispatch it). Without it the cron records `no token` | GitHub → Settings → Developer settings → Fine-grained tokens; then repo Settings → Secrets → Actions; then run `worker.yml` deploy |
@@ -175,7 +183,7 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (used by `offsite.yml` since 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
 | `ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` | Owner's vault, `/etc/vault/secrets.env` | **Read-only** access for the vault's nightly pull and for restores | Cloudflare → R2 → Manage R2 API tokens (Object Read only, this bucket) |
 | `GITHUB_TOKEN` | Automatic per job | Dispatch, push to `data`/`backup`/`inbox`, issues | Automatic |
-| Server: `LOCK_PASSPHRASE`, `COINGECKO_KEY`, `ETHERSCAN_KEY`, `CMC_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN` | The server's `/etc/assim-ls/secrets.env` (root:assim, 0640; `tools/server/secrets.env.example` lists the names) | The same values as the GitHub secrets of the same names, for the loop on the server | As above |
+| Server: `LOCK_PASSPHRASE`, `COINGECKO_KEY`, `ETHERSCAN_KEY`, `CMC_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `ALCHEMY_KEY`, `INFURA_KEY` (both optional) | The server's `/etc/assim-ls/secrets.env` (root:assim, 0640; `tools/server/secrets.env.example` lists the names) | The same values as the GitHub secrets of the same names, for the loop on the server | As above |
 | Server: `ASSIM_GH_TOKEN` | The server's `/etc/assim-ls/secrets.env` | A fine-grained token on this repository only: **Contents read and write** (push `data`, remove applied `inbox/` files), **Actions read and write** (start `backup.yml` every 2 h). Not the GitHub secret of the same name the Worker's watchdog uses (Actions only) | GitHub → Settings → Developer settings → Fine-grained tokens |
 
 - **The lock** (`lock/lock.json`, public): salt, iteration count (600k), a sealed check string. Key = PBKDF2-SHA256(passphrase,
@@ -394,7 +402,7 @@ encryption protects the data.
 | CoinGecko quota | Demo key 10,000 calls/month; when out, fallbacks serve until the 1st |
 | Vault nightly growth | Each night adds a dated folder (about the size of the code bundle, ~330 MB, so ~10 GB a month) to `/vault/staging/assim-ls/`; the job never deletes; pruning old nights is the owner's manual job |
 | Backup branch size | ~1.3 GB of folders (Nov 2026), trimmed monthly |
-| Leak check coverage | `leak.yml` passes only `COINGECKO_KEY` and `ETHERSCAN_KEY` besides the passphrase; `CMC_API_KEY`, `CF_*` and R2 keys are not scanned for |
+| Leak check coverage | `leak.yml` passes `COINGECKO_KEY`, `ETHERSCAN_KEY`, `ALCHEMY_KEY`, `INFURA_KEY` and `HELIUS_KEY` besides the passphrase; `CMC_API_KEY`, `CF_*` and R2 keys are not scanned for |
 
 ### Open decisions (all **open** on 12 Dec 2026)
 
@@ -404,5 +412,6 @@ encryption protects the data.
 | Move the watchdog to a Cloudflare scheduled Worker | Would survive GitHub cron gaps; not built |
 | Spike alerts | Proposed design "O + (a)" (mockup on 28 Nov 2026); awaiting the owner's pick; not built |
 | ntfy | Phone alerts via ntfy: awaiting the owner's set-up ("ntfy done"); not wired into the code (no ntfy host in it) |
-| Infura | A second Ethereum RPC key: awaiting the owner's sign-up ("infura done"); not wired into the code (no Infura host or secret in it) |
+| Infura | **Wired 20 Dec 2026** (`lib/keyrpc.mjs`; the owner added the secret `INFURA_KEY` the same day): first among the Ethereum and Base nodes, the public nodes the fallback, within its free plan's guard; Alchemy (`ALCHEMY_KEY`) the same way, first when both are set. Live in the loop once `loop/PIN` names 8b233a0 or later; open: that promotion |
+| Solana expansion | Owner wants it eventually (20 Dec 2026): Raydium CLMM, Orca Whirlpools, Meteora DLMM readers; keyed RPC Helius (free plan) first, public nodes as fallback, reads run in Actions; plan + mockups before building; not built |
 | D1 copy past the read cap | (a) or (b) above, before late May 2027 |

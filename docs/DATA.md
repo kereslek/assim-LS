@@ -69,7 +69,14 @@ Once the data branch holds `keys.json` (the loop's first run on the slot code cr
                                                                 // out: the UTC month CoinGecko's monthly quota ran out (see below):
                                                                 // no CoinGecko call until the 1st, when it clears itself
             defillama: <n>, coinbase: <n>, geckoterminal: <n>,
-            kraken: <n>, okx: <n>, gate: <n>, kucoin: <n> }      // the exchange screen's fallback venues
+            kraken: <n>, okx: <n>, gate: <n>, kucoin: <n> },     // the exchange screen's fallback venues
+    rpcKeys: {                                                 // only with ALCHEMY_KEY / INFURA_KEY (absent without): each keyed RPC
+      alchemy?|infura?: { day: "YYYY-MM-DD", month: "YYYY-MM", // provider's spend this UTC day (lib/keyrpc.mjs; see "Keyed RPC
+        cu: { day, month, head, archive },                     // providers" below), in its own unit (Alchemy CU, Infura credits):
+        cap: { day, month|null },                              // the day's, the month's, and the latest-state and past-state lanes';
+        out: "YYYY-MM-DD"|"YYYY-MM"|null,                      // the period its plan's quota ran out (Infura a day, Alchemy a month);
+        span: { ethereum?|base?: { max: <blocks>, t: <ms> } } } // the plan's eth_getLogs block range, as learned from a refusal
+    }
   },
   stored: ["ethereum", "base"?],  // the chains whose rows the snapshot store keeps: Base's only once the live loop
                                   // runs multi-chain code (a loop of older code reads every stored row's block number
