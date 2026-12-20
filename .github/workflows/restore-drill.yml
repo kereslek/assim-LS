@@ -138,14 +138,24 @@ jobs:
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/d1.mjs restore-check --offline --backup "$RUNNER_TEMP/r2/archive/latest" --lock "$RUNNER_TEMP/r2/archive/latest/lock" --max-age-d 3
+      - name: R2 - open data/latest's market caches' copy (cache/market.json; every file's size and checksum; none yet passes)
+        id: r2cache
+        if: always() && steps.r2.outcome == 'success'
+        working-directory: ${{ steps.r2.outputs.clone }}
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: |
+          if [ ! -f scripts/cachecopy.mjs ]; then echo "market caches' copy: the clone's code predates it"; exit 0; fi
+          node scripts/cachecopy.mjs check --backup "$RUNNER_TEMP/r2/data/latest" --lock lock --optional --max-age-h 50
       - name: R2 restore
         if: always()
         env:
           A: ${{ steps.r2.outcome }}
           B: ${{ steps.r2data.outcome }}
           C: ${{ steps.r2arch.outcome }}
+          D: ${{ steps.r2cache.outcome }}
         run: |
-          if [ "$A" = success ] && [ "$B" = success ] && [ "$C" = success ]; then echo 'r2 restore: PASS'; else echo "r2 restore: FAIL (files and code ${A:-skipped}, data ${B:-skipped}, archive ${C:-skipped})"; exit 1; fi
+          if [ "$A" = success ] && [ "$B" = success ] && [ "$C" = success ] && [ "$D" = success ]; then echo 'r2 restore: PASS'; else echo "r2 restore: FAIL (files and code ${A:-skipped}, data ${B:-skipped}, archive ${C:-skipped}, market caches ${D:-skipped})"; exit 1; fi
       - name: Both drills ran
         if: always()
         env:

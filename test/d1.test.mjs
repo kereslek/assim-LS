@@ -145,8 +145,8 @@ test('migrations: db/schema.sql parses into versions; applied once, then nothing
   assert.deepEqual(await migrate(f.client(), 'db-1', { nowS }), { applied: ms.length, version: ms.at(-1).version, known: ms.length });
   assert.deepEqual(await migrate(f.client(), 'db-1', { nowS }), { applied: 0, version: ms.at(-1).version, known: ms.length });
   const tables = all(f, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((r) => r.name);
-  assert.deepEqual(tables, ['meta', 'pool_day', 'pool_hour', 'pools', 'schema_migrations']);
-  assert.equal(all(f, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('pool_day', 'pool_hour')").length, 0); // no second index: one row written a row
+  assert.deepEqual(tables, ['meta', 'pool_day', 'pool_hour', 'pools', 'raw_day_block', 'raw_exact_day', 'raw_gt_day', 'raw_price_day', 'raw_tvl_day', 'schema_migrations']); // the raw facts: migration 3
+  assert.equal(all(f, "SELECT name FROM sqlite_master WHERE type = 'index' AND (tbl_name IN ('pool_day', 'pool_hour') OR tbl_name LIKE 'raw_%')").length, 0); // no second index: one row written a row
 });
 
 // a day row with the given fields (the rest unread)
@@ -409,7 +409,7 @@ test('the d1 job: check, setup (created, then already there), import, verify (PA
   assert.ok(out.includes('check: token works: yes') && out.includes('check: database assim-ls-archive exists: no'));
   assert.equal(await job('setup'), 0);
   assert.equal(await job('setup'), 0);
-  assert.ok(out.includes('setup: database assim-ls-archive: created') && out.includes('setup: database assim-ls-archive: already there') && out.includes('setup: tables present: 5 of 5'));
+  assert.ok(out.includes('setup: database assim-ls-archive: created') && out.includes('setup: database assim-ls-archive: already there') && out.includes('setup: tables present: 10 of 10'));
   assert.equal(await job('import', { load }), 0);
   assert.equal(one(f, 'SELECT COUNT(*) n FROM pool_day').n, 16);
   assert.equal(await job('import', { load }), 0); // idempotent

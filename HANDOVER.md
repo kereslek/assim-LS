@@ -5,7 +5,7 @@ restore it from backups alone, for example if the GitHub account were locked wit
 public) and is also copied off-site with every backup. It holds **no secrets and no personal data**: secrets are named,
 never shown. Where something is not recorded in the repo, it says **unknown — ask the owner**.
 
-Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
+Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026; the raw scraped facts in D1 and the market caches' sealed copy 20 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
 services, secret names, how to restore, or the rules (CLAUDE.md, "Handover file").
 
 ## 1. What it is, status, date
@@ -21,8 +21,8 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | Scanner on a server (primary) | **Kit built, not deployed** (13 Dec 2026): `tools/server/` runs the same loop as a systemd service on an Oracle Cloud Always Free VM (Ampere A1, Ubuntu 24.04), holding the Worker's lease; GitHub's loop becomes the standby. Waits for the owner to create the VM (`tools/server/README.md`) and for a `loop/PIN` with server mode |
 | Dashboard | Live on GitHub Pages, page build `v0.8.9` (`site/app/index.html`: v0.8.8 reads GitHub and the Worker's `/live/` copy at once; v0.8.9 the "Should I LP here?" what-if card); candidate `v0.9.0` in `tools/candidate/index.html` (one price orientation per pair, decided on the page from the data it already reads; every pool chip a toggle, one pool alone re-fitted; nothing new published), not deployed |
 | Cloudflare Pages mirror | **Live** (13 Dec 2026, first run 49166610098): `mirror.yml` deploys the same site to the Pages project `assim-ls` (`assim-ls.pages.dev`) after every Pages deploy; needs "Cloudflare Pages: Edit" on `CF_API_TOKEN` (section 3) |
-| D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth` |
-| Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy |
+| D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth`. From 20 Dec 2026 the same database also keeps the raw scraped facts (migration 3: exact days, TVL readings, candles, token prices, day blocks; docs/DATA.md "D1 raw"), filled by `d1.yml` `raw-backfill`; the loop writes them and restores lost caches from them once `loop/PIN` names this code |
+| Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy; from 20 Dec 2026 every copy also seals the loop's market caches (`cache/market.json`: R2 gets it with `data/latest`, the branch weekly) |
 | Off-site copies | Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026): the full copy daily, and the sealed data refreshed after every later backup, so data in R2 is at most about 2 h old (none 00:30–03:30 UTC); pulled nightly into the owner's vault, so data there is under about 24 h old |
 | Unit tests | 650 (649 passing, 1 skipped by design) on 13 Dec 2026 (`node --test test/*.test.mjs`, Node 22, about 2–3 min) |
 
@@ -45,7 +45,7 @@ Playwright is installed only inside the browser-test jobs.
 | tags `backup-pre-trim-YYYYMMDD` | The backup branch before each monthly trim (newest 2 kept) | `backup-trim.yml` |
 | tags `data-pre-restore-*` | The data branch before a restore (only after a restore) | `restore.yml` |
 | Actions artifacts `backup-<stamp>` | Every ~2-hourly sealed copy, 2 days | `backup.yml` |
-| Actions caches `loop-cache-*`, `history-*` | `out/cache`: public market-data caches (prices, CoinGecko universe, API counts, v3 creation events) | `loop.yml`, `pools.yml` |
+| Actions caches `loop-cache-*`, `history-*` | `out/cache`: public market-data caches (prices, CoinGecko universe, API counts, v3 creation events). Evicted after 7 days unused: the slow facts are also in D1 (raw tables), and the loop's are sealed into every backup (`<stamp>/cache/market.json`, `scripts/cachecopy.mjs`) | `loop.yml`, `pools.yml` |
 
 There is **no `gh-pages` branch**: Pages is deployed from an Actions artifact. Never open data files (see section 7).
 
@@ -57,9 +57,9 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 |---|---|---|
 | `loop.yml` | dispatch (`mode` rehearsal/live, `by` manual/self/watchdog/cf-watchdog); cron `23 */6 * * *` (fallback start) | The always-on scanner: passes every 6 min for ~5 h 20 min, then dispatches its successor. With the lease code pinned: stands down (green, no publish, no successor) while the server holds the Worker's lease (section 2.3) |
 | `watchdog.yml` | cron `7-59/20 * * * *`; dispatch (dry run by default) | Starts `loop` when no loop run is queued/running and `live.json` on `data` is > 20 min old; with the lease code pinned it peeks the Worker's lease first and does nothing while the server holds it |
-| `backup.yml` | dispatched by the loop at start and every 2 h; cron `17 */2 * * *`; dispatch | Sealed copy → artifact; day's first → `backup` branch; weekly sealed D1 copy |
+| `backup.yml` | dispatched by the loop at start and every 2 h; cron `17 */2 * * *`; dispatch | Sealed copy → artifact; day's first → `backup` branch; weekly sealed D1 copy; the loop's market caches (GitHub's actions cache, read-only) sealed into every copy as `cache/market.json` (on the branch weekly, `cache-due`) |
 | `backup-trim.yml` | cron `47 3 1 * *`; dispatch (dry run) | Monthly fold of the `backup` branch history (tag first) |
-| `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Then restores from R2 alone (every object against MANIFEST.json, the bundle cloned and verified, the data and D1 copies opened) and prints `r2 restore: PASS/FAIL` |
+| `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Then restores from R2 alone (every object against MANIFEST.json, the bundle cloned and verified, the data, market caches and D1 copies opened) and prints `r2 restore: PASS/FAIL` |
 | `restore.yml` | dispatch only (`stamp`, `confirm`, `dry_run`) | Replaces the `data` branch from one backup; real run needs `RESTORE <stamp>` |
 | `offsite.yml` | after every successful backup, about every 2 h (`workflow_run` for backups started by hand or cron; `backup.yml` dispatches it itself for the loop's backups, since GitHub fires no `workflow_run` for a run its job token started); cron fallbacks 00:23 and 03:41 UTC; dispatch (`mode` run/probe, `force`); no run starts 00:30–03:30 UTC (the vault's pull) | `scripts/offsite.mjs`: the day's first run uploads the code bundle (+ a weekly one on Sundays, 4 kept), the newest sealed data copy, a fresh sealed D1 copy (with its keys.json and lock), this file and a manifest to R2; later runs that day replace only `data/latest/` with a newer backup and rewrite the manifest (each checked: read back, sizes, SHA-256); rclone is the pinned official release (v1.68.2), since Ubuntu's 1.60 package cannot upload to R2 (501 NotImplemented) |
 | `pages.yml` | push to `site/**` or itself; dispatch | Builds and deploys the dashboard to GitHub Pages |
@@ -70,7 +70,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `pools.yml` | push to `scripts/pools.mjs`, `scripts/scan.mjs`, itself; dispatch | One full scan outside the loop (pool list + scan + publish) |
 | `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits; `rpckeys`: the keyed RPC providers' measured limits and the exact-day reader before/after; `helius`: does `HELIUS_KEY` answer) |
 | `backtest.yml` | cron `41 4 * * *`; dispatch | Seals `backtest.json` (simulated LP positions on the top pools) |
-| `d1.yml` | dispatch (`mode`: check, setup, import, verify, audit, fix, restore-check, restore) | D1 archive jobs |
+| `d1.yml` | dispatch (`mode`: check, setup, import, verify, audit, fix, restore-check, restore, raw-backfill) | D1 archive jobs; `raw-backfill`: the raw scraped facts from the data branch's `snapshots.json` and the loop's actions cache into D1 (idempotent, within 30,000 rows a day, resumable) |
 | `worker.yml` | dispatch (`mode`: deploy, test, sync, cleanup) | Deploys/tests the Worker `assim-ls-api`; `deploy` also makes the D1 `lease` row and the R2 bucket `assim-ls-live`, uploads the Worker secrets `LIVE_WRITE_KEY` (derived in the job from `LOCK_PASSPHRASE`) and `GH_DISPATCH_TOKEN` (from `ASSIM_GH_TOKEN`), and sets the watchdog cron after counting the account's cron triggers against the free plan |
 | `test.yml` | push to `lib/`, `test/`, `scripts/`, `worker/`, `db/`; dispatch | Unit tests |
 | `lock.yml` | push to lock code; dispatch | Lock rehearsal with a dummy passphrase; yes/no that the real lock opens |
@@ -109,6 +109,11 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
   this code): with `ALCHEMY_KEY` or `INFURA_KEY` set, that provider is first among each chain's nodes (Alchemy before Infura),
   the public nodes the fallback, within each free plan's budget guard (a day's cap, paced, lanes, throughput, 429 back-off, the
   plan's quota and log range); without a key the lists are the public nodes alone. Public line per provider, counts only.
+- **Raw facts in D1** (`lib/d1raw.mjs`, docs/DATA.md "D1 raw"; 20 Dec 2026; live once a `loop/PIN` names this code): a cache
+  entry missing at a pass's start (sx exact days, tv TVL readings, gt candles, day blocks, hourly prices) is filled from D1
+  before the network is asked; at its end the pass writes what it added, and once a UTC day from 02:00 sweeps the rest in
+  (30,000 rows written and 1,000,000 read a day at most, never past 68,000 on the account's day). Public line `d1 raw: …`,
+  counts only; never fails the pass.
 - **On a server** (section 4.1, `tools/server/`): the same loop, `scripts/loop.mjs --host server`, run by systemd
   (`assim-loop.service` → `run-loop.sh`). It holds the Worker's lease as `server` and publishes only while it does (fail
   closed); GitHub's loop then stays quiet (standby) and takes over by itself when the lease runs out.
@@ -136,7 +141,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 
 | Resource | Kind | Role |
 |---|---|---|
-| `assim-ls-archive` | D1 database (free plan) | Permanent history: `pools`, `pool_day`, `pool_hour`, `meta`, `schema_migrations` (`db/schema.sql`). Market data only. Also the one-row `lease` table (who runs the scanner; the watchdog's last run): coordination state made by `worker.yml` deploy or the Worker, not a migration, left out of the D1 copy |
+| `assim-ls-archive` | D1 database (free plan) | Permanent history: `pools`, `pool_day`, `pool_hour`, `meta`, `schema_migrations`, and the raw scraped facts `raw_exact_day`, `raw_tvl_day`, `raw_gt_day`, `raw_price_day`, `raw_day_block` (migration 3, `lib/d1raw.mjs`) (`db/schema.sql`). Market data only. Also the one-row `lease` table (who runs the scanner; the watchdog's last run): coordination state made by `worker.yml` deploy or the Worker, not a migration, left out of the D1 copy |
 | `assim-ls-api` | Worker on the account's `workers.dev` subdomain | Read-only API over D1: `/v1/meta`, `/v1/days`, `/v1/hours`, `/v1/find`; bearer tokens. Also the primary lease (`POST /lease`) and the live mirror (`PUT/DELETE /live/<name>` signed with `LIVE_WRITE_KEY`, `GET /live/<name>` and `/live/index.json` open), and the watchdog cron `*/10 * * * *`. CORS only for `https://kereslek.github.io` and `https://assim-ls.pages.dev` |
 | `assim-ls-live` | R2 bucket (made by `worker.yml` deploy) | The live mirror: the `data` branch's sealed files (and `keys.json`, `lock.json`, `status.json`), newest copy wins, at most 25 MB a file |
 | `assim-ls-auth` | KV namespace | SHA-256 hashes of API tokens with role and end; its id recorded in D1 `meta` |
@@ -212,7 +217,8 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 | Page deploy | copy `tools/candidate/index.html` → `site/app/index.html`, commit, push (triggers `pages.yml`), or `gh api -X POST repos/$R/actions/workflows/pages.yml/dispatches -f ref=$B`; then dispatch `live-audit.yml` |
 | Worker deploy / test | `worker.yml` with `inputs[mode]=deploy`, then `test`, then `sync`. Locally: `CF_ACCOUNT_ID=… CF_API_TOKEN=… LOCK_PASSPHRASE=… [GH_DISPATCH_TOKEN=…] node scripts/worker.mjs deploy` (deploy fails, saying what is missing, until the lease, the mirror and the cron are all ready) |
 | Pages mirror | runs by itself after each `pages` deploy; by hand `gh api -X POST repos/$R/actions/workflows/mirror.yml/dispatches -f ref=$B`; audit it with `live-audit.yml` `-f 'inputs[host]=cloudflare'`. Locally: `node scripts/mirror.mjs build <dir>`, then `npx wrangler@4.40.0 pages deploy <dir> --project-name assim-ls --branch main` |
-| D1 jobs | `d1.yml` with `inputs[mode]=check|setup|import|verify|audit|fix|restore-check|restore`. Locally: `node scripts/d1.mjs <mode>` (needs `CF_*`; `LOCK_PASSPHRASE` for import/verify/audit/fix/backup/restore) |
+| D1 jobs | `d1.yml` with `inputs[mode]=check|setup|import|verify|audit|fix|restore-check|restore|raw-backfill`. Locally: `node scripts/d1.mjs <mode>` (needs `CF_*`; `LOCK_PASSPHRASE` for import/verify/audit/fix/backup/restore/raw-backfill; `raw-backfill --cache <out/cache>` after `publish-data.mjs --restore`) |
+| Market caches onto a new host | `LOCK_PASSPHRASE=… node scripts/cachecopy.mjs open --backup <dated backup folder, e.g. R2's data/latest> --lock lock --to out/cache` (`check` first; docs/RESTORE.md "The market caches"); the exact days, TVL readings, candles and hourly prices come back from D1 by themselves in the first pass |
 | Backup now | `gh api -X POST repos/$R/actions/workflows/backup.yml/dispatches -f ref=$B` (also makes a D1 copy) |
 | Restore drill | `restore-drill.yml` dispatch |
 | Seal a request | `node scripts/seal-input.mjs --inbox --in request.json` → commit the new `inbox/<random>.json` |
@@ -270,7 +276,7 @@ pause, update, rebuild) are in **`tools/server/README.md`**; this section is the
 ## 5. Restore, in order
 
 You need: the backups, the **lock passphrase** (or recovery key), new copies of the API keys, and a Cloudflare account.
-Restore in this order: **verify → code → data → D1 → secrets → Worker → page → loop.**
+Restore in this order: **verify → code → data → D1 → secrets → Worker → page → market caches → loop.**
 
 ### 5a. From the owner's vault (Kali machine)
 
@@ -311,7 +317,7 @@ adds about the size of the code bundle (~330 MB). Pruning old nights is the owne
    - `node scripts/d1.mjs restore --backup <folder> --db assim-ls-archive` (dry run; prints the exact confirmation text);
    - `node scripts/d1.mjs restore --backup <folder> --db assim-ls-archive --apply --confirm "RESTORE D1 <stamp> INTO assim-ls-archive"`.
    The free plan writes ~100,000 rows/day per account; a restore uses up to 68,000 a day, so ~275,000 rows take **about 5
-   days**: rerun after 00:00 UTC each day until it says `complete`. Then `node scripts/d1.mjs import` (newest days from
+   days** (the raw tables add about 1,400 rows a day and their backfill on top): rerun after 00:00 UTC each day until it says `complete`. Then `node scripts/d1.mjs import` (newest days from
    `history.json`) and `node scripts/d1.mjs restore-check --backup <folder>` and `verify`.
 6. **Secrets.** Re-create every row of section 3 on the new host (new API keys from each provider; `LOCK_PASSPHRASE` from the
    owner). **Check:** `secrets.yml` prints yes for each; `lock.yml` says the real lock and the sealed config open.
@@ -323,7 +329,10 @@ adds about the size of the code bundle (~330 MB). Pruning old nights is the owne
 8. **Page.** Enable Pages with source "GitHub Actions" (or a static host, 4.1 step 8); dispatch `pages.yml` (its success starts
    `mirror.yml`, the Cloudflare Pages copy; needs "Cloudflare Pages: Edit" on `CF_API_TOKEN`).
    **Check:** the page unlocks with the passphrase and shows the restored data's times; `live-audit.yml` and `site-check.yml` pass.
-9. **Loop.** Enable `loop` and `watchdog`; dispatch `loop` live (section 4), or start the systemd service. **The server:**
+9. **Market caches** (optional, saves hours of slow reads): `node scripts/cachecopy.mjs open --backup <folder> --lock lock --to out/cache`
+   from the newest backup folder's `cache/market.json` (docs/RESTORE.md "The market caches"); the exact days, TVL readings,
+   candles and hourly prices come back from D1 in the first pass by themselves.
+10. **Loop.** Enable `loop` and `watchdog`; dispatch `loop` live (section 4), or start the systemd service. **The server:**
    nothing on it needs restoring (the data lives on `data`, `/live`, D1 and the backups); a lost or reclaimed VM is rebuilt
    with `tools/server/README.md` from step 3, with the same secrets.
    **Check:** within ~10 min a new pass appears (`live.json` time moves), `backup.yml` runs, and `restore-drill.yml` passes.
@@ -362,7 +371,7 @@ No contents are ever written here or in any public log. Kinds of personal data a
 | API token hashes | KV `assim-ls-auth` | SHA-256 hashes with role and end; no names, no tokens |
 | Logs of passes | `log.json` on `data` | Sealed (`lib/quietlogs.mjs`); public Actions logs show pass/fail, counts, dates, category words |
 | Market data (pools, fees, history) | `live.json`, `history.json`, `backtest.json`, `snapshots.json`, D1 | Sealed on `data` (market key; guests can read); D1 holds market data only and never writes `leakSensitive` pools |
-| Backups | `backup` branch, artifacts, D1 copies, R2, vault | The same sealed files unchanged; the D1 copy sealed under the owner slot |
+| Backups | `backup` branch, artifacts, D1 copies, R2, vault | The same sealed files unchanged; the D1 copy and the market caches' copy sealed under the owner slot |
 
 Guards: `leak.yml` (weekly scan of all branches, history and logs for private strings), `prune.yml` (runs older than 7 days
 deleted), low-profile site (blank root, unguessable folder, `noindex`, `no-referrer`). Obscurity is only an extra layer; the
@@ -397,7 +406,7 @@ encryption protects the data.
 | Oracle idle reclaim | Oracle may reclaim an Always Free VM idle for 7 days (95th-percentile CPU, network and, on Ampere, memory all under 20%); the lease then runs out and GitHub's standby takes over; rebuild with `tools/server/README.md` |
 | Pool-list rebuild time | Was 35–55 min and was killed by the 50-min pass limit (4–7 Dec 2026). Since 12 Dec 2026: 90 min for list passes, and the v3 creation events are cached in `out/cache` (`lib/evcache.mjs`) and read within a 25-min cap (about 12 min warm). Losing the cache (a new host, an expired Actions cache) means one slow read again |
 | D1 backup read cap | A copy is refused above 1,500,000 rows read; the archive grows ~7,500 rows/day, so the cap is reached **around late May 2027**. Owner to pick: (a) monthly carry-forward copies, or (b) D1 paid plan |
-| D1 storage | Free plan 500 MB per database: hours fill it in ~2.5 years |
+| D1 storage | Free plan 500 MB per database: hours fill it in ~2.5 years; with the raw facts (about 70 MB a year) in ~2 years |
 | D1 restore speed | Free plan writes 100,000 rows/day: a full restore takes ~5 days |
 | CoinGecko quota | Demo key 10,000 calls/month; when out, fallbacks serve until the 1st |
 | Vault nightly growth | Each night adds a dated folder (about the size of the code bundle, ~330 MB, so ~10 GB a month) to `/vault/staging/assim-ls/`; the job never deletes; pruning old nights is the owner's manual job |

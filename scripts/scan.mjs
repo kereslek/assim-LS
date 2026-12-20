@@ -58,6 +58,7 @@ import { lensCexLed } from '../lib/lenses.mjs';
 import { makeBudget, capRpc, capGetJson, UNLIMITED } from '../lib/budget.mjs';
 import { makeLinksCache, resolveLinks } from '../lib/links.mjs';
 import { d1Pass } from '../lib/d1.mjs';
+import { makeRawSession } from '../lib/d1raw.mjs';
 import { readWatchList, watchSets, isWatched, choosePools, watchLine, WATCH_WORDS_SHARE } from '../lib/watch.mjs';
 
 const FLOOR = 300_000, V4_PREFILTER = 100_000, GROUP = 40;
@@ -141,6 +142,12 @@ const tsCall = { target: MULTICALL3, data: encodeCall('getCurrentBlockTimestamp(
 const hcache = makeHistoryCache('out/cache/history.json');
 // the market's hourly prices for σ (lib/history.mjs hourlyHistory; lib/windows.mjs SIGMA), every chain's tokens in one file
 const hhcache = makeHourlyCache('out/cache/history-1h.json');
+// The raw scraped facts in D1 (lib/d1raw.mjs, docs/DATA.md "D1 raw: the scraped facts"): a cache entry missing at the pass's start
+// (an empty actions cache, a new server, snapshots.json lost) is filled from D1 before the network is asked, and what the pass adds
+// is written at its end. Only with the lock and the Cloudflare secrets (else every call is "skipped", nothing asked); never fails
+// the pass; counts only in the public log. rawBase: what the caches held before this pass read anything (its deltas are the rest).
+const raw = makeRawSession({ env: SEALED ? process.env : {}, exclude: config.leakSensitive || [], memoryFile: 'out/cache/d1raw.json' });
+const rawBase = raw.skipped ? null : raw.base({ hourly: hhcache.entries(), daily: hcache.entries() });
 // Every market-data call is counted by source (lib/apicount.mjs) and CoinGecko's stay within the daily budget: the
 // pool list's calls come through the cache file, earlier loop jobs' through the last live.json (health.apis).
 const apis = makeApiCounter({ file: 'out/cache/apis.json' });
@@ -436,6 +443,11 @@ async function scanChain(CH, list) {
   // DefiLlama's 500 points (coins × hours) a call, the incremental reads first, many coins a call (20 Dec 2026: the reader
   // before was refused on nearly every call). A coin it doesn't answer is asked again when next due; one it answered without
   // or refused alone, 12 hours on. Each pool's path: token1 per token0 at token0's hourly points (lib/history.mjs hourlyPath).
+  // a token with no hourly entry (an empty cache, a new server): its days from D1 first (lib/d1raw.mjs), then read on from there
+  if (!raw.skipped) {
+    const back = await tm('d1 raw restore', () => raw.restoreHourly(hhcache, histKeys));
+    if (back.size) { const e = hhcache.entries(); raw.base({ hourly: Object.fromEntries([...back].map((k) => [k, e[k]])) }, rawBase); }
+  }
   const hDue = histKeys.filter((k) => hhcache.due(k));
   const hh = await tm('hourly history', () => hourlyHistory(getJson, hDue, { from: new Map(hDue.map((k) => [k, hhcache.last(k)])), budget: cap('hourly') }));
   const hSkipped = new Set(hh.skipped), hNo = new Set([...hh.absent, ...hh.refused]);
@@ -623,6 +635,16 @@ async function writeOutputs() {
   let rebuilt = false;
   let gtCache = new Map(), sxCache = emptyCache(), tvCache = emptyTv();
   if (store) { try { const o = store.get('snapshots.json'); if (o && (o.fix ?? 0) >= SNAP_FIX) snaps = parseStore(o); else if (o) rebuilt = true; gtCache = unpackGt(o?.gt); sxCache = unpackSx(o?.sx); tvCache = unpackTv(o?.tv); } catch { snapsOk = false; } }
+  // the raw facts in D1 (lib/d1raw.mjs): a pool of this pass the candles, the TVL readings or the exact days hold nothing of (and a
+  // chain with no day blocks) is filled from D1 first, before any of them is read; the exact reader notes each new day's swaps and
+  // source (sxCache.n) for D1. Then what the caches hold is the base the pass's own additions are measured against.
+  const rawPools = mapped.map((p) => ({ id: p.id, chain: p.chain, t0: p.t0, t1: p.t1 }));
+  let rawRestored = 0;
+  if (store && snapsOk && !raw.skipped) {
+    sxCache.n = new Map();
+    try { rawRestored = (await timed('d1 raw restore', () => raw.restoreSnap({ sx: sxCache, tv: tvCache, gt: gtCache, pools: rawPools }))).rows; } catch { rawRestored = 0; }
+    raw.base({ sx: sxCache, tv: tvCache, gt: gtCache, pools: rawPools }, rawBase);
+  }
   // Which chains' new rows are kept. A loop pinned to code from before Base reads every stored row's block
   // number into ONE block clock for its Ethereum backfill, so Base rows must not reach the shared store while
   // such a loop may still run: Ethereum's rows always are; another chain's only when this pass runs as the
@@ -828,7 +850,7 @@ async function writeOutputs() {
     }
   }
   const gt = await gtRun;
-  const changed = snapsOk && (rebuilt || sig(snapsKeep) !== before || (gt && gt.full + gt.fresh + gt.missed > 0));
+  const changed = snapsOk && (rebuilt || rawRestored > 0 || sig(snapsKeep) !== before || (gt && gt.full + gt.fresh + gt.missed > 0));
 
   // contract-verified: both tokens' source (Etherscan v2 for the chain, Blockscout where Etherscan doesn't
   // answer; cached a week; no answer: unread)
@@ -1400,4 +1422,13 @@ async function writeOutputs() {
     try { d1 = await timed('d1', () => d1Pass({ history: histPools, live: out, gt: gtCache, now: passT, exclude: config.leakSensitive || [] })); } catch { d1 = { line: 'd1: error internal' }; }
     pub(d1.line);
   } else pub('d1: idle (history.json unchanged this pass)');
+  // the raw facts (lib/d1raw.mjs): what this pass added to the caches, then once a UTC day from 02:00 the sweep of the rest; one
+  // public line of counts (rows written by table, rows restored, the day's budget). Never fails the pass.
+  if (raw.skipped) pub('d1 raw: skipped');
+  else if (!store || !snapsOk) pub('d1 raw: idle (the stored snapshots did not open)');
+  else {
+    let rl = null;
+    try { rl = await timed('d1 raw', () => raw.pass({ src: { sx: sxCache, tv: tvCache, gt: gtCache, hourly: hhcache.entries(), daily: hcache.entries(), pools: rawPools }, since: rawBase, at: passT })); } catch { rl = { line: 'd1 raw: error internal' }; }
+    pub(rl.line);
+  }
 }

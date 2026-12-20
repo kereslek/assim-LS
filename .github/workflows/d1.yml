@@ -14,15 +14,19 @@ name: d1
 #           revised since, missing, differ, and the checksum of the rows the same)
 #   restore the same copy into `db`: only the rows it lacks (never overwrites), within the day's write budget, resumable; a dry
 #           run when `confirm` is empty; writes only when it is exactly "RESTORE D1 <stamp> INTO <db>". Only on the owner's yes
+#   raw-backfill  the raw scraped facts (lib/d1raw.mjs, migration 3: run setup first) into D1: the sealed snapshots.json's exact
+#           days, TVL readings, candles and day blocks (the data branch, opened here only) and the price histories of the loop's
+#           out/cache (GitHub's actions cache, read-only): only what D1 lacks or holds at a lower rank, within the day's raw write
+#           budget (30,000 rows); idempotent and resumable (run it again; the next UTC day for the budget); then D1's rows per table
 # Only resources named assim-ls* are ever created, read or changed. The secrets reach the step through env only; the
 # public log shows yes/no, counts, dates and category words: never the account, the token, a pool or an amount.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'check, setup, import, verify, audit, fix, restore-check or restore'
+        description: 'check, setup, import, verify, audit, fix, restore-check, restore or raw-backfill'
         type: choice
-        options: [check, setup, import, verify, audit, fix, restore-check, restore]
+        options: [check, setup, import, verify, audit, fix, restore-check, restore, raw-backfill]
         default: check
       sample:
         description: 'verify: how many random pool-days to cross-check (up to 2000)'
@@ -51,13 +55,20 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: D1 tests first (the SQL rules on SQLite, planted faults; the archive's copy)
-        run: node --test test/d1.test.mjs test/d1backup.test.mjs
+      - name: D1 tests first (the SQL rules on SQLite, planted faults; the archive's copy; the raw facts)
+        run: node --test test/d1.test.mjs test/d1backup.test.mjs test/d1raw.test.mjs
       - name: Restore the sealed data (import and verify only; opened inside this job, never printed)
-        if: inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix'
+        if: inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix' || inputs.mode == 'raw-backfill'
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/publish-data.mjs --restore
+      - name: The loop's market-data caches (raw-backfill; out/cache from GitHub's actions cache, read-only)
+        if: inputs.mode == 'raw-backfill'
+        uses: actions/cache/restore@v4
+        with:
+          path: pinned/out/cache
+          key: loop-cache-${{ github.run_id }}
+          restore-keys: loop-cache-
       - name: The hourly copy of the stamp asked for (restore-check, restore)
         id: hourly
         if: (inputs.mode == 'restore-check' || inputs.mode == 'restore') && inputs.stamp != ''
@@ -109,12 +120,13 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          LOCK_PASSPHRASE: ${{ (inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix' || inputs.mode == 'restore-check' || inputs.mode == 'restore') && secrets.LOCK_PASSPHRASE || '' }}
+          LOCK_PASSPHRASE: ${{ (inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix' || inputs.mode == 'restore-check' || inputs.mode == 'restore' || inputs.mode == 'raw-backfill') && secrets.LOCK_PASSPHRASE || '' }}
         run: |
           set +x
           if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ]; then echo "d1 $MODE: secrets present: no"; exit 1; fi
           case "$MODE" in
             restore-check) node scripts/d1.mjs restore-check --backup "$DIR" --db "$DB" ;;
+            raw-backfill) node scripts/d1.mjs raw-backfill --cache pinned/out/cache ;;
             restore)
               if [ -n "$CONFIRM" ]; then node scripts/d1.mjs restore --backup "$DIR" --db "$DB" --apply --confirm "$CONFIRM"
               else node scripts/d1.mjs restore --backup "$DIR" --db "$DB"; fi ;;

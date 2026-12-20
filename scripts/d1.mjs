@@ -9,6 +9,11 @@
 //                                days it refused a figure on: a pool price off market, the counters far above the volume); read-only
 //   node scripts/d1.mjs fix      the same, nulling those fields (figure, source, rank) within the day's write budget; run
 //                                only on the owner's yes, after a pass of the gated scanner rewrote history.json
+//   node scripts/d1.mjs raw-backfill [--cache <the loop's out/cache>]
+//                                the raw scraped facts (lib/d1raw.mjs, migration 3) the restored snapshots.json (sx, tv, gt, the
+//                                day blocks) and the cache folder's price histories hold, into D1: every step of the raw sweep,
+//                                only what D1 lacks or holds at a lower rank, within the day's raw write budget (30,000 rows);
+//                                idempotent and resumable (run it again; the next UTC day for the budget). Then D1's rows per table
 // The archive's sealed copy (lib/d1backup.mjs, docs/RESTORE.md "The D1 archive"):
 //   node scripts/d1.mjs backup --out <staged backup folder> [--lock lock]
 //                                every table (schema and rows) read in key order within the read cap, sealed with the lock
@@ -29,6 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines } from '../lib/d1.mjs';
+import { RAW, RAW_TABLES, KINDS, makeRawSession } from '../lib/d1raw.mjs';
 import { BACKUP, D1_DIR, D1_FILE, checkArchive, compareLive, exportArchive, openArchive, restoreArchive, sealArchive } from '../lib/d1backup.mjs';
 import { isEnvelope, passphraseFrom, readLock } from '../lib/lock.mjs';
 import { openVault, readKeysFile, ringOf } from '../lib/keyring.mjs';
@@ -50,6 +56,28 @@ async function market() {
   let gt = null;
   try { gt = unpackGt(store.get('snapshots.json')?.gt); } catch { gt = null; } // the candle cache: how each day was valued
   return { history: h.pools, live: l?.pools || [], exclude: loadConfig({ keys }).config.leakSensitive || [], gt, t: h.t };
+}
+
+// The raw facts' sources for the backfill: the restored snapshots.json's caches (sx, tv, gt), live.json's pools (chain and tokens:
+// a pool not among them is left for a pass that knows it), the sealed config's leak-sensitive strings, and the cache folder's
+// price histories (the loop's out/cache, restored from GitHub's actions cache by d1.yml). Opened inside Actions only.
+async function rawSources({ cacheDir = null, now = Date.now() } = {}) {
+  const { openLock } = await import('../lib/lock.mjs');
+  const { openStore } = await import('../lib/store.mjs');
+  const { loadConfig } = await import('../lib/config.mjs');
+  const { unpackGt } = await import('../lib/feehist.mjs');
+  const { unpackSx } = await import('../lib/exactfees.mjs');
+  const { unpackTv } = await import('../lib/tvlhist.mjs');
+  const { makeHistoryCache, makeHourlyCache } = await import('../lib/history.mjs');
+  const { keys } = openLock();
+  const store = openStore({ keys });
+  const o = store.get('snapshots.json'), l = store.get('live.json');
+  if (!o) throw new D1Error('nosnapshots');
+  const has = (f) => !!cacheDir && fs.existsSync(path.join(cacheDir, f));
+  const daily = has('history.json') ? makeHistoryCache(path.join(cacheDir, 'history.json'), { now }).entries() : {};
+  const hourly = has('history-1h.json') ? makeHourlyCache(path.join(cacheDir, 'history-1h.json'), { now }).entries() : {};
+  const pools = (l?.pools || []).map((p) => ({ id: p.id, chain: p.chain, t0: p.t0?.addr ?? null, t1: p.t1?.addr ?? null }));
+  return { sx: unpackSx(o.sx), tv: unpackTv(o.tv), gt: unpackGt(o.gt), daily, hourly, pools, exclude: loadConfig({ keys }).config.leakSensitive || [], cache: { daily: has('history.json'), hourly: has('history-1h.json') } };
 }
 
 async function dbOf(c, say) {
@@ -207,9 +235,10 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     else { db = await c.createDb(DB_NAME); say(`database ${DB_NAME}: created`); }
     const m = await migrate(c, db);
     say(`schema: ${m.applied} migration${m.applied === 1 ? '' : 's'} applied now, version ${m.version} of ${m.known} known`);
-    const t = (await c.raw(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('pools', 'pool_day', 'pool_hour', 'meta', 'schema_migrations')")).rows.length;
-    say(`tables present: ${t} of 5`);
-    return t === 5 ? 0 : 1;
+    const want = ['pools', 'pool_day', 'pool_hour', 'meta', 'schema_migrations', ...KINDS.map((k) => RAW_TABLES[k].name)];
+    const t = (await c.raw(db, `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${want.map((n) => `'${n}'`).join(', ')})`)).rows.length;
+    say(`tables present: ${t} of ${want.length}`);
+    return t === want.length ? 0 : 1;
   }
   if (mode === 'import') {
     const db = await dbOf(c, say);
@@ -255,6 +284,26 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     say(ok ? 'PASS' : 'FAIL');
     return ok ? 0 : 1;
   }
+  if (mode === 'raw-backfill') {
+    const db = await dbOf(c, say);
+    if (!db) return 1;
+    const v = Number((await c.raw(db, 'SELECT MAX(version) FROM schema_migrations')).rows[0]?.[0]) || 0;
+    if (v < 3) { say(`schema version ${v}: the raw tables come with migration 3; run d1 setup first; nothing written`); return 1; }
+    const m = await (args.loadRaw || rawSources)({ cacheDir: args.cache ?? null, now });
+    const session = makeRawSession({ env, ...(fetchImpl ? { fetchImpl } : {}), exclude: m.exclude, now, clock, budget: { pass: Infinity, readPass: RAW.readDaily } });
+    const rows = session.rowsOf(m);
+    say(`the caches: ${KINDS.map((k) => `${fmt(rows[k].length)} ${k === 'exact' ? 'exact days' : k === 'tvl' ? 'tvl readings' : k === 'gt' ? 'gt days' : k === 'price' ? 'price days' : 'day blocks'}`).join(', ')}; `
+      + `${fmt(session.stats().unknown)} pool entries left out (not in live.json's pools); price histories in the cache folder: daily ${m.cache?.daily ? 'yes' : 'no'}, hourly ${m.cache?.hourly ? 'yes' : 'no'}`);
+    const t0 = clock();
+    const r = await session.pass({ src: m, sweep: true, deadline: t0 + 25 * 60e3 });
+    say(`sent ${KINDS.map((k) => `${fmt(r.sent[k])} ${k}`).join(', ')} (rows D1 lacked or held at a lower rank); written ${KINDS.map((k) => `${fmt(r.written[k])} ${k}`).join(', ')}`);
+    say(`rows read ${fmt(r.read)}; today ${fmt(r.today?.written ?? 0)} of the ${fmt(RAW.daily)} raw rows a day written, ${fmt(r.today?.read ?? 0)} of ${fmt(RAW.readDaily)} read; ${Math.round((clock() - t0) / 1000)} s, ${fmt(r.calls)} calls`);
+    if (r.error) { say(`error ${r.error}`); return 1; }
+    say(r.sweep?.done ? 'complete: every step of the sweep done' : `stopped by the ${r.cut || 'time'} cap after ${fmt(r.sweep?.next ?? 0)} of ${fmt(r.sweep?.steps ?? 0)} steps: run raw-backfill again${r.cut === 'budget' ? ' after 00:00 UTC (the day\'s raw write budget)' : ''}, it resumes`);
+    const counts = (await c.raw(db, `SELECT ${KINDS.map((k) => `(SELECT COUNT(*) FROM ${RAW_TABLES[k].name})`).join(', ')}`)).rows[0] || [];
+    say(`D1 holds: ${KINDS.map((k, i) => `${RAW_TABLES[k].name} ${fmt(Number(counts[i]) || 0)}`).join(', ')} rows`);
+    return 0;
+  }
   if (mode === 'audit' || mode === 'fix') {
     const db = await dbOf(c, say);
     if (!db) return 1;
@@ -266,14 +315,14 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     for (const l of sanityLines(r, { write })) say(l);
     return write && r.cut ? 1 : 0;
   }
-  say('mode is check, setup, import, verify, audit, fix, backup, restore-check or restore: no');
+  say('mode is check, setup, import, verify, audit, fix, raw-backfill, backup, restore-check or restore: no');
   return 1;
 }
 
-// --out, --backup, --lock, --db, --confirm take a value; --offline and --apply are flags; --max-age-d a number of days
+// --out, --backup, --lock, --db, --confirm, --cache take a value; --offline and --apply are flags; --max-age-d a number of days
 export function parseArgs(argv) {
   const a = {}, val = (k) => { const i = argv.indexOf(k); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined; };
-  for (const [k, f] of [['--out', 'out'], ['--backup', 'backup'], ['--lock', 'lock'], ['--db', 'db'], ['--confirm', 'confirm']]) if (val(k) !== undefined) a[f] = val(k);
+  for (const [k, f] of [['--out', 'out'], ['--backup', 'backup'], ['--lock', 'lock'], ['--db', 'db'], ['--confirm', 'confirm'], ['--cache', 'cache']]) if (val(k) !== undefined) a[f] = val(k);
   if (val('--max-age-d') !== undefined) a.maxAgeD = Number(val('--max-age-d'));
   a.offline = argv.includes('--offline');
   a.apply = argv.includes('--apply');

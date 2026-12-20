@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { LIMITS, makeClient, migrate } from '../lib/d1.mjs';
+import { LIMITS, SCHEMA_FILE, makeClient, migrate, parseMigrations } from '../lib/d1.mjs';
 import {
   BACKUP, D1_DIR, D1_FILE, TABLES, checkArchive, compareLive, estimateRows, exportArchive, keyLit, openArchive, pageSql, restoreArchive,
   rowsOf, sealArchive, valLit,
@@ -119,7 +119,7 @@ test('export → seal → unseal: every table\'s rows are the database\'s, in ke
     total += y.n;
   }
   assert.equal(archive.tables.find((t) => t.name === 'pool_hour').n, 180);
-  assert.equal(archive.schemaVersion, 2);
+  assert.equal(archive.schemaVersion, parseMigrations(fs.readFileSync(SCHEMA_FILE, 'utf8')).at(-1).version); // the newest migration (3: the raw tables, empty here)
   assert.ok(archive.schema.some((s) => s[0] === 'table' && s[1] === 'pool_day' && /WITHOUT ROWID/.test(s[3])), 'the schema is in the copy');
   assert.ok(stats.estimate >= total, 'the estimate is an upper bound');
   // each row read once: the pages read exactly the rows (plus the estimate's and the schema's few)
@@ -270,7 +270,7 @@ test('restore-check against D1: rows new or revised since pass; a missing, chang
   r = await check();
   assert.equal(r.code, 1);
   assert.match(line(r, 'pool_hour'), /missing from live 1,.*counts match .*: no.*: FAIL$/);
-  assert.equal(r.lines.at(-1), 'restore check: 4 of 5 tables pass; FAIL');
+  assert.equal(r.lines.at(-1), `restore check: ${TABLES.length - 1} of ${TABLES.length} tables pass; FAIL`);
   ex('DELETE FROM pool_hour WHERE pool_key = 1 AND hour > ?', Math.floor(NOW / HOUR));
   // planted: a value changed with no revision counted (the archive's rule never does that)
   const f2 = await filled(), s2 = stagedFolder();
@@ -330,7 +330,8 @@ test('restore: a dry run writes nothing; writing needs the exact confirmation; o
   // a statement goes only when it fits what is left: the days (54 rows) fit in 60, the hours (90) wait for the next run
   const one = await restoreArchive(g.client(), DBID, archive, { apply: true, budget: 60, now: NOW, page: 11 });
   assert.equal(one.cut, 'budget');
-  assert.deepEqual(one.tables.map((t) => [t.name, t.missing, t.written]), [['pools', 0, 0], ['pool_day', 54, 54], ['pool_hour', 90, 0], ['meta', 0, 0], ['schema_migrations', 0, 0]]);
+  assert.deepEqual(one.tables.filter((t) => !t.name.startsWith('raw_')).map((t) => [t.name, t.missing, t.written]), [['pools', 0, 0], ['pool_day', 54, 54], ['pool_hour', 90, 0], ['meta', 0, 0], ['schema_migrations', 0, 0]]);
+  assert.ok(one.tables.filter((t) => t.name.startsWith('raw_')).every((t) => t.missing === 0 && t.written === 0)); // the raw tables, empty in this copy
   const two = await restoreArchive(g.client(), DBID, archive, { apply: true, now: NOW });
   assert.equal(two.cut, null);
   for (const t of TABLES.filter((x) => x.name !== 'meta')) assert.deepEqual(tableRows(g, t), rowsOf(archive.tables.find((z) => z.name === t.name)), t.name);
@@ -338,8 +339,9 @@ test('restore: a dry run writes nothing; writing needs the exact confirmation; o
   // planted: a pool the database holds under another key refuses the whole restore; a newer schema too
   g.main.exec("UPDATE pools SET pool_key = 99 WHERE pool_key = 6; DELETE FROM pool_hour WHERE pool_key = 1 AND hour % 3 = 0");
   await assert.rejects(restoreArchive(g.client(), DBID, archive, { apply: true, now: NOW }), /refusing: 1 pool\(s\) have another pool_key/);
-  g.main.exec('INSERT INTO schema_migrations (version, applied_at) VALUES (3, 1)');
-  await assert.rejects(restoreArchive(g.client(), DBID, archive, { apply: true, now: NOW }), /schema version \(3\) is not the copy's \(2\)/);
+  const v = archive.schemaVersion; // a newer schema than the copy's
+  g.main.exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (${v + 1}, 1)`);
+  await assert.rejects(restoreArchive(g.client(), DBID, archive, { apply: true, now: NOW }), new RegExp(`schema version \\(${v + 1}\\) is not the copy's \\(${v}\\)`));
   assert.ok(uuid);
 });
 

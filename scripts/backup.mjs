@@ -9,9 +9,10 @@
 //   node scripts/backup.mjs make --data <data branch checkout> --lock <repo lock dir> --out <dir>
 //        --stamp YYYY-MM-DDTHHMMZ [--keep-days 30 | --no-prune]
 //   node scripts/backup.mjs daily --repo <backup branch clone, trees only is enough> --stage <dir holding <stamp>/>
-//        --stamp YYYY-MM-DDTHHMMZ [--remote origin] [--dry-run]
+//        --stamp YYYY-MM-DDTHHMMZ [--remote origin] [--dry-run] [--without cache]
 //   node scripts/backup.mjs rehearse --backups <dir of dated folders> --lock <repo lock dir> [--max-age-h 48]
 //   node scripts/backup.mjs d1-due --repo <backup branch clone, trees only is enough> --stamp YYYY-MM-DDTHHMMZ --by manual|loop|schedule
+//   node scripts/backup.mjs cache-due --repo <the same> --stamp YYYY-MM-DDTHHMMZ --by manual|loop|schedule
 //
 // make: copies the data branch's *.json to <stamp>/ and the repo's lock/*.json to <stamp>/lock/, after
 //   checking that every data file except lock.json and inbox.json is a sealed envelope ("lock":1), that
@@ -29,6 +30,9 @@
 //   after the stamp. It never decrypts: there is no passphrase here (the restore drill, scripts/restore.mjs, does).
 // d1-due: is the D1 archive's sealed copy due in this run (d1Due; scripts/d1.mjs backup makes it, in its own step,
 //   the one that holds the passphrase). Reads the backup branch's trees only.
+// cache-due: does the market caches' sealed copy (cache/market.json, scripts/cachecopy.mjs; in every hourly copy, so in R2's
+//   data/latest) go on the backup branch with this day's first copy: weekly, by the same rule as the D1 copy (cacheDue). When it
+//   does not, daily takes the folder --without cache (the branch keeps a week's copy, not every day's).
 // Public output: dates, counts and pass/fail only (never a file's content, and no file names).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,6 +41,7 @@ import { pathToFileURL } from 'node:url';
 import { isEnvelope, isLockFile } from '../lib/lock.mjs';
 import { KEYS_FILE, STATUS_FILE, isKeysFile, isStatusFile } from '../lib/keyring.mjs';
 import { D1_DIR, D1_FILE } from '../lib/d1backup.mjs';
+export const CACHE_DIR = 'cache', CACHE_FILE = 'market.json'; // scripts/cachecopy.mjs (its copy in a dated folder)
 
 export const STAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})(\d{2})Z$/;
 export const DAY = 86400e3;
@@ -177,10 +182,11 @@ export const lsTree = (git, tree) => (git(['ls-tree', tree]) || '').split('\n').
 });
 export const mkTree = (git, entries) => git(['mktree'], entries.map((e) => `${e.mode} ${e.type} ${e.sha}\t${e.name}`).join('\n') + (entries.length ? '\n' : ''));
 
-// A folder on disk as git objects (files and sub-folders only); returns its tree id.
-export function folderTree(git, dir) {
+// A folder on disk as git objects (files and sub-folders only); returns its tree id. without: top-level sub-folders left out.
+export function folderTree(git, dir, without = []) {
   const entries = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (e.isDirectory() && without.includes(e.name)) continue;
     const p = path.resolve(dir, e.name);
     if (e.isDirectory()) entries.push({ mode: '040000', type: 'tree', sha: folderTree(git, p), name: e.name });
     else if (e.isFile()) entries.push({ mode: '100644', type: 'blob', sha: git(['hash-object', '-w', p]), name: e.name });
@@ -190,7 +196,7 @@ export function folderTree(git, dir) {
 
 // The new commit on `tip` that adds the staged <stamp>/ folder and drops what planRetention lets go, or
 // { skip } when the tip already holds a folder of that UTC day. Checked before it is returned.
-export function buildDaily({ git, tip, stageDir, stamp, policy = RETENTION }) {
+export function buildDaily({ git, tip, stageDir, stamp, policy = RETENTION, without = [] }) {
   const now = stampTime(stamp);
   if (now == null) throw new Error('bad stamp: YYYY-MM-DDTHHMMZ');
   const src = path.join(stageDir, stamp);
@@ -202,7 +208,7 @@ export function buildDaily({ git, tip, stageDir, stamp, policy = RETENTION }) {
   if (today.length) return { skip: "the day's first copy is there already", first: today[0] };
   const plan = planRetention([...stamps, stamp], now, policy);
   const keep = new Set(plan.keep);
-  const folder = folderTree(git, src);
+  const folder = folderTree(git, src, without);
   const entries = top.filter((e) => stampTime(e.name) == null || keep.has(e.name));
   entries.push({ mode: '040000', type: 'tree', sha: folder, name: stamp });
   const tree = mkTree(git, entries);
@@ -223,7 +229,7 @@ const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0
 
 // Fetch the branch's tip (trees only where the clone is partial), build, push; again from the new tip if a
 // push came first. Never a force push, never another ref.
-export function pushDaily({ repo, remote = 'origin', stageDir, stamp, policy = RETENTION, dryRun = false, tries = 3, waitMs = 5000, say = console.log }) {
+export function pushDaily({ repo, remote = 'origin', stageDir, stamp, policy = RETENTION, dryRun = false, tries = 3, waitMs = 5000, say = console.log, without = [] }) {
   const git = gitIn(repo);
   let partial = false;
   try { partial = git(['config', `remote.${remote}.promisor`]) === 'true'; } catch { partial = false; }
@@ -232,7 +238,7 @@ export function pushDaily({ repo, remote = 'origin', stageDir, stamp, policy = R
     if (!line) throw new Error('missing branch: the backup branch is not on the remote');
     git(['fetch', '-q', '--no-tags', '--depth=1', ...(partial ? ['--filter=blob:none'] : []), remote, `+${BACKUP_BRANCH}:refs/lps/backup-tip`]);
     const tip = git(['rev-parse', '--verify', 'refs/lps/backup-tip^{commit}']);
-    const b = buildDaily({ git, tip, stageDir, stamp, policy });
+    const b = buildDaily({ git, tip, stageDir, stamp, policy, without });
     if (b.skip) {
       say(`daily copy on the backup branch: not needed (${b.skip}${b.first ? `: ${b.first}` : ''})`);
       return { added: false, skip: b.skip };
@@ -272,11 +278,13 @@ export function d1Due({ stamps, hasCopy, stamp, by, every = D1_EVERY }) {
   if (held.length) return { due: false, why: `this ${span} has an archive copy on the backup branch: ${held.at(-1)}` };
   return { due: true, why: `the day's first copy, and this ${span} has no archive copy on the backup branch yet` };
 }
-export function d1DueOnBranch({ repo, stamp, by, every = D1_EVERY }) {
+export function d1DueOnBranch({ repo, stamp, by, every = D1_EVERY, file = `${D1_DIR}/${D1_FILE}` }) {
   const git = gitIn(repo);
   const stamps = lsTree(git, 'HEAD^{tree}').filter((e) => e.type === 'tree' && stampTime(e.name) != null).map((e) => e.name);
-  return d1Due({ stamps, stamp, by, every, hasCopy: (s) => !!git(['ls-tree', 'HEAD', '--', `${s}/${D1_DIR}/${D1_FILE}`]) });
+  return d1Due({ stamps, stamp, by, every, hasCopy: (s) => !!git(['ls-tree', 'HEAD', '--', `${s}/${file}`]) });
 }
+// The market caches' copy on the branch: the D1 copy's rule (weekly; a run started by hand) for cache/market.json.
+export const cacheDueOnBranch = ({ repo, stamp, by }) => d1DueOnBranch({ repo, stamp, by, file: `${CACHE_DIR}/${CACHE_FILE}` });
 
 // ---- the restore rehearsal ---------------------------------------------------------------------------
 // Supports both layouts on the backup branch: data files at the folder's root (current) or under data/
@@ -284,7 +292,7 @@ export function d1DueOnBranch({ repo, stamp, by, every = D1_EVERY }) {
 export function rehearse({ backupsDir, lockDir, now = Date.now(), maxAgeH = 48, say = console.log }) {
   const checks = [];
   const check = (name, ok) => { checks.push({ name, ok: !!ok }); return !!ok; };
-  let envs = [], lockSealed = [], newest = 0, at = null, d1Copy = false;
+  let envs = [], lockSealed = [], newest = 0, at = null, d1Copy = false, cacheCopy = false;
   const stamps = fs.existsSync(backupsDir) ? fs.readdirSync(backupsDir).filter((e) => stampTime(e) != null).sort() : [];
   if (!check('a dated backup folder exists', stamps.length > 0)) return report();
   const stamp = stamps.at(-1), dir = path.join(backupsDir, stamp);
@@ -315,6 +323,12 @@ export function rehearse({ backupsDir, lockDir, now = Date.now(), maxAgeH = 48, 
     d1Copy = true;
     check('the D1 archive copy is a sealed envelope read within 30 min after the backup', isEnvelope(x) && x.t >= at - 60e3 && x.t <= at + 30 * 60e3 && x.t <= now + SKEW);
   }
+  const mc = path.join(dir, CACHE_DIR, CACHE_FILE);
+  if (fs.existsSync(mc)) {
+    const x = parse(fs.readFileSync(mc, 'utf8'));
+    cacheCopy = true;
+    check('the market caches\' copy is a sealed envelope sealed within 30 min after the backup', isEnvelope(x) && x.t >= at - 60e3 && x.t <= at + 30 * 60e3 && x.t <= now + SKEW);
+  }
   newest = envs.reduce((m, [, x]) => (isEnvelope(x) ? Math.max(m, x.t) : m), 0);
   return report();
 
@@ -322,12 +336,12 @@ export function rehearse({ backupsDir, lockDir, now = Date.now(), maxAgeH = 48, 
     const pass = checks.every((c) => c.ok);
     const failed = checks.filter((c) => !c.ok);
     if (stamps.length) {
-      say(`rehearsal: dated folders ${stamps.length} (oldest ${stamps[0]}, newest ${stamps.at(-1)}); newest has ${envs.length} data envelopes, ${lockSealed.length} sealed lock files; a D1 archive copy: ${d1Copy ? 'yes' : 'no'}`);
+      say(`rehearsal: dated folders ${stamps.length} (oldest ${stamps[0]}, newest ${stamps.at(-1)}); newest has ${envs.length} data envelopes, ${lockSealed.length} sealed lock files; a D1 archive copy: ${d1Copy ? 'yes' : 'no'}; a market caches' copy: ${cacheCopy ? 'yes' : 'no'}`);
       if (newest) say(`rehearsal: newest data sealed ${Math.round((at - newest) / 6e3) / 10} min before the backup`);
     }
     for (const c of checks) say(`rehearsal: ${c.name}: ${c.ok ? 'pass' : 'FAIL'}`);
     say(`rehearsal: ${checks.length - failed.length} of ${checks.length} checks pass; restore rehearsal: ${pass ? 'pass' : 'FAIL'}`);
-    return { ok: pass, checks, stamp: stamps.at(-1) ?? null, folders: stamps.length, d1Copy };
+    return { ok: pass, checks, stamp: stamps.at(-1) ?? null, folders: stamps.length, d1Copy, cacheCopy };
   }
 }
 
@@ -341,15 +355,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (argv.includes('--no-prune') && outDir) fs.mkdirSync(outDir, { recursive: true });
       makeBackup({ dataDir: arg('--data'), lockDir: arg('--lock', 'lock'), outDir, stamp: arg('--stamp'), keepDays: Number(arg('--keep-days', 30)), prune: !argv.includes('--no-prune') });
     } else if (argv[0] === 'daily') {
-      pushDaily({ repo: arg('--repo'), remote: arg('--remote', 'origin'), stageDir: arg('--stage'), stamp: arg('--stamp'), dryRun: argv.includes('--dry-run') });
+      pushDaily({ repo: arg('--repo'), remote: arg('--remote', 'origin'), stageDir: arg('--stage'), stamp: arg('--stamp'), dryRun: argv.includes('--dry-run'), without: arg('--without') === CACHE_DIR ? [CACHE_DIR] : [] });
     } else if (argv[0] === 'rehearse') {
       const r = rehearse({ backupsDir: arg('--backups'), lockDir: arg('--lock', 'lock'), maxAgeH: Number(arg('--max-age-h', 48)) });
       process.exitCode = r.ok ? 0 : 1;
     } else if (argv[0] === 'd1-due') {
       const r = d1DueOnBranch({ repo: arg('--repo'), stamp: arg('--stamp'), by: arg('--by', 'schedule') });
       console.log(`d1 copy due: ${r.due ? 'yes' : 'no'} (${r.why})`);
+    } else if (argv[0] === 'cache-due') {
+      const r = cacheDueOnBranch({ repo: arg('--repo'), stamp: arg('--stamp'), by: arg('--by', 'schedule') });
+      console.log(`market caches' copy on the branch due: ${r.due ? 'yes' : 'no'} (${r.why.replace('an archive copy', 'a market caches\' copy')})`);
     } else {
-      throw new Error('bad command: make, daily, rehearse or d1-due');
+      throw new Error('bad command: make, daily, rehearse, d1-due or cache-due');
     }
   } catch (e) {
     const m = String(e?.message || '');

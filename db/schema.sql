@@ -65,3 +65,89 @@ CREATE TABLE IF NOT EXISTS meta (
 -- kept as first written, and replaced only by the same source valued at the day's close. NULL = written before this
 -- migration (treated as 0).
 ALTER TABLE pool_day ADD COLUMN valued INTEGER;
+
+-- migration: 3
+-- The raw scraped facts (docs/DATA.md "D1 raw: the scraped facts"; lib/d1raw.mjs; the owner's "save it into SQL, so we don't
+-- have to re-scrape everything", 20 Dec 2026): what the scanner's slow reads found, kept for good so a lost cache (snapshots.json
+-- sx, tv, gt; out/cache's hourly prices), a new server or a window that rolled off is filled from here before the network is
+-- asked. Public market data only: never an owner field, a watch flag, a wallet, an amount held or a position; a pool or token
+-- that is one of the owner's leak-sensitive strings is never written. Chain-agnostic: chain and pool or token ids are strings
+-- (EVM: lowercase hex; Solana later: base58). Write-once with ranks: a row is inserted once; it changes only to a higher rank
+-- (more of the same reading: every column then takes the new value where it has one, a non-zero figure is never replaced by 0)
+-- or, at the same rank, where a null gains a value; null never replaces a value. rank 0 (nothing read) is never written. Each
+-- change adds 1 to revisions. read_at: unix seconds the fact was read (null: not known, e.g. written from a cache by the
+-- backfill). Only CREATE TABLE IF NOT EXISTS here, so a database whose tables exist already takes it again unharmed.
+-- raw_exact_day: one pool's settled UTC day summed from its own swaps (snapshots.json sx). q = LP fees in token1 raw units
+-- (token0's side at px), px = token1 raw per token0 raw at the day's last block, vq = the day's swap volume (token1 raw), f0 f1
+-- v0 v1 = the split (fees and volume in each token's raw units). rank 1 = q, 2 = q + vq, 3 = q + the split, 4 = all. swaps =
+-- swaps counted; src 'r' log nodes (a keyed provider first when its key is set) | 'x' the explorer (Etherscan).
+CREATE TABLE IF NOT EXISTS raw_exact_day (
+  chain TEXT NOT NULL,
+  pool_id TEXT NOT NULL,
+  day_utc TEXT NOT NULL,
+  q REAL, px REAL, vq REAL, f0 REAL, f1 REAL, v0 REAL, v1 REAL,
+  swaps INTEGER,
+  src TEXT,
+  rank INTEGER NOT NULL,
+  read_at INTEGER,
+  revisions INTEGER NOT NULL DEFAULT 0,
+  written_at INTEGER NOT NULL,
+  PRIMARY KEY (chain, pool_id, day_utc)
+) WITHOUT ROWID;
+-- raw_tvl_day: one pool's TVL reading at a UTC day's end (snapshots.json tv). q = the holdings in token1 raw units (token0's
+-- side at px), px = token1 raw per token0 raw at the reading, src 'r' recorded | 'b' balances at an archive block | 'm' the
+-- liquidity map, b0 b1 = the two balances in raw units (the split). rank 1 = the reading, 2 = with the split.
+CREATE TABLE IF NOT EXISTS raw_tvl_day (
+  chain TEXT NOT NULL,
+  pool_id TEXT NOT NULL,
+  day_utc TEXT NOT NULL,
+  q REAL, px REAL,
+  src TEXT,
+  b0 REAL, b1 REAL,
+  rank INTEGER NOT NULL,
+  read_at INTEGER,
+  revisions INTEGER NOT NULL DEFAULT 0,
+  written_at INTEGER NOT NULL,
+  PRIMARY KEY (chain, pool_id, day_utc)
+) WITHOUT ROWID;
+-- raw_gt_day: GeckoTerminal's day candle of a pool (snapshots.json gt): volume_usd, close_usd (USD per the base token), base =
+-- which of the pool's tokens GeckoTerminal's base is (0 | 1). Settled days only (before the reading's UTC day). rank = how
+-- many of volume and close it holds (1 | 2).
+CREATE TABLE IF NOT EXISTS raw_gt_day (
+  chain TEXT NOT NULL,
+  pool_id TEXT NOT NULL,
+  day_utc TEXT NOT NULL,
+  volume_usd REAL, close_usd REAL,
+  base INTEGER,
+  rank INTEGER NOT NULL,
+  read_at INTEGER,
+  revisions INTEGER NOT NULL DEFAULT 0,
+  written_at INTEGER NOT NULL,
+  PRIMARY KEY (chain, pool_id, day_utc)
+) WITHOUT ROWID;
+-- raw_price_day: one token's market USD prices over one settled UTC day (out/cache history-1h.json and history.json), packed:
+-- pts = JSON [[seconds into the day, USD], …] ascending, n points. chain = the cache key's platform ('ethereum' | 'base'),
+-- token = its address (WETH stands for the native coin, as the cache keys it). res 'h' hourly | 'd' daily points; src 'l'
+-- DefiLlama | 'g' GeckoTerminal | 'c' CoinGecko. rank = n: a day is replaced only by a fuller reading of the same source.
+CREATE TABLE IF NOT EXISTS raw_price_day (
+  chain TEXT NOT NULL,
+  token TEXT NOT NULL,
+  res TEXT NOT NULL,
+  src TEXT NOT NULL,
+  day_utc TEXT NOT NULL,
+  n INTEGER, pts TEXT,
+  rank INTEGER NOT NULL,
+  read_at INTEGER,
+  revisions INTEGER NOT NULL DEFAULT 0,
+  written_at INTEGER NOT NULL,
+  PRIMARY KEY (chain, token, res, src, day_utc)
+) WITHOUT ROWID;
+-- raw_day_block: each chain's UTC day start, the day's first block (snapshots.json sx b): found once from block headers, never
+-- replaced.
+CREATE TABLE IF NOT EXISTS raw_day_block (
+  chain TEXT NOT NULL,
+  day_utc TEXT NOT NULL,
+  block INTEGER NOT NULL,
+  written_at INTEGER NOT NULL,
+  PRIMARY KEY (chain, day_utc)
+) WITHOUT ROWID;

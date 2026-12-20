@@ -13,6 +13,10 @@ name: backup
 # started by hand, scripts/d1.mjs backup reads every table of assim-ls-archive (read-only, within a read cap) and seals it
 # with the lock into <stamp>/d1/archive.json, which then travels with the copy (artifact and branch). That step is the only
 # one with the passphrase and the Cloudflare secrets; a failed archive copy never stops the data copy, and the run ends red.
+# The market caches (docs/RESTORE.md "The market caches"): every run seals the loop's out/cache (public market data: price
+# histories, the universe, creation events…; restored here from GitHub's actions cache, read-only) with the lock into
+# <stamp>/cache/market.json (scripts/cachecopy.mjs), so the hourly artifact and R2's data/latest carry it; the backup branch takes it
+# weekly, like the D1 copy (scripts/backup.mjs cache-due). A cache miss copies nothing; a failed seal ends the run red, never the data copy.
 # Then a structural rehearsal of the copy (no decryption; the weekly restore-drill.yml decrypts).
 # Public log: dates, counts, sizes and pass/fail only.
 on:
@@ -43,8 +47,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Backup tests first (planted faults, e.g. an unsealed file must be refused; the retention's rules; the archive's copy)
-        run: node --test test/backup.test.mjs test/d1backup.test.mjs
+      - name: Backup tests first (planted faults, e.g. an unsealed file must be refused; the retention's rules; the archive's copy; the caches' copy)
+        run: node --test test/backup.test.mjs test/d1backup.test.mjs test/cachecopy.test.mjs
       - name: Check out the data branch (as published)
         uses: actions/checkout@v5
         with:
@@ -85,6 +89,21 @@ jobs:
           echo "$due"
           case "$due" in "d1 copy due: yes"*) ;; *) echo "d1=skip" >> "$GITHUB_OUTPUT"; exit 0 ;; esac
           if node scripts/d1.mjs backup --out "stage/$STAMP" --lock lock; then echo "d1=made" >> "$GITHUB_OUTPUT"; else echo "d1=fail" >> "$GITHUB_OUTPUT"; fi
+      - name: The loop's market-data caches (out/cache, public market data) from GitHub's actions cache, read-only
+        uses: actions/cache/restore@v4
+        with:
+          path: pinned/out/cache
+          key: loop-cache-${{ github.run_id }}
+          restore-keys: loop-cache-
+      - name: The market caches' sealed copy (cache/market.json; counts and sizes only)
+        id: cache
+        env:
+          STAMP: ${{ steps.stage.outputs.stamp }}
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: |
+          set +x
+          if [ ! -d pinned/out/cache ]; then echo "market caches: none in GitHub's actions cache (nothing copied)"; echo "cache=none" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if node scripts/cachecopy.mjs seal --cache pinned/out/cache --out "stage/$STAMP" --lock lock; then echo "cache=made" >> "$GITHUB_OUTPUT"; else echo "cache=fail" >> "$GITHUB_OUTPUT"; fi
       - name: Upload the hourly copy (kept 2 days)
         uses: actions/upload-artifact@v4
         with:
@@ -94,14 +113,28 @@ jobs:
           if-no-files-found: error
       - name: Rehearse the copy (never decrypts; pass/fail and counts only)
         run: node scripts/backup.mjs rehearse --backups stage --lock lock --max-age-h 1
-      - name: The day's first copy on the backup branch (and what the retention lets go)
+      - name: The day's first copy on the backup branch (and what the retention lets go; the caches' copy weekly)
         env:
           STAMP: ${{ steps.stage.outputs.stamp }}
-        run: node scripts/backup.mjs daily --repo backup-branch --stage stage --stamp "$STAMP"
+          BY: ${{ inputs.by || 'schedule' }}
+        run: |
+          set -euo pipefail
+          without=yes
+          if [ -d "stage/$STAMP/cache" ]; then
+            due=$(node scripts/backup.mjs cache-due --repo backup-branch --stamp "$STAMP" --by "$BY" || echo "market caches' copy on the branch due: unread")
+            echo "$due"
+            case "$due" in *"due: yes"*) without= ;; esac
+          fi
+          node scripts/backup.mjs daily --repo backup-branch --stage stage --stamp "$STAMP" ${without:+--without cache}
       - name: The D1 archive's copy, when due, was made
         if: always() && steps.d1.outputs.d1 == 'fail'
         run: |
           echo "d1 copy: FAIL (the data copy is not affected; the next day's first copy tries again, or run backup by hand)"
+          exit 1
+      - name: The market caches' copy was made
+        if: always() && steps.cache.outputs.cache == 'fail'
+        run: |
+          echo "market caches' copy: FAIL (the data copy is not affected; the next backup tries again)"
           exit 1
       - name: Start the off-site copy (R2) for a run the loop started
         # offsite.yml listens for workflow_run, but GitHub suppresses that event when this run was started with the job
