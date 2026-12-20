@@ -24,6 +24,7 @@ import {
 } from '../lib/pools.mjs';
 import { buildUniverse, cachedUniverse, priceTokens } from '../lib/universe.mjs';
 import { makeApiCounter } from '../lib/apicount.mjs';
+import { keyedLines } from '../lib/keyrpc.mjs';
 import { geckoTokenPools, dexScreenerTokenPairs, eachSpaced } from '../lib/aggregators.mjs';
 import { pageLogs, rpcLogs } from '../lib/logs.mjs';
 import { loadCreations, readCreations, saveCreations } from '../lib/evcache.mjs';
@@ -42,7 +43,8 @@ const FLOOR = 300_000;
 const GECKO_SAMPLE = 40;
 // Diagnostic runs can skip the slow parts: POOLS_SKIP=events,gecko,dexscreener (a full run skips nothing).
 const SKIP = new Set(String(process.env.POOLS_SKIP || '').split(',').map((x) => x.trim()).filter(Boolean));
-const RPCS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth', 'https://rpc.mevblocker.io', 'https://rpc.flashbots.net', 'https://eth.blockscout.com/api/eth-rpc'];
+// Ethereum's nodes (lib/chains.mjs): the public nodes, with a keyed provider first when its key is set (lib/keyrpc.mjs)
+const RPCS = CHAINS.ethereum.rpcs;
 
 const lines = [], timing = {};
 const say = (ok, area, msg) => { lines.push({ ok, area, msg }); console.log(`${ok === true ? 'PASS' : ok === false ? 'FAIL' : 'N/A '} ${area}: ${msg}`); };
@@ -59,6 +61,7 @@ function finish(code) {
   console.log('\n' + summary);
   if (apis.outLine()) console.log(apis.outLine());
   console.log(`apis: ${apis.line()}`);
+  for (const l of keyedLines()) console.log(l); // the keyed providers' counts (lib/keyrpc.mjs); none without a key
   console.log(`::notice title=pool list::${lines.map((l) => `${l.ok === true ? '✓' : l.ok === false ? '✗' : '·'} ${l.area}: ${l.msg}`).join(' | ')}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${summary}\n\n| | Area | Result |\n|---|---|---|\n` +

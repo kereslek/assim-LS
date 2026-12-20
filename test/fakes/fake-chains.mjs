@@ -14,6 +14,7 @@
 // backfill must drop those batches).
 // balanceOf(pool) on a pool's tokens answers its made-up balances (× FAKE_BAL, default 1: the TVL history's taint test
 // scales them), and 0 for a pool not deployed yet at that block, as a token contract answers for any empty address.
+// FAULT=keyrpc-echo (with ALCHEMY_KEY / INFURA_KEY set): every fifth request to a keyed provider fails carrying its URL back.
 // FAULT=bal-revert: every balanceOf reverts (the TVL history must stay null, never 0). Requests are counted.
 // DexScreener's pairs endpoint (the aggregator checks' 24 h, read at the scan) answers each v3 pool's day of made-up swaps
 // at the fake USD prices (v4 pools unlisted, as in the pool list). FAULT=agg-mix plants three at once: the pool list's own
@@ -213,8 +214,8 @@ function rpc(chain, q) {
   if (q.method === 'eth_getTransactionByHash') { const t = txOf(chain, q.params[0]); return t ? r(t) : r(null); }
   return { jsonrpc: '2.0', id: q.id, error: { code: -32000, message: 'no' } };
 }
-const json = (j) => ({ ok: true, status: 200, json: async () => j });
-const notFound = { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
+const json = (j) => ({ ok: true, status: 200, json: async () => j, text: async () => JSON.stringify(j) }); // as fetch's Response reads
+const notFound = { ok: false, status: 404, json: async () => ({ error: 'not found' }), text: async () => '{"error":"not found"}' };
 let gtCalls = 0, dsCalls = 0;
 const gtCandles = (p, limit, scale) => {
   const day = Math.floor(NOW / 86400) * 86400, out = [];
@@ -225,6 +226,7 @@ const gtCandles = (p, limit, scale) => {
   }
   return out;
 };
+const keyed = { alchemy: 0, infura: 0 }; // requests to the keyed RPC providers' hosts (FAULT=keyrpc-echo below)
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.includes('api.geckoterminal.com') && u.includes('/ohlcv/')) {
@@ -264,12 +266,25 @@ globalThis.fetch = async (url, init = {}) => {
     return json({ schemaVersion: '1.0.0', pairs });
   }
   if ((init.method || 'GET') !== 'POST') return notFound;
+  // the keyed RPC providers (lib/keyrpc.mjs) answer as any node; FAULT=keyrpc-echo: every fifth request fails in a way that
+  // carries the URL (and the key in its path) back: a network error's cause, an HTTP 500 body, an error answer, a 429
+  const kp = /\.g\.alchemy\.com\//.test(u) ? 'alchemy' : /\.infura\.io\//.test(u) ? 'infura' : null;
+  if (kp) {
+    const i = keyed[kp]++;
+    if (process.env.FAULT === 'keyrpc-echo' && i % 5 === 4) {
+      const k = (i / 5) % 4 | 0;
+      if (k === 0) throw new TypeError('fetch failed', { cause: new Error(`connect ECONNREFUSED ${u}`) });
+      if (k === 1) return new Response(`upstream error at ${u}`, { status: 500 });
+      if (k === 2) return json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: `bad request for ${u}` } });
+      return new Response(`too many requests: ${u}`, { status: 429 });
+    }
+  }
   const chain = /base/.test(u) ? 'base' : 'ethereum';
   if (chain === 'base' && process.env.FAULT === 'base-slow') await new Promise((r) => setTimeout(r, 300));
   const b = JSON.parse(init.body);
   return json(Array.isArray(b) ? b.map((q) => rpc(chain, q)) : rpc(chain, b));
 };
-process.on('exit', () => process.stderr.write(`[fake-chains] RPC requests: ethereum ${calls.ethereum}, base ${calls.base}; GeckoTerminal requests: ${gtCalls}; DexScreener requests: ${dsCalls}; balanceOf calls: ethereum ${balCalls.ethereum}, base ${balCalls.base}\n`)); // past the sealed log's console
+process.on('exit', () => process.stderr.write(`[fake-chains] keyed requests: alchemy ${keyed.alchemy}, infura ${keyed.infura}; RPC requests: ethereum ${calls.ethereum}, base ${calls.base}; GeckoTerminal requests: ${gtCalls}; DexScreener requests: ${dsCalls}; balanceOf calls: ethereum ${balCalls.ethereum}, base ${balCalls.base}\n`)); // past the sealed log's console
 // FAKE_PRICE_PROBE=1 (test/feehist-scan.test.mjs): the price histories asked twice, over a second apart, and no scan:
 // "same" when the world's market does not move with the request's moment (PRICES_AT above)
 if (process.env.FAKE_PRICE_PROBE === '1') {

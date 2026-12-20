@@ -18,11 +18,15 @@ name: diag
 # aggfee: the pool check fees-vs-aggregator taken apart (scripts/aggfee.mjs: opens the sealed data here, read-only): for the
 # named PUBLIC pools (pool: as apr) our 24 h fees and volume from the day's swaps, the aggregators' 24 h volume, the implied
 # fee rate, each window's ends, GeckoTerminal's hourly candles over our own hours; and the pass's check counts. Market data only.
+# rpckeys: the keyed RPC providers whose secret is set (ALCHEMY_KEY, INFURA_KEY; scripts/probe-keyrpc.mjs, lib/keyrpc.mjs): each
+# free plan's real limits on Ethereum and Base (latency, eth_getLogs block range and answer size on a busy public pool, archive
+# state 30-730 days back against the public archive nodes, bursts and batches) and the exact-day reader's days filled per pass on
+# public pools, public nodes alone vs the provider first. Counts, statuses, spans and milliseconds only; never a key or URL path.
 on:
   workflow_dispatch:
     inputs:
       parts:
-        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, hourly (comma list)'
+        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, hourly, rpckeys (comma list)'
         default: 'probe'
       pool:
         description: 'spikes: the pool to look at, in public market terms'
@@ -75,6 +79,12 @@ jobs:
       - name: Tier days (public data only; no lock)
         if: contains(inputs.parts, 'tiers')
         run: node scripts/probe-tiers.mjs
+      - name: Keyed RPC providers (Alchemy, Infura; public market data only, no lock; counts, spans, statuses, milliseconds)
+        if: contains(inputs.parts, 'rpckeys')
+        env:
+          ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}
+        run: node scripts/probe-keyrpc.mjs
       - name: Price-history sources
         if: contains(inputs.parts, 'probe')
         env:
@@ -105,6 +115,8 @@ jobs:
         if: contains(inputs.parts, 'events') || contains(inputs.parts, 'scan')
         env:
           COINGECKO_KEY: ${{ secrets.COINGECKO_KEY }}
+          ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}   # optional: a keyed RPC provider first among the nodes (lib/keyrpc.mjs)
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}     # optional: likewise (after Alchemy when both); without either the public nodes alone
           POOLS_SKIP: ${{ contains(inputs.parts, 'withevents') && 'gecko' || contains(inputs.parts, 'scan') && 'events,gecko' || 'events,gecko,dexscreener' }}
         run: node scripts/pools.mjs || true
       - name: Creation events per provider
@@ -115,6 +127,8 @@ jobs:
         env:
           COINGECKO_KEY: ${{ secrets.COINGECKO_KEY }}
           ETHERSCAN_KEY: ${{ secrets.ETHERSCAN_KEY }}
+          ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}   # optional: a keyed RPC provider first among the nodes (lib/keyrpc.mjs)
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}     # optional: likewise (after Alchemy when both); without either the public nodes alone
           CMC_API_KEY: ${{ secrets.CMC_API_KEY }}   # optional: the token links' CoinMarketCap slugs
         run: node scripts/scan.mjs
       - name: Save the market-data caches

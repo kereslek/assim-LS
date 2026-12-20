@@ -8,11 +8,13 @@ import { makeRpc, mapLimit, getJson } from '../lib/rpc.mjs';
 import { ETHEREUM as C, TOPICS, decodePoolCreated } from '../lib/pools.mjs';
 import { pageLogs } from '../lib/logs.mjs';
 import { makeApiCounter, statusOf } from '../lib/apicount.mjs';
+import { scrubKeys } from '../lib/keyrpc.mjs';
 
 const mode = process.argv[2] || 'probe';
 const out = [];
 const KEY = process.env.COINGECKO_KEY || '';
-const scrub = (x) => (KEY ? String(x).split(KEY).join('[key]') : String(x)); // a key never reaches the log, even if an API echoes it
+// a key never reaches the log, even if an API echoes it (CoinGecko's; Alchemy's and Infura's, and their URLs' paths: lib/keyrpc.mjs)
+const scrub = (x) => scrubKeys(KEY ? String(x).split(KEY).join('[key]') : String(x));
 const say = (area, msg) => { const l = scrub(`${area}: ${msg}`); out.push(l); console.log(l); };
 const clean = (x, n = 50) => String(x ?? '').replace(/0x[0-9a-fA-F]+/g, '0x…').replace(/[^A-Za-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const median = (a) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };

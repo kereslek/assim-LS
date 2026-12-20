@@ -25,6 +25,7 @@ import { dailySigma, ratioByDay, markouts } from '../lib/flow.mjs';
 import { scorePool, recentMoves } from '../lib/score.mjs';
 import { tokenHistory, makeHistoryCache, ratioAt, hourlyHistory, makeHourlyCache, hourlyPath, usdPath } from '../lib/history.mjs';
 import { makeApiCounter } from '../lib/apicount.mjs';
+import { keyedLines, keyedHealth, seedKeyed } from '../lib/keyrpc.mjs';
 import { MULTICALL3 } from '../lib/multicall.mjs';
 import { verifiedSources, makeVerifiedCache, makeExplorerLogs, EXPLORER } from '../lib/etherscan.mjs';
 import { findBalanceKey, sellTest, SELL_ROUTERS } from '../lib/selltest.mjs';
@@ -144,6 +145,9 @@ const hhcache = makeHourlyCache('out/cache/history-1h.json');
 // pool list's calls come through the cache file, earlier loop jobs' through the last live.json (health.apis).
 const apis = makeApiCounter({ file: 'out/cache/apis.json' });
 try { apis.seed(store?.get('live.json')?.health?.apis); } catch { /* the counts start from the file */ }
+// The keyed providers' spend of the day (lib/keyrpc.mjs; only with ALCHEMY_KEY / INFURA_KEY): the pool list's through
+// out/cache/keyrpc-<provider>.json, earlier loop jobs' through the last live.json (health.rpcKeys)
+try { seedKeyed(store?.get('live.json')?.health?.rpcKeys); } catch { /* the counts start from the file */ }
 const getJson = apis.wrap(rawGetJson);
 
 // Every chain whose pool list is here. Ethereum's is required; another chain's list over 2 days old is left out.
@@ -1294,6 +1298,8 @@ async function writeOutputs() {
   apis.save();
   if (apis.outLine()) pub(apis.outLine());
   pub(`apis: ${apis.line()}`);
+  for (const l of keyedLines()) pub(l); // the keyed providers' counts (lib/keyrpc.mjs); none without a key
+  const keyed = keyedHealth();
   const live = {
     v: 1, t: passT, phase: 0, build: `scan-${(process.env.GITHUB_SHA || 'local').slice(0, 7)}`, next: null,
     ticket: config.ticket, stopLoss: config.stopLoss, windows, defaultWindow, gemAt: config.gemAt,
@@ -1307,6 +1313,7 @@ async function writeOutputs() {
       sealedLog: logStats ? (({ lines: l, errors, categories }) => ({ lines: l, errors, categories }))(logStats()) : null,
       cex: { day: cexCache.today, calls: cexCache.calls(), perDay: CEX_BUDGET.perDay },
       apis: apis.health(),
+      ...(keyed ? { rpcKeys: keyed } : {}), // the keyed providers' spend of the day (only with ALCHEMY_KEY / INFURA_KEY; docs/DATA.md)
     },
     stored: [...keepChains], // the chains whose rows the snapshot store keeps (Base only once the live loop runs this code)
     bench: BENCH, pools: out, pairs: pairsAll, market, discovery,

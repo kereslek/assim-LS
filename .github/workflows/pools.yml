@@ -43,6 +43,8 @@ jobs:
       - name: Pool list (public market data only)
         env:
           COINGECKO_KEY: ${{ secrets.COINGECKO_KEY }}
+          ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}   # optional: a keyed RPC provider first among the nodes (lib/keyrpc.mjs)
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}     # optional: likewise (after Alchemy when both); without either the public nodes alone
         run: node scripts/pools.mjs
       - name: Restore the sealed data (snapshots and the last live.json)
         if: always() && hashFiles('out/pools-ethereum.json') != ''
@@ -54,6 +56,8 @@ jobs:
         env:
           COINGECKO_KEY: ${{ secrets.COINGECKO_KEY }}
           ETHERSCAN_KEY: ${{ secrets.ETHERSCAN_KEY }}
+          ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}   # optional: a keyed RPC provider first among the nodes (lib/keyrpc.mjs)
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}     # optional: likewise (after Alchemy when both); without either the public nodes alone
           CMC_API_KEY: ${{ secrets.CMC_API_KEY }}   # optional: the token links' CoinMarketCap slugs
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/scan.mjs

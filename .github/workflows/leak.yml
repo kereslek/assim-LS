@@ -32,5 +32,8 @@ jobs:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
           LEAK_SECRET_COINGECKO_KEY: ${{ secrets.COINGECKO_KEY }}
           LEAK_SECRET_ETHERSCAN_KEY: ${{ secrets.ETHERSCAN_KEY }}
+          LEAK_SECRET_ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}
+          LEAK_SECRET_INFURA_KEY: ${{ secrets.INFURA_KEY }}
+          LEAK_SECRET_HELIUS_KEY: ${{ secrets.HELIUS_KEY }}   # Solana (planned): no code uses it yet
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/leak-check.mjs --logs 400
