@@ -48,11 +48,14 @@ const v = await rpc('getVersion');
 const ver = v.ok && typeof v.result?.['solana-core'] === 'string' ? v.result['solana-core'].replace(/[^0-9A-Za-z.\-]/g, '').slice(0, 20) : null;
 line('getVersion', v, ver ? ` (solana-core ${ver})` : '');
 if (slot != null) {
-  // about 30 days back at ~0.4 s a slot; a skipped slot (no block) is passed for the next, up to 10
-  const back = Math.round((30 * 86400) / 0.4);
-  let r = null, at = slot - back, tries = 0;
-  for (; tries < 10; tries++, at++) { r = await rpc('getBlockTime', [at]); if (r.ok && Number.isInteger(r.result)) break; }
-  const days = r?.ok && Number.isInteger(r.result) ? ((Date.now() / 1000 - r.result) / 86400).toFixed(1) : null;
-  line(`getBlockTime (a slot ${back.toLocaleString('en-US')} back)`, r, days != null ? ` (slot ${at}, its block ${days} days old${tries ? `, ${tries} skipped slots passed` : ''})` : '');
+  // a block's time, a skipped slot (no block) passed for the next, up to 10
+  const timeAt = async (at0) => { let r = null, at = at0, tries = 0; for (; tries < 10; tries++, at++) { r = await rpc('getBlockTime', [at]); if (r.ok && Number.isInteger(r.result)) break; } return { r, at, tries }; };
+  // the slot pace from a block 1,000,000 slots back (else 0.4 s a slot), then a slot about 30 days back
+  const a = await timeAt(slot - 1_000_000), now = Math.floor(Date.now() / 1000);
+  const pace = a.r?.ok && Number.isInteger(a.r.result) && now > a.r.result ? (now - a.r.result) / (slot - a.at) : 0.4;
+  const back = Math.round((30 * 86400) / pace);
+  const b = await timeAt(slot - back);
+  const days = b.r?.ok && Number.isInteger(b.r.result) ? ((Date.now() / 1000 - b.r.result) / 86400).toFixed(1) : null;
+  line(`getBlockTime (a slot ${back.toLocaleString('en-US')} back, at ${pace.toFixed(3)} s a slot)`, b.r ?? { ok: false, status: 0, ms: 0, why: 'not asked' }, days != null ? ` (slot ${b.at}, its block ${days} days old${b.tries ? `, ${b.tries} skipped slots passed` : ''})` : '');
 } else say('getBlockTime: not asked (no slot)');
 finish(0);
