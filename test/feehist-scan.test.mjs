@@ -79,6 +79,16 @@ test('history.json carries a year of daily fees per pool, the candle cache is re
   assert.ok(ex(h3) > ex(hist), `exact days ${ex(hist)} then ${ex(h3)}`);
 });
 
+// The comparison below needs two runs of the world to see the same market: its price histories are the world's, anchored
+// at its own clock, not at the moment each request is made. Anchored at the request (the fake before 20 Dec 2026), a run
+// slowed by CPU load got histories shifted by the delay, and the v4 pool's 30-day σ flipped between its hours and its daily
+// closes (net 2-7% apart): the comparison failed in CI on 20 Dec 2026 and in 5 of 40 local runs under load.
+test('the fake world\'s price histories do not move with the request\'s moment (asked twice, over a second apart: the same)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-feehist-px-'));
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'test', 'fakes', 'fake-chains.mjs')], { cwd: dir, encoding: 'utf8', timeout: 60e3, env: { PATH: process.env.PATH, FAKE_PRICE_PROBE: '1' } });
+  assert.equal(r.stdout.trim(), 'same', r.stdout + r.stderr);
+});
+
 test('absurd estimates (volumes × 1,000,000) leave every window and gem as they were', () => {
   const a = world(), b = world();
   // both worlds start at 12:00 UTC: two runs a minute apart at the wrong moment (one before HH:05, one after) see a
@@ -91,7 +101,10 @@ test('absurd estimates (volumes × 1,000,000) leave every window and gem as they
   const pick = (live) => live.pools.map((p) => [p.id, Object.entries(p.w).map(([k, x]) => [k, x && [x.lpFeesUsd, x.volUsd, x.feeApr, x.net, x.gem.total, x.gem.yield]]), p.daily.map((d) => [d.feesPer1k, d.net])]);
   const close = (x, y) => (typeof x === 'number' && typeof y === 'number' ? Math.abs(x - y) <= 0.01 * Math.max(Math.abs(x), Math.abs(y), 1) : Array.isArray(x) && Array.isArray(y) ? x.length === y.length && x.every((v, i) => close(v, y[i])) : x === y);
   const [pa, pb] = [pick(la), pick(lb)];
-  assert.ok(pa.length === pb.length && pa.length > 4 && close(pa, pb), JSON.stringify(pb).slice(0, 600) + ' vs ' + JSON.stringify(pa).slice(0, 600));
+  // a failure names what differs (pool id / window / field), not the first 600 characters of each side
+  const diffs = [], walk = (x, y, at) => { if (Array.isArray(x) && Array.isArray(y) && x.length === y.length) x.forEach((v, i) => walk(v, y[i], `${at}/${i}`)); else if (!close(x, y)) diffs.push(`${at}: ${JSON.stringify(x)?.slice(0, 80)} vs ${JSON.stringify(y)?.slice(0, 80)}`); };
+  pa.forEach((p, i) => walk(p, pb[i], String(p[0]).slice(0, 10)));
+  assert.ok(pa.length === pb.length && pa.length > 4 && close(pa, pb), `${pa.length} vs ${pb.length} pools; ${diffs.slice(0, 12).join('; ')}`);
   // planted fault: a 30-day window fed the absurd estimates is caught by the same comparison
   const fed = structuredClone(pa); fed[0][1][2][1][0] = (fed[0][1][2][1][0] ?? 0) + 1e6;
   assert.equal(close(fed, pb), false);

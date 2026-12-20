@@ -39,6 +39,13 @@ import { CHAINS, blockAtTime, timeOfBlock } from '../../lib/chains.mjs';
 const W = (v) => BigInt.asUintN(256, BigInt(v)).toString(16).padStart(64, '0');
 const A = (c) => '0x' + c.repeat(40);
 const NOW = Math.floor(Date.now() / 1000);
+// PRICES_AT: the fake market's price histories (CoinGecko's market_chart, DefiLlama's chart) are anchored at the world's own
+// moment (NOW, its clock at start: 12:00:00 UTC with FAKE_NOON), never at the moment a request is made. Anchored at the
+// request, two runs of the same world got histories shifted by however much longer one took to reach that request (CPU
+// load), and a pool whose hourly rows sit at the edge of σ's rules (the market gate's 10% band, 7 days of hourly returns)
+// read its 30-day σ from the hours in one run and the daily closes in the other: test/feehist-scan.test.mjs "absurd
+// estimates ... leave every window and gem as they were" failed in CI on 20 Dec 2026, and in 5 of 40 local runs under CPU
+// load (none of 24 once anchored).
 const FP_PCS = 3300 + 3400 * 65536;
 const ROUTER = { ethereum: '0x111111125421ca6dc452d289314280a0f8842a65', base: '0x6ff5693b99212da76ad316178a184ab56d299b43' };
 const T1 = A('1'), T2 = A('2'), T3 = A('3'), T4 = A('4'), UNI = '0x1f9840a85d5af5bf1d1762f925bdaddc4201f984';
@@ -231,7 +238,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes('api.coingecko.com') && u.includes('/market_chart')) { // hourly for 30 days; UNI is left to the DefiLlama fallback
     const addr = u.split('/contract/')[1].split('/')[0], j = Object.keys(USD).indexOf(addr);
     if (addr === UNI || j < 0) return notFound;
-    const now = Date.now();
+    const now = NOW * 1000; // the world's own moment, never the request's (see PRICES_AT below)
     const prices = Array.from({ length: 721 }, (_, i) => { const t = now - (720 - i) * 3600e3, d = Math.floor((now - t) / 86400e3); return [t, USD[addr] * Math.exp((d % 2 ? 1 : -1) * 0.01 * (j + 1))]; });
     return json({ prices });
   }
@@ -244,7 +251,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (u.includes('coins.llama.fi/chart/')) {
     const keys = decodeURIComponent(u.split('/chart/')[1].split('?')[0]).split(',');
-    const now = Math.floor(Date.now() / 1000);
+    const now = NOW; // the world's own moment, never the request's (see PRICES_AT below)
     const coins = Object.fromEntries(keys.map((k, j) => [k, { prices: Array.from({ length: 31 }, (_, i) => ({ timestamp: now - (30 - i) * 86400, price: (USD[k.split(':')[1]] ?? 1) * Math.exp((i % 2 ? 1 : -1) * 0.01 * (j + 1)) })) }]));
     return json({ coins });
   }
@@ -263,4 +270,14 @@ globalThis.fetch = async (url, init = {}) => {
   return json(Array.isArray(b) ? b.map((q) => rpc(chain, q)) : rpc(chain, b));
 };
 process.on('exit', () => process.stderr.write(`[fake-chains] RPC requests: ethereum ${calls.ethereum}, base ${calls.base}; GeckoTerminal requests: ${gtCalls}; DexScreener requests: ${dsCalls}; balanceOf calls: ethereum ${balCalls.ethereum}, base ${balCalls.base}\n`)); // past the sealed log's console
+// FAKE_PRICE_PROBE=1 (test/feehist-scan.test.mjs): the price histories asked twice, over a second apart, and no scan:
+// "same" when the world's market does not move with the request's moment (PRICES_AT above)
+if (process.env.FAKE_PRICE_PROBE === '1') {
+  const urls = [`https://api.coingecko.com/api/v3/coins/ethereum/contract/${T1}/market_chart?vs_currency=usd&days=30`, `https://coins.llama.fi/chart/ethereum:${T1},coingecko:ethereum?start=${NOW - 31 * 86400}&span=31&period=1d`];
+  const ask = async () => JSON.stringify(await Promise.all(urls.map(async (u) => (await globalThis.fetch(u)).json())));
+  const first = await ask();
+  await new Promise((r) => setTimeout(r, 1100));
+  process.stdout.write((first === (await ask()) ? 'same' : 'moved') + '\n');
+  process.exit(0);
+}
 await import('../../scripts/scan.mjs');
