@@ -68,7 +68,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `live-audit.yml` | after deploys, cron `43 4 * * *`, dispatch (`links`, `host` github/cloudflare) | Unlocks the live page and clicks every control (pass/fail only); `host=cloudflare` audits the Pages mirror |
 | `site-check.yml` | cron `41 6 * * 1`; dispatch | Live site headers and TLS, pass/fail |
 | `pools.yml` | push to `scripts/pools.mjs`, `scripts/scan.mjs`, itself; dispatch | One full scan outside the loop (pool list + scan + publish) |
-| `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits) |
+| `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits; `rpckeys`: the keyed RPC providers' measured limits and the exact-day reader before/after; `helius`: does `HELIUS_KEY` answer) |
 | `backtest.yml` | cron `41 4 * * *`; dispatch | Seals `backtest.json` (simulated LP positions on the top pools) |
 | `d1.yml` | dispatch (`mode`: check, setup, import, verify, audit, fix, restore-check, restore) | D1 archive jobs |
 | `worker.yml` | dispatch (`mode`: deploy, test, sync, cleanup) | Deploys/tests the Worker `assim-ls-api`; `deploy` also makes the D1 `lease` row and the R2 bucket `assim-ls-live`, uploads the Worker secrets `LIVE_WRITE_KEY` (derived in the job from `LOCK_PASSPHRASE`) and `GH_DISPATCH_TOKEN` (from `ASSIM_GH_TOKEN`), and sets the watchdog cron after counting the account's cron triggers against the free plan |
