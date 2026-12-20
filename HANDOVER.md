@@ -24,7 +24,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 | D1 archive + read API | Live: Cloudflare D1 `assim-ls-archive`, Worker `assim-ls-api`, KV `assim-ls-auth`. From 20 Dec 2026 the same database also keeps the raw scraped facts (migration 3: exact days, TVL readings, candles, token prices, day blocks; docs/DATA.md "D1 raw"), filled by `d1.yml` `raw-backfill`; the loop writes them and restores lost caches from them once `loop/PIN` names this code |
 | Backups | Live: sealed copies every ~2 h (artifacts, 2 days), daily/weekly folders on the `backup` branch (1 year), weekly sealed D1 copy; from 20 Dec 2026 every copy also seals the loop's market caches (`cache/market.json`, about 23 MB sealed: in the artifacts, R2's `data/latest` and the vault, never on the branch) |
 | Off-site copies | Cloudflare R2 bucket `assim-ls-backups` (first verified upload 12 Dec 2026): the full copy daily, and the sealed data refreshed after every later backup, so data in R2 is at most about 2 h old (none 00:30–03:30 UTC); pulled nightly into the owner's vault, so data there is under about 24 h old |
-| Unit tests | 650 (649 passing, 1 skipped by design) on 13 Dec 2026 (`node --test test/*.test.mjs`, Node 22, about 2–3 min) |
+| Unit tests | 761, all passing, on 20 Dec 2026 (`node --test test/*.test.mjs`, Node 22, about 4 min) |
 
 Further reading in the repo: `docs/DATA.md` (data contract), `docs/RESTORE.md` (backup tiers and restores),
 `docs/briefs/` (design briefs), `docs/handout.md` (know-how from the predecessor project), `.claude/skills/lp-scanner-ops/SKILL.md`.
@@ -405,7 +405,7 @@ encryption protects the data.
 | Actions as the 24/7 host | The whole system depends on one GitHub account and on long Actions jobs; a lock or policy change stops scanning, page, backups and the off-site trigger at once (the server kit, section 4.1, moves the loop off it once deployed) |
 | Oracle idle reclaim | Oracle may reclaim an Always Free VM idle for 7 days (95th-percentile CPU, network and, on Ampere, memory all under 20%); the lease then runs out and GitHub's standby takes over; rebuild with `tools/server/README.md` |
 | Pool-list rebuild time | Was 35–55 min and was killed by the 50-min pass limit (4–7 Dec 2026). Since 12 Dec 2026: 90 min for list passes, and the v3 creation events are cached in `out/cache` (`lib/evcache.mjs`) and read within a 25-min cap (about 12 min warm). Losing the cache (a new host, an expired Actions cache) means one slow read again |
-| D1 backup read cap | A copy is refused above 1,500,000 rows read; the archive grows ~7,500 rows/day, so the cap is reached **around late May 2027**. Owner to pick: (a) monthly carry-forward copies, or (b) D1 paid plan |
+| D1 backup read cap | A copy is refused above 1,500,000 rows read; a copy read 388,923 rows on 20 Dec 2026 (the raw tables' backfill about 95,000 more to come); the archive grows ~7,500 rows/day and the raw tables ~1,400, so the cap is reached **around mid-April 2027** (late May before the raw tables). Owner to pick: (a) monthly carry-forward copies, or (b) D1 paid plan |
 | D1 storage | Free plan 500 MB per database: hours fill it in ~2.5 years; with the raw facts (about 70 MB a year) in ~2 years |
 | D1 restore speed | Free plan writes 100,000 rows/day: a full restore takes ~5 days |
 | CoinGecko quota | Demo key 10,000 calls/month; when out, fallbacks serve until the 1st |
