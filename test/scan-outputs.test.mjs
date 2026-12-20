@@ -31,6 +31,16 @@ function contractOk(live) {
     live.pools.every((p) => has(p, POOL_KEYS) && live.windows.every((w) => p.w[w] === null || has(p.w[w], WIN_KEYS)));
 }
 
+// The fake world's time-based answers count from its own clock, fixed when it starts (tools/fakes/fake-scan.mjs NOW), never
+// from the moment each request is made: counted from the request, a pass slowed by CPU load saw its price histories and block
+// times shift between requests, the flake test/fakes/fake-chains.mjs had (20 Dec 2026). The probe moves the process clock on
+// 2 h between two asks: "moved" on the fake before 20 Dec 2026.
+test('the fake scan world\'s price histories and block times do not move with the request\'s moment (asked twice, the clock 2 h on: the same)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-scan-clock-'));
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'fakes', 'fake-scan.mjs')], { cwd: dir, encoding: 'utf8', timeout: 60e3, env: { PATH: process.env.PATH, FAKE_TIME_PROBE: '1' } });
+  assert.equal(r.stdout.trim(), 'same', r.stdout + r.stderr);
+});
+
 test('the scan writes sealed outputs per docs/DATA.md and prints only areas, pass/fail and counts', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lps-scan-'));
   initLock({ dir: path.join(dir, 'lock'), passphrase: DUMMY, iterations: 1000 });

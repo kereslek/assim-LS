@@ -10,6 +10,14 @@ const A = (c) => '0x' + c.repeat(40);
 const T1 = A('1'), T2 = A('2'), UNI = '0x1f9840a85d5af5bf1d1762f925bdaddc4201f984', WETH = C.quotes[0].address, USDC = C.quotes[2].address;
 const USD = { [T1]: 2, [T2]: 0.5, [UNI]: 7, [WETH]: 2250, [ZERO]: 2250, [USDC]: 1 };
 const DEC = { [T1]: 18, [T2]: 6, [UNI]: 18, [WETH]: 18, [ZERO]: 18, [USDC]: 6 };
+// NOW_MS / NOW: the world's one clock, fixed when it starts (FAKE_NOW_MS=<ms since 1970> pins it; a preload such as
+// test/fakes/noon.mjs moves it with Date): the pool list's time, the blocks' timestamps and the market's price histories
+// (CoinGecko's market_chart, DefiLlama's daily and hourly charts) all count from it, never from the moment a request is
+// made. Counted from the request, a pass slowed by CPU load saw its histories and block times shift between requests (the
+// same flake test/fakes/fake-chains.mjs had, 20 Dec 2026); FAKE_TIME_PROBE=1 asks them twice, the clock moved on 2 h
+// between, and says same/moved (test/scan-outputs.test.mjs).
+const NOW_MS = /^\d+$/.test(process.env.FAKE_NOW_MS || '') ? Number(process.env.FAKE_NOW_MS) : Date.now();
+const NOW = Math.floor(NOW_MS / 1000);
 const r600 = (t) => Math.round(t / 600) * 600;
 const SWAP = 10; // token0 per made-up swap, small next to each pool's liquidity
 const mk = (tick, wallAbove, k = 1n) => [{ lo: r600(tick) - 1200, hi: r600(tick) + 1200, L: (10n ** 21n) / k }, { lo: -886800, hi: 886800, L: (10n ** 19n) / k }, { lo: r600(tick) + 6000, hi: r600(tick) + 9000, L: wallAbove / k }];
@@ -31,7 +39,7 @@ const pools = [
   return { ...p, net, L, sp, bal0: BigInt(Math.floor(a0 * 1.002)), bal1: BigInt(Math.floor(a1 * 1.002)), tvl: tvl * 1.002 };
 });
 const list = {
-  t: Date.now(), block: 20000000,
+  t: NOW_MS, block: 20000000,
   v3: pools.filter((p) => p.v === 3).map((p) => ({ id: p.id, t0: p.t0, t1: p.t1, fee: p.fee, tvl: p.tvl, aggReserveUsd: p.tvl * 0.98, aggVolumeUsd24h: 12 * SWAP * USD[p.t0] })),
   v4: pools.filter((p) => p.v === 4).map((p) => ({ id: p.id, t0: p.t0, t1: p.t1, fee: p.fee, tickSpacing: p.ts, hooks: ZERO, liquidity: String(p.L), aggReserveUsd: 2e6, aggVolumeUsd24h: null })),
   tokens: Object.keys(DEC).map((a) => ({ address: a, decimals: DEC[a], symbol: { [T1]: 'ONE', [T2]: 'TWO', [UNI]: 'UNI', [WETH]: 'WETH', [ZERO]: 'ETH', [USDC]: 'USDC' }[a], usd: USD[a], quote: [WETH, USDC, ZERO].includes(a) })),
@@ -60,7 +68,7 @@ for (const p of pools) {
 const fgDelta = (p) => p.sim.fg;
 function answer(target, data, tag) {
   const t = target.toLowerCase(), sel = data.slice(0, 10), v4 = [S.s4, S.l4, S.bm4, S.t4, S.fg4].includes(sel);
-  if (t === '0xca11bde05977b3631167028862be2a173976ca11' && sel === S.ts) return W(Math.floor(Date.now() / 1000) - (BLOCK - parseInt(tag, 16)) * 12);
+  if (t === '0xca11bde05977b3631167028862be2a173976ca11' && sel === S.ts) return W(NOW - (BLOCK - parseInt(tag, 16)) * 12); // the world's clock (NOW above)
   const p = v4 ? pools.find((x) => x.id === '0x' + data.slice(10, 74)) : pools.find((x) => x.id === t);
   if (!p) return null;
   const arg = () => Number(BigInt.asIntN(256, BigInt('0x' + (v4 ? data.slice(74, 138) : data.slice(10, 74)))));
@@ -153,13 +161,13 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes('api.coingecko.com') && u.includes('/market_chart')) { // hourly for 30 days; UNI is left to the DefiLlama fallback
     const addr = u.split('/contract/')[1].split('/')[0], j = Object.keys(USD).indexOf(addr);
     if (addr === UNI || j < 0) return { ok: false, status: 404, json: async () => ({ error: 'coin not found' }) };
-    const now = Date.now();
+    const now = NOW_MS; // the world's clock (NOW above), never the request's
     const prices = Array.from({ length: 721 }, (_, i) => { const t = now - (720 - i) * 3600e3, d = Math.floor((now - t) / 86400e3); return [t, USD[addr] * Math.exp((d % 2 ? 1 : -1) * 0.01 * (j + 1))]; });
     return { ok: true, status: 200, json: async () => ({ prices }) };
   }
   if (u.includes('coins.llama.fi/chart/')) {
     const keys = decodeURIComponent(u.split('/chart/')[1].split('?')[0]).split(',');
-    const now = Math.floor(Date.now() / 1000), q = new URL(u).searchParams;
+    const now = NOW, q = new URL(u).searchParams; // the world's clock (NOW above), never the request's
     if (q.get('period') === '1h') { // the market's hourly prices (lib/history.mjs hourlyHistory): a gentle made-up swing per token
       const start = Number(q.get('start')), span = Number(q.get('span'));
       // DefiLlama's own limit (scripts/diag.mjs hourly, 20 Dec 2026): coins × points at most 500 a call
@@ -175,4 +183,20 @@ globalThis.fetch = async (url, init = {}) => {
   const b = JSON.parse(init.body);
   return { ok: true, status: 200, json: async () => (Array.isArray(b) ? b.map(rpc) : rpc(b)) };
 };
+// FAKE_TIME_PROBE=1: every time-based answer (a block's timestamp, CoinGecko's market_chart, DefiLlama's daily and hourly
+// charts) asked twice with the process clock moved on 2 h between (a stand-in for a pass slowed by load), and no scan:
+// "same" when they all count from the world's clock (NOW above), "moved" when one follows the request's moment
+if (process.env.FAKE_TIME_PROBE === '1') {
+  const urls = [`https://api.coingecko.com/api/v3/coins/ethereum/contract/${T1}/market_chart?vs_currency=usd&days=30`,
+    `https://coins.llama.fi/chart/ethereum:${T1},ethereum:${WETH}?start=${NOW - 31 * 86400}&span=31&period=1d`,
+    `https://coins.llama.fi/chart/ethereum:${T1}?start=${Math.floor(NOW / 3600) * 3600 - 24 * 3600}&span=30&period=1h`];
+  const ask = async () => JSON.stringify([...await Promise.all(urls.map(async (u) => (await globalThis.fetch(u)).json())),
+    ...[BLOCK, BLOCK - 7200].map((b) => answer('0xca11bde05977b3631167028862be2a173976ca11', S.ts, '0x' + b.toString(16)))]);
+  const first = await ask(), RD = Date.now;
+  Date.now = () => RD() + 2 * 3600e3;
+  const second = await ask();
+  Date.now = RD;
+  process.stdout.write((first === second ? 'same' : 'moved') + '\n');
+  process.exit(0);
+}
 await import('../../scripts/scan.mjs');
