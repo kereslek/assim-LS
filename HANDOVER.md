@@ -152,7 +152,7 @@ with `LOCK_PASSPHRASE` re-derives it, and each deploy uploads it again) and `GH_
 | Ethereum RPC | `1rpc.io`, `rpc.mevblocker.io`, `eth.drpc.org`, `ethereum-rpc.publicnode.com`, `rpc.flashbots.net`, `eth.llamarpc.com` |
 | Base RPC | `mainnet.base.org`, `base.drpc.org`, `base-rpc.publicnode.com` |
 | Probes only (BNB, Arbitrum) | `bsc.drpc.org`, `bsc-rpc.publicnode.com`, `bsc-dataseed.bnbchain.org`, `arbitrum.drpc.org`, `arbitrum-one-rpc.publicnode.com`, `arb1.arbitrum.io` |
-| Explorers | `eth.blockscout.com`, `base.blockscout.com`, `api.etherscan.io` (key) |
+| Explorers | `eth.blockscout.com`, `base.blockscout.com`, `api.etherscan.io` (key: contract verification, and from 20 Dec 2026 the exact-day reader's fallback for Ethereum pool-days the log nodes never read within a pass, `getLogs`, at most 3 calls a second, 40 a pass, 3,000 a day) |
 | Prices / market | `api.coingecko.com` (key), `coins.llama.fi` (daily charts; hourly charts for σ from 15 Dec 2026), `api.geckoterminal.com`, `api.dexscreener.com`, `api.exchange.coinbase.com`, `api.coinbase.com`, `api.kraken.com`, `www.okx.com`, `api.kucoin.com`, `api.gateio.ws`, `pro-api.coinmarketcap.com` (optional key) |
 | Probes / backtest | `api.gopluslabs.io`, `yields.llama.fi`, `api.revert.finance` |
 | Infrastructure | `api.cloudflare.com` (D1, KV, Worker, R2 bucket, cron), `api.github.com` (dispatch, prune, watchdog; also the Worker's cron, which lists `loop.yml` runs and dispatches it), `raw.githubusercontent.com` (page data), the Worker host (lease and live mirror, from the loop and the server; `developers.cloudflare.com` is read once by each Worker deploy for the cron limit), R2 S3 endpoint (off-site) |
@@ -166,7 +166,7 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `LOCK_PASSPHRASE` | GitHub Actions secret | Opens an owner key slot; seals/opens every data file, backup and D1 copy | **Cannot be re-issued.** Owner-held. Changing it = an `owner-add` request from the unlocked page, then update the secret. Lost with the recovery key = all sealed data lost. Where the owner keeps it: unknown — ask the owner |
 | Recovery key | Owner only | Opens the recovery slot in `keys.json` (alternative to a passphrase) | Page → Settings → Recovery key. Where kept: unknown — ask the owner |
 | `COINGECKO_KEY` | GitHub Actions secret | CoinGecko Demo API (10,000 calls/month) | coingecko.com developer dashboard |
-| `ETHERSCAN_KEY` | GitHub Actions secret | Etherscan API (`lib/etherscan.mjs`) | etherscan.io → API keys |
+| `ETHERSCAN_KEY` | GitHub Actions secret | Etherscan API (`lib/etherscan.mjs`): contract verification and, from 20 Dec 2026, the exact-day reader's `getLogs` fallback (Ethereum; a free key, about 100k calls a day, the loop uses at most 3,000). Without it the exact days read through the RPC only, as before | etherscan.io → API keys |
 | `CMC_API_KEY` | GitHub Actions secret (optional) | CoinMarketCap slugs for token links | pro.coinmarketcap.com dashboard |
 | `CF_ACCOUNT_ID` | GitHub Actions secret | Cloudflare account for D1/KV/Worker | Cloudflare dashboard (account home) |
 | `CF_API_TOKEN` | GitHub Actions secret | D1 edit, Workers Scripts edit, Workers KV edit, read the workers.dev subdomain; **Cloudflare Pages: Edit** for `mirror.yml`; **Workers R2 Storage: Edit** for `worker.yml` deploy (makes the bucket `assim-ls-live`) (both added 13 Dec 2026) | Cloudflare → My Profile → API Tokens (edit the token, add Account → Cloudflare Pages → Edit and Account → Workers R2 Storage → Edit) |

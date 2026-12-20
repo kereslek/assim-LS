@@ -9,13 +9,18 @@
 //      and the new (the market's hours, the swap replay after them), each with the same inputs
 //   F4 the last 24 hours by hour: the counters (Δ fee growth × the interval's liquidity) against the swaps, and how far the
 //      liquidity the swaps met moved within each hour
+//   F5 (20 Dec 2026) the reader with its explorer fallback (lib/etherscan.mjs makeExplorerLogs, ETHERSCAN_KEY) on the pool's
+//      missing window days, each marked tried once as the live cache's tries mark them, the loop's pass size: the days filled,
+//      the explorer's calls and cross-check, each filled day against this script's own swap maths, and the windows' 30-day LP
+//      fees a day before and after (the new code's windows, the same inputs). F0's two passes run with the fallback too.
 // Public market data of these public pools only: USD figures, ratios, counts, dates. Never a wallet, a position or anything
 // about the owner. makeFixCheck(env) → fixCheck({ t, X, CH, C, id, v4, key, dec, sNow, pf, nib, swaps, extras, band,
 // tsOfBlock, ind }) with the probe's own per-pool values (scripts/aprcheck.mjs section I).
 import { CHAINS } from '../lib/chains.mjs';
 import { ZERO } from '../lib/pools.mjs';
 import { makeBudget } from '../lib/budget.mjs';
-import { windowDays, exactFeesChain, chainIo, emptyCache, replayOf, existedBefore, planDays } from '../lib/exactfees.mjs';
+import { windowDays, exactFeesChain, chainIo, emptyCache, replayOf, existedBefore, planDays, explorerLine, FILTER_TOPICS } from '../lib/exactfees.mjs';
+import { makeExplorerLogs, EXPLORER } from '../lib/etherscan.mjs';
 import { windowSeries } from '../lib/feehist.mjs';
 import { marketBook } from '../lib/sanity.mjs';
 import { allWindows, sigmaHours, gemWarnings, replayCheck, PARTS as WPARTS } from '../lib/windows.mjs';
@@ -35,8 +40,12 @@ const median = (a) => { const s = a.filter(isNum).sort((x, y) => x - y); return 
 
 // env: { say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf (X, block) → UTC day ms, fsum (the summary's lines),
 //        chainIoOf? (tests: a fake chainIo) }
-export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf, fsum, audited = new Map(), chainIoOf = chainIo }) {
+export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, NDAYS, dayOf, fsum, audited = new Map(), chainIoOf = chainIo, esKey = process.env.ETHERSCAN_KEY || '', explorerOf = null }) {
   let f0done = false;
+  // the explorer as the scan makes it (a pass's caps, its own count of the day's calls); tests give a fake
+  const mkExplorer = (CH) => (explorerOf ? explorerOf(CH) : esKey && EXPLORER.chains.includes(CH.id) ? makeExplorerLogs({ getJson, key: esKey, chainId: CH.etherscan, poolManager: CH.c.v4PoolManager, topics: FILTER_TOPICS }) : null);
+  // the cross-check's candidates: the pass's pools of the chain, their swaps a day (live.json's 24 h window)
+  const xcOf = (CH, not = new Set()) => (live?.pools || []).filter((x) => x.chain === CH.id && !not.has(x.id)).map((x) => ({ id: x.id, v: x.v, dex: x.dex, fee: x.v === 3 && isNum(x.feeTier) ? Math.round(x.feeTier * 1e6) : null, createdAt: null, w: x.w?.['24h']?.swaps ?? null }));
   const seenOf = (pid) => { let m = null; const sr = snaps?.get(pid); for (const r of [...(sr?.d || []), ...(sr?.h || [])]) if (r.sqrtPriceX96 != null && BigInt(r.sqrtPriceX96) > 0n && isNum(r.t) && (m == null || r.t < m)) m = r.t; return m; };
   // F0: the live cache's window coverage, the order the pinned code asks in, and two passes of this branch's reader on a copy
   async function readerPasses({ CH, X, winDays }) {
@@ -57,7 +66,9 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
       const io0 = chainIoOf(CH, { budget, head: X.head });
       const dayOfB = (b) => { for (const [t0, x] of X.bound) { const nx = X.bound.get(t0 + DAY); if (b >= x && (nx == null || b < nx)) return t0; } return null; };
       const io = { ...io0, logs: async (v, ids, a, z, o) => { const t0 = Date.now(), r = await io0.logs(v, ids, a, z, o); calls.push(`${dayOfB(a) == null ? '?' : day(dayOfB(a))} v${v} ${ids.length}p ${ids.reduce((s0, i) => s0 + (pools.find((x) => x.id === i)?.w ?? 0), 0)} sw/d → ${r == null ? 'unread' : r.length + ' logs'} ${Math.round((Date.now() - t0) / 1000)} s`); return r; } };
-      const st = await exactFeesChain({ chain: CH.id, pools, cache: c, now: NOW, io, budget });
+      const explorer = mkExplorer(CH);
+      const st = await exactFeesChain({ chain: CH.id, pools, cache: c, now: NOW, io, budget, explorer });
+      if (st.ex) say(`F0   ${explorerLine([st]).line}`);
       say(`F0 this branch's reader, pass ${pass} (the live cap ${budget.note()}): ${st.added} pool-days in ${st.read} of ${st.jobs} jobs read (${st.unread} unread${Object.keys(st.why).length ? `: ${Object.entries(st.why).map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}; ${st.left} left${st.stopped ? ` by ${st.stopped}` : ''}; past the job cap ${st.long}; false first days dropped ${st.healed}); tries remembered ${c.u.size}`);
       say(`F0   its log reads: ${calls.slice(0, 12).join(' · ') || 'none'}${calls.length > 12 ? ` · +${calls.length - 12} more` : ''}`);
     }
@@ -151,6 +162,31 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
       say(`F2 the reader on this pool's ${missing} missing window days, ${passes} passes of the loop's size: ${per.join(' · ')}; ${got} of ${missing} read; the oldest ${oldest == null ? '—' : day(oldest)}; reader ${usd(sumR)} vs this script ${usd(sumI)} on ${both} days (× ${r2(sumI > 0 ? sumR / sumI : null, 3)}), days off by > 2%: ${far}`);
     }
 
+    // ---- F5 the reader with the explorer's fallback on the same missing days (a copy of the entry, each missing day tried once) ----
+    let f5 = null;
+    if (CH.id === 'ethereum' && process.env.APR_F5 !== '0' && mkExplorer(CH)) try {
+      const cache = emptyCache();
+      cache.b.set(CH.id, new Map(X.bound));
+      if (e) cache.p.set(id, { c: CH.id, t: NOW, d: new Map(e.d), s0: e.s0 ?? null });
+      const miss5 = winDays.filter((d) => !e?.d?.has(d));
+      for (const d of miss5) cache.u.set(`${id}|${d}`, Math.max(1, sx?.u?.get(`${id}|${d}`) ?? 0));
+      const pool5 = { id, v: t.v, dex: 'uniswap', fee: v4 ? null : key.fee, createdAt: null, seenAt, w: p.w?.['24h']?.swaps ?? null };
+      const xcPools = xcOf(CH, new Set([id, ...audited.keys()]));
+      const passes = Number(process.env.APR_F5_PASSES) > 0 ? Number(process.env.APR_F5_PASSES) : 3, per = [];
+      for (let k = 0; k < passes && miss5.some((d) => !cache.p.get(id)?.d.has(d)); k++) {
+        const budget = makeBudget({ ...(CH.caps?.exact || { ms: 60e3, calls: 600 }) }), explorer = mkExplorer(CH);
+        const st5 = await exactFeesChain({ chain: CH.id, pools: [pool5], cache, now: NOW, io: chainIoOf(CH, { budget, head: X.head }), budget, days: NDAYS, explorer, xcPools });
+        per.push(`pass ${k + 1}: +${st5.added} (${st5.unread} unread, ${st5.left} left; RPC ${budget.note()}); ${explorerLine([st5])?.line ?? 'no explorer'}`);
+      }
+      const e5 = cache.p.get(id);
+      let both = 0, sumR = 0, sumI = 0, far = 0;
+      for (const d of miss5) { const v = e5?.d.get(d); if (!v) continue; const u = isNum(v[3]) && isNum(v[4]) ? usdAt(v[3], v[4]) : usdAt(0, v[0]); const ex = iUsd(d); if (isNum(u) && isNum(ex)) { both++; sumR += u; sumI += ex; if (ex > 0 && Math.abs(u / ex - 1) > 0.02) far++; } }
+      const filled = miss5.filter((d) => e5?.d?.has(d)).length;
+      for (const l of per) say(`F5 ${l}`);
+      say(`F5 the reader with the explorer's fallback on this pool's ${miss5.length} missing window days: ${filled} of ${miss5.length} filled; filled days ${usd(sumR)} vs this script ${usd(sumI)} on ${both} days (× ${r2(sumI > 0 ? sumR / sumI : null, 3)}), days off by > 2%: ${far}`);
+      f5 = { e5, filled, missing: miss5.length };
+    } catch (err) { say(`F5 broke: ${String(err?.message || err).replace(/[^A-Za-z ]/g, ' ').trim().split(/\s+/).slice(0, 4).join(' ')}`); }
+
     // ---- F3 σ from the market's hours, and the windows recomputed ----
     const keyOfT = (a) => `${CH.coingecko}:${lower(a) === ZERO ? weth : lower(a)}`;
     const k0 = keyOfT(p.t0?.addr), k1 = keyOfT(p.t1?.addr);
@@ -220,6 +256,11 @@ export function makeFixCheck({ say, live, sx, gt, snaps, getJson, NOW, TODAY, ND
       const L = ws[k], o = old[k], n = neu[k];
       say(`F3 ${k}: σ live ${pc(L?.sigma, 2)} (${L?.sigBasis ?? '—'}) · old ${pc(o?.sigma, 2)} (${o?.sigBasis ?? '—'}) → new ${pc(n?.sigma, 2)} (${n?.sigBasis ?? '—'}) | r ±${pc(L?.range, 0)} · ±${pc(o?.range, 0)} → ±${pc(n?.range, 0)} | LP fees/d live ${usd(fd(L))} ${JSON.stringify(L?.feeSrc ?? null)} · old ${usd(fd(o))} ${JSON.stringify(o?.feeSrc ?? null)} → new ${usd(fd(n))} ${JSON.stringify(n?.feeSrc ?? null)} | fee APR ${pc(L?.feeApr, 0)} · ${pc(o?.feeApr, 0)} → ${pc(n?.feeApr, 0)} | LVR ${pc(L?.lvr, 0)} · ${pc(o?.lvr, 0)} → ${pc(n?.lvr, 0)} | net ${pc(L?.net, 0)} · ${pc(o?.net, 0)} → ${pc(n?.net, 0)} | gem ${L?.gem?.total ?? '—'} · ${g(o)} → ${g(n)}`);
     }
+    if (f5) try { // the windows with the cache's held days only, then with the days the fallback filled (the new code, the same inputs)
+      const before = run({ marketH: path, replay: rp, exact: exNow }, newChecks)['30d'], after = run({ marketH: path, replay: rp, exact: windowDays(f5.e5, { d0, d1, mkt, from: TODAY - 32 * DAY }) }, newChecks)['30d'];
+      say(`F5 30d LP fees/d: before ${usd(fd(before))} ${JSON.stringify(before?.feeSrc ?? null)} → after ${usd(fd(after))} ${JSON.stringify(after?.feeSrc ?? null)}; this script's independent ${usd(ind?.F)}/d at each swap's own prices (section I); fee APR ${pc(before?.feeApr, 0)} → ${pc(after?.feeApr, 0)}, net ${pc(before?.net, 0)} → ${pc(after?.net, 0)}`);
+      fsum.push(`${t.label} F5 | ${f5.filled} of ${f5.missing} days filled | 30d LP fees/d ${usd(fd(before))} → ${usd(fd(after))} vs ${usd(ind?.F)} independent`);
+    } catch (err) { say(`F5 windows broke: ${String(err?.message || err).replace(/[^A-Za-z ]/g, ' ').trim().split(/\s+/).slice(0, 4).join(' ')}`); }
     fsum.push(`${t.label} | ${pc(ws['30d']?.sigma, 2)} / ${pc(old['30d']?.sigma, 2)} / ${pc(neu['30d']?.sigma, 2)} (${neu['30d']?.sigBasis ?? '—'}) / ${pc(ind?.sigmaPool, 2)} | ${usd(fd(ws['30d']))} / ${usd(fd(old['30d']))} / ${usd(fd(neu['30d']))} / ${usd(ind?.F)} | ${usd(fd(old['7d']))} / ${usd(fd(neu['7d']))} | ${pc(ws['30d']?.net, 0)} / ${pc(old['30d']?.net, 0)} / ${pc(neu['30d']?.net, 0)} | ${ws['24h']?.gem?.total ?? '—'} / ${g(old['24h'])} / ${g(neu['24h'])} | × ${r2(wr, 3)}, ${newChecks.find((c) => c.id === 'window-vs-replay')?.ok}`);
 
     // ---- F4 the last 24 hours by hour: counters vs swaps ----
