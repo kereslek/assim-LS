@@ -134,7 +134,7 @@ for (const provider of present) {
       rowP.push(`${d} d: ${ts != null && want != null ? (Number(ts) === want ? 'yes' : 'wrong state') : ts != null ? 'answered (no header to check)' : `no (${errMsg(r).slice(0, 60)})`}`);
       for (const u of PUBLIC_NODES[chain].archive) {
         const host = new URL(u).hostname;
-        const x = await makeRpc([u], { timeout: 20000, maxRefusals: 1e9 }).call('eth_call', [{ to: MULTICALL3, data: tsCall.data }, hex(b)]);
+        const x = await makeRpc([u], { timeout: 20000, maxRefusals: 1e9, reach: false }).call('eth_call', [{ to: MULTICALL3, data: tsCall.data }, hex(b)]);
         const t2 = x ? readUint({ ok: true, data: x }) : null;
         (rowN[host] ??= []).push(`${d} d ${t2 != null && want != null && Number(t2) === want ? 'yes' : 'no'}`);
       }

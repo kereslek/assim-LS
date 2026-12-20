@@ -12,8 +12,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 import { openStore } from '../lib/store.mjs';
 import { loadConfig } from '../lib/config.mjs';
+import { seal, deriveKeys } from '../lib/lock.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const S = (n) => path.join(ROOT, 'scripts', n);
@@ -22,6 +24,30 @@ const DUMMY = 'rehearsal dummy passphrase, not a secret';
 const GOOD = { LOCK_PASSPHRASE: DUMMY };
 const BAD = { LOCK_PASSPHRASE: 'rehearsal wrong passphrase' };
 const CODE = 'code-branch';
+// The made-up private value the rehearsal seals (the config's ticket, a number), and looks for where it must never be. It was
+// 3141 until 20 Dec 2026: a sealed file's digits (its time t in ms, its base64 iv and ct) hold "3141" now and then by chance
+// (about 1 file in 1,000: the test below), so the old check failed once with nothing leaked. This one has a "." and 7 random
+// decimals: no sealed envelope's text can hold a "." (base64 is A-Z a-z 0-9 + / =, t is a whole number), and its 12 bytes in
+// a decoded ciphertext are a 1-in-2^96 chance a place: it shows up only if the plaintext itself leaked.
+const TICKET = Number(`3141.${crypto.randomInt(100000, 1000000)}7`); // ends in 7: printed with all its decimals
+const MARK = JSON.stringify(TICKET);
+// Whether a published file's text leaks the marker: the text itself, any string in it decoded from base64, and that inflated
+// (a "seal" that only base64-encodes or gzips the plaintext is caught).
+function leaks(text, mark = MARK) {
+  const s = String(text);
+  if (s.includes(mark)) return true;
+  let j = null;
+  try { j = JSON.parse(s); } catch { return false; }
+  const strs = [], walk = (x) => { if (typeof x === 'string') strs.push(x); else if (x && typeof x === 'object') Object.values(x).forEach(walk); };
+  walk(j);
+  for (const x of strs) {
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(x)) continue;
+    const b = Buffer.from(x, 'base64');
+    if (b.includes(mark)) return true;
+    try { if (zlib.gunzipSync(b).includes(mark)) return true; } catch { /* not gzip: sealed bytes */ }
+  }
+  return false;
+}
 
 const sh = (cwd, cmd, args, { env = {}, input } = {}) => spawnSync(cmd, args, { cwd, input, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, ...GIT_ISOLATE, ...env } });
 const git = (cwd, ...a) => { const r = sh(cwd, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a]); if (r.status) throw new Error(r.stderr); return r.stdout.trim(); };
@@ -75,22 +101,22 @@ test('the whole lock, end to end, on a throwaway copy', () => {
   assert.ok(!(r.stdout + r.stderr).includes(DUMMY));
 
   // 2. seal a made-up config through the inbox (no secret needed), 3. open it with the lock
-  r = node(work, S('seal-input.mjs'), ['--out', 'lock/config.sealed.json'], { input: JSON.stringify({ ticket: 3141, leakSensitive: ['made-up-rehearsal-label'] }) });
+  r = node(work, S('seal-input.mjs'), ['--out', 'lock/config.sealed.json'], { input: JSON.stringify({ ticket: TICKET, leakSensitive: ['made-up-rehearsal-label'] }) });
   assert.equal(r.status, 0, r.stdout);
   assert.ok(!fs.readFileSync(path.join(work, 'lock', 'config.sealed.json'), 'utf8').includes('rehearsal-label'));
   const cfg = loadConfig({ dir: path.join(work, 'lock'), env: GOOD });
   assert.equal(cfg.sealed, true);
-  assert.equal(cfg.config.ticket, 3141);
+  assert.equal(cfg.config.ticket, TICKET);
 
   // 4. a pass seals its outputs and its log
   r = node(work, 'pass.mjs', [], { env: GOOD });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.ok(!r.stdout.includes('3141') && !r.stdout.includes('beef'), 'the pass printed a private value');
+  assert.ok(!r.stdout.includes(MARK) && !r.stdout.includes('beef'), 'the pass printed a private value');
   assert.match(r.stdout, /pass: 2 lines \(sealed\), 1 warnings\/errors, exit 0/);
   const out = path.join(work, 'out', 'data');
   assert.deepEqual(fs.readdirSync(out).sort(), ['backtest.json', 'history.json', 'live.json', 'log.json']);
   const store = openStore({ lockDir: path.join(work, 'lock'), outDir: out, env: GOOD });
-  assert.equal(store.get('live.json').ticket, 3141);
+  assert.equal(store.get('live.json').ticket, TICKET, 'the marker is in the plaintext');
   assert.ok(store.get('log.json').lines.some((l) => l.includes('beef')));
 
   // 5. publish, dry run: nothing reaches origin
@@ -108,7 +134,8 @@ test('the whole lock, end to end, on a throwaway copy', () => {
   assert.equal(git(origin, 'ls-tree', '--name-only', 'refs/heads/data').split('\n').join(','), 'backtest.json,history.json,live.json,lock.json,log.json');
   assert.equal(git(origin, 'show', 'refs/heads/data:lock.json'), lockBefore.trim());
   assert.equal(git(origin, 'rev-parse', `refs/heads/${CODE}`), codeTip);
-  assert.ok(!git(origin, 'show', 'refs/heads/data:live.json').includes('3141'));
+  // the published live.json opens to the marker (above) and never shows it: not as text, not base64-decoded, not inflated
+  for (const f of ['live.json', 'history.json', 'backtest.json', 'log.json']) assert.equal(leaks(git(origin, 'show', `refs/heads/data:${f}`)), false, `${f} leaks the plaintext`);
 
   // 7. the next pass writes only live.json: the data commit is replaced, the other files carried forward
   const backtestBlob = git(origin, 'rev-parse', 'refs/heads/data:backtest.json');
@@ -158,7 +185,7 @@ test('the whole lock, end to end, on a throwaway copy', () => {
   git(work, 'rm', '-q', '--cached', 'out/data/live.json');
 
   // 11. a plaintext file in the output folder is never published
-  fs.writeFileSync(path.join(out, 'live.json'), JSON.stringify({ v: 1, t: 1, ticket: 3141 }));
+  fs.writeFileSync(path.join(out, 'live.json'), JSON.stringify({ v: 1, t: 1, ticket: TICKET }));
   r = node(work, S('publish-data.mjs'), [], { env: GOOD });
   assert.equal(r.status, 1);
   assert.match(r.stdout, /not a sealed envelope/);
@@ -166,4 +193,39 @@ test('the whole lock, end to end, on a throwaway copy', () => {
 
   // and nothing printed along the way carried the passphrase
   assert.ok(!r.stdout.includes(DUMMY));
+});
+
+// Why the marker: the old check (the sealed live.json must not include "3141") fails by chance on files that leak nothing;
+// the marker check cannot. Real seals (lib/lock.mjs), a made-up key.
+test('the leak check: "3141" in a sealed file happens by chance (about 1 in 1,000); the marker never, and a real leak is caught', () => {
+  const { aes } = deriveKeys('rehearsal dummy passphrase, not a secret', crypto.randomBytes(16).toString('base64'), 1000);
+  const T0 = Date.parse('2026-12-20T00:00:00Z');
+  // 1. the old check's chance: pass times over the coming year (2,000,000 of them, a fixed sequence) whose ms hold "3141"
+  let hits = 0, first = null, x = 12345;
+  for (let i = 0; i < 2e6; i++) {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    const t = T0 + Math.floor((x / 2147483648) * 365 * 86400e3);
+    if (String(t).includes('3141')) { hits++; first ??= t; }
+  }
+  const rate = hits / 2e6;
+  assert.ok(rate > 1 / 2000 && rate < 1 / 500, `about 1 in 1,000 (${hits} of 2,000,000)`);
+  // reproduced: a pass at that moment (its t is the envelope's) seals the ticket 3141, and the old check fails though the
+  // ciphertext leaks nothing (it opens to the ticket, the base64 decodes to no plaintext)
+  const env = JSON.stringify(seal({ v: 1, t: first, ticket: 3141, pools: [] }, aes, { t: first }));
+  assert.equal(!env.includes('3141'), false, 'the old check fails on a file that leaks nothing');
+  assert.equal(leaks(env, '"ticket":3141'), false, 'no plaintext in it');
+  // the ciphertext's base64 too: per seal about 150 characters, each place 64^-4 to start "3141": about 1 in 100,000 more
+  // 2. the marker: across 20,000 real seals of it (fresh iv each, times from T0), never in the text or its decoded bytes,
+  //    and by its "." impossible in the envelope's text whatever the bytes
+  assert.ok(MARK.includes('.') && MARK.length === 12, MARK.length);
+  for (let i = 0; i < 20000; i++) {
+    const e = JSON.stringify(seal({ v: 1, t: T0 + i, ticket: TICKET, pools: [] }, aes, { t: T0 + i }));
+    if (leaks(e)) assert.fail(`seal ${i} shows the marker`);
+    if (e.includes('.')) assert.fail('a "." in a sealed envelope');
+  }
+  // 3. planted faults: a file that does leak the plaintext is caught however it is wrapped
+  const plain = JSON.stringify({ v: 1, t: T0, ticket: TICKET });
+  assert.equal(leaks(plain), true, 'plaintext');
+  assert.equal(leaks(JSON.stringify({ lock: 1, t: T0, iv: 'AAAAAAAAAAAAAAAA', ct: Buffer.from(plain).toString('base64') })), true, 'base64 of the plaintext');
+  assert.equal(leaks(JSON.stringify({ lock: 1, t: T0, z: 1, iv: 'AAAAAAAAAAAAAAAA', ct: zlib.gzipSync(plain).toString('base64') })), true, 'gzip and base64, no cipher');
 });

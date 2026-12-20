@@ -272,7 +272,7 @@ if (mode === 'events') {
       return `${n} ${list.v3.filter((p) => !mine.has(p.id)).length}`;
     });
     say('lookups per provider', `lookup pools missing from each provider alone (unanswered chunks count as missing): ${per.join(', ')}`);
-    const arch = makeRpc(['https://eth.drpc.org', 'https://eth.blockscout.com/api/eth-rpc', 'https://rpc.mevblocker.io'], { timeout: 20000, maxRefusals: 50 });
+    const arch = makeRpc(['https://eth.drpc.org', 'https://rpc.mevblocker.io'], { timeout: 20000, maxRefusals: 50 });
     const exists = async (id, b) => { const c = await arch.call('eth_getCode', [id, '0x' + b.toString(16)]); return c == null ? null : c !== '0x'; };
     const sample = missing.slice(0, 40);
     const born = await mapLimit(sample, 4, async (id) => {

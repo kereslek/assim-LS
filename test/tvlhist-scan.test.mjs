@@ -67,7 +67,8 @@ test('history.json: yv and yt aligned to y for every pool; v3 balances recorded 
     }
     if (p.chain === 'base') {
       assert.equal(h.ytp.lim, 'archive');
-      assert.ok(h.ytp.from >= today - 91 * DAY && h.ytp.from <= today - 88 * DAY, 'about 90 days');
+      // Base's reach (lib/chains.mjs archiveDays): a year since 20 Dec 2026 (90 days before)
+      assert.ok(h.ytp.from >= today - 366 * DAY && h.ytp.from <= today - 363 * DAY, 'about 365 days');
       h.y.forEach((row, i) => { if (row[0] < h.ytp.from) assert.equal(h.yt[i][0], null, `${p.pair}: nothing past the archive's reach`); });
     }
     // the young pool's rows start on its creation day: no TVL or volume before it (planted candles from before it exist)

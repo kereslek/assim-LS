@@ -13,6 +13,7 @@ import { BACKFILL, planBackfill, blockClock } from '../lib/backfill.mjs';
 import { allWindows, PARTS } from '../lib/windows.mjs';
 import { median as gemMedian } from '../lib/gem.mjs';
 import { makeBudget } from '../lib/budget.mjs';
+import { CHAINS } from '../lib/chains.mjs';
 import { FEEHIST, DEEP_RANK, windowSeries, dayRows, exactDay, deepMoments, foldDeep, gtUrl, parseOhlcv, baseSide, gtNeed, fetchVolumes, packGt, unpackGt, feeYear, median } from '../lib/feehist.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -434,3 +435,17 @@ test('Base archive reach: the deep backfill asks no day past it; those days stay
   assert.equal(eth.yp.from, null);
 });
 const rawRowsOf = (s) => [...(s?.h || []), ...(s?.d || []), ...(s?.y?.r || [])];
+
+test('Base\'s reach since 20 Dec 2026 is a year (lib/chains.mjs archiveDays 365, was 90): the deep backfill now asks days past 90, within the same per-pass caps', () => {
+  assert.equal(CHAINS.base.archiveDays, 365);
+  const c = chain(), s = watchedSeries(c, { watched: 90 }), reachMs = CHAINS.base.archiveDays * DAY;
+  // the whole plan (no per-pool cap): the year's days past 90 are wanted now, none past the reach
+  const all = [...deepMoments(s, { now: NOW, perPool: 400, reachMs }).keys()];
+  assert.ok(all.filter((T) => T < NOW - 90 * DAY).length > 250, 'days past 90 asked');
+  assert.ok(all.every((T) => T >= NOW - reachMs), 'none past the year');
+  // a pass: at most perPool a pool, and the chain's caps as they were (no flood of old reads in one pass)
+  assert.ok(deepMoments(s, { now: NOW, reachMs }).size <= FEEHIST.deep.perPool);
+  assert.deepEqual({ ...CHAINS.base.caps.backfill }, { ms: 25e3, batches: 40, deep: 12 });
+  assert.deepEqual({ ...CHAINS.base.caps.exact }, { ms: 45e3, calls: 400 });
+  assert.equal(FEEHIST.deep.perPool, 10);
+});

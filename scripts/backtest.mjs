@@ -26,7 +26,7 @@ const DAY_BLOCKS = 7200, DAILY = 61, POS_DAYS = 45, RERANGE_GAS = 630_000, MAX_S
 const WINDOWS = { '24h': 1, '7d': 7, '30d': 30 };
 const BENCH = '0x1d42064fc4beb5f8aaf85f4617ae8b3b5b8bd801';
 const RPCS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth', 'https://rpc.mevblocker.io', 'https://rpc.flashbots.net', 'https://eth.blockscout.com/api/eth-rpc'];
-const ARCHIVE = ['https://eth.drpc.org', 'https://rpc.mevblocker.io', 'https://eth.blockscout.com/api/eth-rpc']; // serve old state (probes)
+const ARCHIVE = ['https://eth.drpc.org', 'https://rpc.mevblocker.io']; // serve old state (probes; eth.blockscout.com's RPC serves none, diag rpckeys 20 Dec 2026)
 const V3_SPACING = { 100: 1, 500: 10, 3000: 60, 10000: 200 };
 const QUOTE = new Map(C.quotes.map((q) => [q.address, q]));
 const RANK = { USDC: 0, USDT: 0, DAI: 0, WETH: 1, ETH: 1, WBTC: 2 }; // which side is the reference: stablecoins first

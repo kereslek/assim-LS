@@ -32,6 +32,20 @@ const FAULTS = [
     "if (reqs.some((q) => q?.method === 'eth_blockNumber')) return 'head tag';", '/* head from anyone */'],
   ['the day\'s quota (402) not marked', 'keyrpc.mjs',
     'if (quota) { markOut(); throw skip(chain, \'quota out\'); }', 'if (quota) { throw skip(chain, \'quota out\'); }'],
+  // follow-ups from diag rpckeys (20 Dec 2026)
+  ['no cap on Infura\'s requests in flight', 'keyrpc.mjs',
+    "if (inFlight >= C.maxInFlight) return 'busy';", '/* no in-flight cap */'],
+  ['a failed request never frees its place in flight', 'keyrpc.mjs',
+    '} finally { clearTimeout(t); inFlight--; }', '} finally { clearTimeout(t); if (r) inFlight--; }'],
+  ['Infura at its former 200 credits a second', 'keyrpc.mjs',
+    'cups: 150, maxInFlight: 5,', 'cups: 200, maxInFlight: 5,'],
+  ['eth.blockscout.com\'s RPC back among Ethereum\'s archive nodes', 'chains.mjs',
+    "archive: Object.freeze(['https://eth.drpc.org', 'https://rpc.mevblocker.io']),", "archive: Object.freeze(['https://eth.drpc.org', 'https://rpc.mevblocker.io', 'https://eth.blockscout.com/api/eth-rpc']),"],
+  ['Base\'s archive reach back at 90 days', 'chains.mjs', 'archiveDays: 365,', 'archiveDays: 90,'],
+  ['a node\'s reach ignored (publicnode asked for old state)', 'rpc.mjs',
+    'const serves = (u, reqs) => !reach ||', 'const serves = (u, reqs) => true ||'],
+  ['a batch ignores a node\'s reach', 'rpc.mjs', '        if (!serves(u, chunk)) continue;\n', ''],
+  ['eth_getStorageAt\'s slot read as its block', 'rpc.mjs', 'eth_getStorageAt: 2 }', 'eth_getStorageAt: 1 }'],
 ];
 
 function copy() {

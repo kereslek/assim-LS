@@ -16,8 +16,8 @@ import {
   PROVIDERS, PROVIDER_ORDER, keyOf, keyState, keyedProviders, inLane, keyedUrl, isKeyedUrl, providerOf, chainOfUrl, laneOf,
   scrubKeys, rangeLimitOf, spanOf, makeMeter, setMeter, KeySkip, probeOnce, keyedLines, keyedHealth,
 } from '../lib/keyrpc.mjs';
-import { CHAINS, PUBLIC_NODES, nodeLists } from '../lib/chains.mjs';
-import { makeRpc } from '../lib/rpc.mjs';
+import { CHAINS, PUBLIC_NODES, nodeLists, nodeServes, nodeReachDays, blockAtTime } from '../lib/chains.mjs';
+import { makeRpc, stateBlockOf } from '../lib/rpc.mjs';
 import { logsAdaptive } from '../lib/logs-adaptive.mjs';
 import { sourceOf } from '../lib/apicount.mjs';
 
@@ -30,11 +30,13 @@ const HOST = (p, c = 'ethereum') => PROVIDERS[p].hosts[c];
 const NOON = Date.parse('2026-12-20T12:00:00Z');
 const CALL = ['eth_call', [{ to: '0x' + '1'.repeat(40), data: '0x' }, 'latest']];
 
-// The lists as they were before keyed providers existed (lib/chains.mjs at 27d6229): without a key they must stay exactly these.
+// The lists as they were before keyed providers existed (lib/chains.mjs at 27d6229): without a key they must stay exactly these,
+// but for one change since: eth.blockscout.com's RPC left Ethereum's archive list (20 Dec 2026: diag rpckeys found it serving no
+// past state), and stays in its rpcs.
 const BEFORE = {
   ethereum: {
     rpcs: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth', 'https://rpc.mevblocker.io', 'https://rpc.flashbots.net', 'https://eth.blockscout.com/api/eth-rpc'],
-    archive: ['https://eth.drpc.org', 'https://rpc.mevblocker.io', 'https://eth.blockscout.com/api/eth-rpc'],
+    archive: ['https://eth.drpc.org', 'https://rpc.mevblocker.io'],
   },
   base: {
     rpcs: ['https://base-rpc.publicnode.com', 'https://base.drpc.org', 'https://mainnet.base.org', 'https://1rpc.io/base'],
@@ -126,7 +128,7 @@ test('placeholders: host and lane only; the lanes move; the key form is checked'
 for (const p of PROVIDER_ORDER) {
   test(`${p}: tried first with the key in the request only; the answer is just another node's; the head never comes from it`, async () => {
     const n = net();
-    const m = install(p, n);
+    const m = install(p, n, { caps: { cups: 1e6 } }); // throughput has its own test: here a batch must fit the bucket
     const rpc = makeRpc(nodeLists('ethereum', ENV[p]).rpcs, { maxRefusals: 4 });
     const r = await rpc.callWho(...CALL);
     assert.equal(r.result, '0xkeyed');
@@ -420,4 +422,118 @@ test('a whole process with both keys: stdout, stderr, the sealed log and the cou
     for (const p of PROVIDER_ORDER) assert.ok(!has(all, p), `${mode}: no ${p} key in stdout, stderr, the sealed log or the counts' files`);
     if (mode === 'sealed') assert.ok(fs.readFileSync(sealed, 'utf8').includes('the end, uncaught'), 'the sealed log holds the run');
   }
+});
+
+// ---- follow-ups from diag rpckeys (run 50677426446, 20 Dec 2026) -------------------------------------------------------
+
+test('infura: at most 5 requests in flight (its free plan refuses past about 6-7 at once); the rest go to the next node at once, and the count frees on every answer or failure', async () => {
+  assert.equal(PROVIDERS.infura.maxInFlight, 5);
+  let open = 0, most = 0, release, fail = false;
+  const gate = new Promise((r) => { release = r; });
+  const n = net({ infura: async (body) => {
+    open++; most = Math.max(most, open);
+    await gate;
+    open--;
+    if (fail) throw new TypeError('fetch failed');
+    return { json: { jsonrpc: '2.0', id: body.id, result: '0xkeyed' } };
+  } });
+  const m = install('infura', n, { caps: { cups: 1e6 } }); // the throughput budget out of the way: the in-flight cap alone
+  const rpc = makeRpc([keyedUrl('infura', 'ethereum', 'head'), 'https://pub.test'], { maxRefusals: 1e9 });
+  const calls = Array.from({ length: 12 }, () => rpc.call(...CALL));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(m.inFlight(), 5, 'five sent and waiting');
+  release();
+  const got = await Promise.all(calls);
+  assert.equal(most, 5, `at most 5 at once at Infura (${most})`);
+  assert.equal(got.filter((x) => x === '0xkeyed').length, 5);
+  assert.equal(got.filter((x) => x === '0xpublic').length, 7, 'the rest answered by the next node, none lost');
+  assert.equal(m.stats().ethereum.skip.busy, 7);
+  assert.equal(m.inFlight(), 0, 'every answer freed its place');
+  // a failed request frees its place too
+  fail = true;
+  await Promise.all(Array.from({ length: 3 }, () => rpc.call(...CALL)));
+  assert.equal(m.inFlight(), 0, 'every failure freed its place');
+  fail = false;
+  assert.equal(await rpc.call(...CALL), '0xkeyed', 'Infura asked again once a place is free');
+  // Alchemy has no such cap (not measured): its throughput budget alone
+  assert.equal(PROVIDERS.alchemy.maxInFlight, Infinity);
+  done();
+});
+
+test('infura: 150 credits a second on average (was 200: 7 rate limits in a real pass), 2 s of it at once', async () => {
+  assert.equal(PROVIDERS.infura.cups, 150);
+  let t = NOON;
+  const n = net();
+  const m = install('infura', n, { clock: () => t });
+  const rpc = makeRpc([keyedUrl('infura', 'ethereum', 'exact'), 'https://pub.test'], { maxRefusals: 1e9 });
+  // one eth_call (80 credits) every 100 ms for 20 s: 300 at once, then 150 a second
+  for (let i = 0; i < 200; i++, t += 100) await rpc.call(...CALL);
+  const sent = n.at('infura').length * costOf('infura', 'eth_call');
+  assert.ok(sent <= 150 * 20 + 300, `${sent} credits in 20 s`);
+  assert.ok(sent >= 150 * 20 - 160, `the budget used, not starved (${sent})`);
+  assert.ok(m.stats().ethereum.skip.throttle > 0);
+  done();
+});
+
+test('Ethereum\'s archive nodes: eth.blockscout.com\'s RPC is gone from the list (no past state, diag 20 Dec 2026); it stays for the latest state, and Blockscout\'s API for the pool list', () => {
+  const BS = 'https://eth.blockscout.com/api/eth-rpc';
+  assert.ok(!PUBLIC_NODES.ethereum.archive.includes(BS));
+  for (const env of [{}, ENV.infura, ENV.alchemy]) assert.ok(!nodeLists('ethereum', env).archive.includes(BS), 'with or without a key');
+  assert.ok(PUBLIC_NODES.ethereum.rpcs.includes(BS), 'still a node for the latest state');
+  assert.deepEqual([...PUBLIC_NODES.ethereum.archive], ['https://eth.drpc.org', 'https://rpc.mevblocker.io']);
+  assert.equal(CHAINS.ethereum.blockscout, 'https://eth.blockscout.com/api');
+  // the scripts (absent from test/keyrpc-faults.test.mjs's copy of lib/ alone)
+  if (!fs.existsSync(path.join(ROOT, 'scripts', 'pools.mjs'))) return;
+  const src = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+  assert.match(src('scripts/pools.mjs'), /pageLogs\(getJson, \{ base: 'https:\/\/eth\.blockscout\.com\/api', address: C\.v3Factory/, 'the pool list still pages the creation events from Blockscout\'s API');
+  // the scripts' own archive lists say the same
+  assert.ok(!/const ARCHIVE = \[[^\]]*blockscout/.test(src('scripts/backtest.mjs')));
+  assert.ok(!/const arch = makeRpc\(\[[^\]]*blockscout/.test(src('scripts/diag.mjs')));
+});
+
+test('Base: the archive reach is a year (365 days, was 90), and base-rpc.publicnode.com (30 days) is never asked for older state', async () => {
+  assert.equal(CHAINS.base.archiveDays, 365);
+  const PN = 'https://base-rpc.publicnode.com', DR = 'https://base.drpc.org', MB = 'https://mainnet.base.org';
+  assert.equal(nodeReachDays(PN), 30);
+  for (const u of [DR, MB, ...PUBLIC_NODES.ethereum.archive]) assert.equal(nodeReachDays(u), null);
+  const now = Date.now(), at = (d) => blockAtTime(CHAINS.base, Math.floor(now / 1000) - d * 86400);
+  assert.equal(nodeServes(PN, at(29), now), true);
+  assert.equal(nodeServes(PN, at(31), now), false);
+  assert.equal(nodeServes(PN, at(365), now), false);
+  for (const u of [DR, MB]) assert.equal(nodeServes(u, at(365), now), true);
+  assert.equal(nodeServes(PN, null, now), true, 'a tag (latest) or a hash: any node');
+  // the block a state read asks for, per method
+  assert.equal(stateBlockOf('eth_call', [{ to: '0x1' }, '0x10']), 16);
+  assert.equal(stateBlockOf('eth_getStorageAt', ['0x1', '0x5', '0x20']), 32, 'the block, not the slot');
+  assert.equal(stateBlockOf('eth_getBalance', ['0x1', { blockNumber: '0x30' }]), 48);
+  assert.equal(stateBlockOf('eth_call', [{ to: '0x1' }, 'latest']), null);
+  assert.equal(stateBlockOf('eth_getBlockByNumber', ['0x10', false]), null, 'a header is no state read: any node');
+  // the archive list with Infura first: an old read that Infura, drpc and mainnet.base.org all fail never reaches publicnode;
+  // a recent one does
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const h = new URL(String(url)).hostname, body = JSON.parse(init.body);
+    seen.push(h);
+    if (h !== 'base-rpc.publicnode.com') return new Response('{}', { status: 500 });
+    const ans = (q) => ({ jsonrpc: '2.0', id: q.id, result: '0xpublic' });
+    return new Response(JSON.stringify(Array.isArray(body) ? body.map(ans) : ans(body)), { status: 200 });
+  };
+  const m = makeMeter({ provider: 'infura', key: KEY.infura, clock: () => now, caps: { cups: 1e6 }, onExit: false });
+  setMeter('infura', m);
+  const list = nodeLists('base', ENV.infura).archive;
+  assert.deepEqual([...list], [keyedUrl('infura', 'base', 'archive'), DR, MB, PN]);
+  const rpc = makeRpc(list, { maxRefusals: 1e9 }), hex = (b) => '0x' + b.toString(16), q = (d) => [{ to: '0x' + '1'.repeat(40), data: '0x' }, hex(at(d))];
+  assert.equal(await rpc.call('eth_call', q(200)), null, '200 days back: unread, never publicnode\'s answer');
+  assert.deepEqual(seen, ['base-mainnet.infura.io', 'base.drpc.org', 'mainnet.base.org']);
+  seen.length = 0;
+  assert.deepEqual(await rpc.batch([{ method: 'eth_call', params: q(10) }, { method: 'eth_call', params: q(100) }], { retryEach: false }), [null, null], 'a batch with one old read skips publicnode');
+  assert.ok(!seen.includes('base-rpc.publicnode.com'));
+  seen.length = 0;
+  assert.equal(await rpc.call('eth_call', q(10)), '0xpublic', '10 days back: publicnode serves it');
+  assert.ok(seen.includes('base-rpc.publicnode.com'));
+  // a probe measuring each node's reach turns the gate off
+  seen.length = 0;
+  assert.equal(await makeRpc([PN], { reach: false }).call('eth_call', q(200)), '0xpublic');
+  assert.deepEqual(seen, ['base-rpc.publicnode.com']);
+  done();
 });
