@@ -15,8 +15,9 @@ name: backup
 # one with the passphrase and the Cloudflare secrets; a failed archive copy never stops the data copy, and the run ends red.
 # The market caches (docs/RESTORE.md "The market caches"): every run seals the loop's out/cache (public market data: price
 # histories, the universe, creation events…; restored here from GitHub's actions cache, read-only) with the lock into
-# <stamp>/cache/market.json (scripts/cachecopy.mjs), so the hourly artifact and R2's data/latest carry it; the backup branch takes it
-# weekly, like the D1 copy (scripts/backup.mjs cache-due). A cache miss copies nothing; a failed seal ends the run red, never the data copy.
+# <stamp>/cache/market.json (scripts/cachecopy.mjs), so the hourly artifact and R2's data/latest (and the vault's nightly folders)
+# carry it; never the backup branch (about 23 MB sealed a copy: it would grow the branch and every code bundle past R2's 5 GB guard
+# within months). A cache miss copies nothing; a failed seal ends the run red, never the data copy.
 # Then a structural rehearsal of the copy (no decryption; the weekly restore-drill.yml decrypts).
 # Public log: dates, counts, sizes and pass/fail only.
 on:
@@ -113,19 +114,10 @@ jobs:
           if-no-files-found: error
       - name: Rehearse the copy (never decrypts; pass/fail and counts only)
         run: node scripts/backup.mjs rehearse --backups stage --lock lock --max-age-h 1
-      - name: The day's first copy on the backup branch (and what the retention lets go; the caches' copy weekly)
+      - name: The day's first copy on the backup branch (and what the retention lets go; never the caches' copy)
         env:
           STAMP: ${{ steps.stage.outputs.stamp }}
-          BY: ${{ inputs.by || 'schedule' }}
-        run: |
-          set -euo pipefail
-          without=yes
-          if [ -d "stage/$STAMP/cache" ]; then
-            due=$(node scripts/backup.mjs cache-due --repo backup-branch --stamp "$STAMP" --by "$BY" || echo "market caches' copy on the branch due: unread")
-            echo "$due"
-            case "$due" in *"due: yes"*) without= ;; esac
-          fi
-          node scripts/backup.mjs daily --repo backup-branch --stage stage --stamp "$STAMP" ${without:+--without cache}
+        run: node scripts/backup.mjs daily --repo backup-branch --stage stage --stamp "$STAMP" --without cache
       - name: The D1 archive's copy, when due, was made
         if: always() && steps.d1.outputs.d1 == 'fail'
         run: |

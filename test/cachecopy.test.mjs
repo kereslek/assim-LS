@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { deriveKeys, isEnvelope, newLockFile, seal } from '../lib/lock.mjs';
 import { migrateKeys } from '../lib/keyring.mjs';
 import { CACHE_DIR, CACHE_FILE, MAX_KB, checkCopy, checkFolder, collect, isMarketCache, openCopy, openInto, sealInto } from '../scripts/cachecopy.mjs';
-import { cacheDueOnBranch, folderTree, gitIn, rehearse } from '../scripts/backup.mjs';
+import { folderTree, gitIn, rehearse } from '../scripts/backup.mjs';
 import { walkFiles } from '../scripts/offsite.mjs';
 
 const NOW = Date.UTC(2026, 11, 20, 18, 41), STAMP = '2026-12-20T1841Z';
@@ -135,27 +135,18 @@ test('the off-site copy carries the sealed caches and no plaintext: the backup f
   assert.equal(checkFolder({ folder: p.folder, lockDir: p.lockDir, env: ENV, optional: true, say: () => {} }), 1, 'present but not sealed: never "optional"');
 });
 
-test('the backup branch: the caches\' copy weekly (the D1 copy\'s rule), every hourly copy always; daily leaves the folder out otherwise', () => {
+test('the backup branch never takes the caches\' copy (daily --without cache); every hourly copy does', () => {
   const repo = tmp(), git = gitIn(repo);
   git(['init', '-q', '-b', 'backup']);
-  const add = (stamp, withCache) => {
-    fs.mkdirSync(path.join(repo, stamp, 'lock'), { recursive: true });
-    fs.writeFileSync(path.join(repo, stamp, 'lock', 'lock.json'), '{}');
-    if (withCache) { fs.mkdirSync(path.join(repo, stamp, 'cache'), { recursive: true }); fs.writeFileSync(path.join(repo, stamp, 'cache', 'market.json'), '{}'); }
-    git(['add', '-A']); git(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', stamp]);
-  };
-  add('2026-12-14T0010Z', true);   // Monday: the week's copy
-  add('2026-12-15T0012Z', false);
-  assert.equal(cacheDueOnBranch({ repo, stamp: '2026-12-20T0011Z', by: 'loop' }).due, false, 'this ISO week has one');
-  assert.equal(cacheDueOnBranch({ repo, stamp: '2026-12-21T0011Z', by: 'loop' }).due, true, 'a new week: the day\'s first copy takes it');
-  assert.equal(cacheDueOnBranch({ repo, stamp: '2026-12-15T0300Z', by: 'loop' }).due, false, 'not the day\'s first copy');
-  assert.equal(cacheDueOnBranch({ repo, stamp: '2026-12-20T1841Z', by: 'manual' }).due, true, 'by hand: always');
-  // daily --without cache: the folder's tree lacks it; without the flag it is there
   const s = staged();
   sealInto({ cacheDir: cacheDir(), out: s.folder, lockDir: s.lockDir, env: ENV, now: NOW, say: () => {} });
   const names = (tree) => git(['ls-tree', tree]).split('\n').map((l) => l.split('\t')[1]);
-  assert.ok(names(folderTree(git, s.folder)).includes('cache'));
+  assert.ok(names(folderTree(git, s.folder)).includes('cache'), 'the hourly copy (the artifact) holds it');
   assert.ok(!names(folderTree(git, s.folder, ['cache'])).includes('cache'));
   assert.ok(names(folderTree(git, s.folder, ['cache'])).includes('live.json'));
+  const y = fs.readFileSync(new URL('../.github/workflows/backup.yml', import.meta.url), 'utf8');
+  assert.match(y, /node scripts\/backup\.mjs daily --repo backup-branch --stage stage --stamp "\$STAMP" --without cache\n/, 'the branch step always leaves it out');
+  assert.match(y, /node scripts\/cachecopy\.mjs seal --cache pinned\/out\/cache --out "stage\/\$STAMP" --lock lock/);
+  assert.ok(y.indexOf('cachecopy.mjs seal') < y.indexOf('Upload the hourly copy'), 'sealed before the artifact is uploaded');
   assert.ok(execFileSync('git', ['--version']).length > 0);
 });

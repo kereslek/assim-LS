@@ -12,7 +12,6 @@
 //        --stamp YYYY-MM-DDTHHMMZ [--remote origin] [--dry-run] [--without cache]
 //   node scripts/backup.mjs rehearse --backups <dir of dated folders> --lock <repo lock dir> [--max-age-h 48]
 //   node scripts/backup.mjs d1-due --repo <backup branch clone, trees only is enough> --stamp YYYY-MM-DDTHHMMZ --by manual|loop|schedule
-//   node scripts/backup.mjs cache-due --repo <the same> --stamp YYYY-MM-DDTHHMMZ --by manual|loop|schedule
 //
 // make: copies the data branch's *.json to <stamp>/ and the repo's lock/*.json to <stamp>/lock/, after
 //   checking that every data file except lock.json and inbox.json is a sealed envelope ("lock":1), that
@@ -30,9 +29,9 @@
 //   after the stamp. It never decrypts: there is no passphrase here (the restore drill, scripts/restore.mjs, does).
 // d1-due: is the D1 archive's sealed copy due in this run (d1Due; scripts/d1.mjs backup makes it, in its own step,
 //   the one that holds the passphrase). Reads the backup branch's trees only.
-// cache-due: does the market caches' sealed copy (cache/market.json, scripts/cachecopy.mjs; in every hourly copy, so in R2's
-//   data/latest) go on the backup branch with this day's first copy: weekly, by the same rule as the D1 copy (cacheDue). When it
-//   does not, daily takes the folder --without cache (the branch keeps a week's copy, not every day's).
+// daily --without cache: the market caches' sealed copy (cache/market.json, scripts/cachecopy.mjs) stays in the hourly copy (the
+//   artifact, so R2's data/latest and the vault) and never goes on the branch: about 23 MB sealed a copy (20 Dec 2026), which
+//   would grow the branch, and every code bundle with it, past R2's 5 GB guard within months.
 // Public output: dates, counts and pass/fail only (never a file's content, and no file names).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -278,13 +277,11 @@ export function d1Due({ stamps, hasCopy, stamp, by, every = D1_EVERY }) {
   if (held.length) return { due: false, why: `this ${span} has an archive copy on the backup branch: ${held.at(-1)}` };
   return { due: true, why: `the day's first copy, and this ${span} has no archive copy on the backup branch yet` };
 }
-export function d1DueOnBranch({ repo, stamp, by, every = D1_EVERY, file = `${D1_DIR}/${D1_FILE}` }) {
+export function d1DueOnBranch({ repo, stamp, by, every = D1_EVERY }) {
   const git = gitIn(repo);
   const stamps = lsTree(git, 'HEAD^{tree}').filter((e) => e.type === 'tree' && stampTime(e.name) != null).map((e) => e.name);
-  return d1Due({ stamps, stamp, by, every, hasCopy: (s) => !!git(['ls-tree', 'HEAD', '--', `${s}/${file}`]) });
+  return d1Due({ stamps, stamp, by, every, hasCopy: (s) => !!git(['ls-tree', 'HEAD', '--', `${s}/${D1_DIR}/${D1_FILE}`]) });
 }
-// The market caches' copy on the branch: the D1 copy's rule (weekly; a run started by hand) for cache/market.json.
-export const cacheDueOnBranch = ({ repo, stamp, by }) => d1DueOnBranch({ repo, stamp, by, file: `${CACHE_DIR}/${CACHE_FILE}` });
 
 // ---- the restore rehearsal ---------------------------------------------------------------------------
 // Supports both layouts on the backup branch: data files at the folder's root (current) or under data/
@@ -362,11 +359,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (argv[0] === 'd1-due') {
       const r = d1DueOnBranch({ repo: arg('--repo'), stamp: arg('--stamp'), by: arg('--by', 'schedule') });
       console.log(`d1 copy due: ${r.due ? 'yes' : 'no'} (${r.why})`);
-    } else if (argv[0] === 'cache-due') {
-      const r = cacheDueOnBranch({ repo: arg('--repo'), stamp: arg('--stamp'), by: arg('--by', 'schedule') });
-      console.log(`market caches' copy on the branch due: ${r.due ? 'yes' : 'no'} (${r.why.replace('an archive copy', 'a market caches\' copy')})`);
     } else {
-      throw new Error('bad command: make, daily, rehearse, d1-due or cache-due');
+      throw new Error('bad command: make, daily, rehearse or d1-due');
     }
   } catch (e) {
     const m = String(e?.message || '');

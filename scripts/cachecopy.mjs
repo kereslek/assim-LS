@@ -2,8 +2,9 @@
 // out/cache holds public market data that is slow to read again (each token's daily and hourly price history, the CoinGecko
 // universe, the v3 pools' creation events, the verified-contract checks, the senders' fingerprints, the API day counts…), and
 // lives only in GitHub's actions cache (evicted after 7 days unused) or a server's disk. This seals it with the lock into the
-// dated backup folder as <stamp>/cache/market.json, so it travels with the copy: the hourly artifact, the backup branch (weekly,
-// like the D1 copy), and the off-site copy in R2 (data/latest/ is the newest hourly copy, byte for byte). Never plaintext off GitHub.
+// dated backup folder as <stamp>/cache/market.json, so it travels with the copy: the hourly artifact and the off-site copy in R2
+// (data/latest/ is the newest hourly copy, byte for byte), so the vault's nightly folders too; never the backup branch (about 23 MB
+// sealed a copy, 20 Dec 2026: scripts/backup.mjs daily --without cache). Never plaintext off GitHub.
 //
 //   node scripts/cachecopy.mjs seal --cache <out/cache> --out <staged backup folder> [--lock lock]
 //   node scripts/cachecopy.mjs check --backup <dated folder> [--lock lock] [--optional] [--max-age-h N]
