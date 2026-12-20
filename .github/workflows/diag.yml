@@ -12,11 +12,13 @@ name: diag
 # them the market price could value with the token amounts known one by one). apr: the APR audit (scripts/aprcheck.mjs: opens the
 # sealed data here, read-only, and prints the scanner's figures for a few named PUBLIC pools next to an independent rebuild from
 # chain logs; pool: a ';'-separated list of "PAIR FEE CHAIN VERSION", else the script's own list; public market data only).
+# hourly: DefiLlama's chart at period=1h (scripts/diag.mjs hourly): the request shapes on well-known tokens (URLs, statuses, the
+# error text), the coins × points limit, and the scanner's own token set from the market-data cache as counts only.
 on:
   workflow_dispatch:
     inputs:
       parts:
-        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr (comma list)'
+        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, hourly (comma list)'
         default: 'probe'
       pool:
         description: 'spikes: the pool to look at, in public market terms'
@@ -69,12 +71,19 @@ jobs:
           COINGECKO_KEY: ${{ secrets.COINGECKO_KEY }}
         run: node scripts/diag.mjs probe
       - name: Market-data caches (the universe, the API counts, each token's history; before the pool list)
-        if: contains(inputs.parts, 'events') || contains(inputs.parts, 'scan')
+        if: contains(inputs.parts, 'events') || contains(inputs.parts, 'scan') || contains(inputs.parts, 'hourly')
         uses: actions/cache/restore@v4
         with:
           path: out/cache
           key: history-${{ github.run_id }}
           restore-keys: history-
+      - name: Hourly prices (DefiLlama period=1h request shapes; well-known tokens' URLs, the scanner's own tokens as counts only)
+        if: contains(inputs.parts, 'hourly')
+        # the restored cache is only read here: removed again unless a later part uses it, so this part saves no cache copy
+        run: |
+          s=0; node scripts/diag.mjs hourly || s=$?
+          ${{ (contains(inputs.parts, 'events') || contains(inputs.parts, 'scan')) && 'true' || 'rm -rf out/cache' }}
+          exit $s
       - name: Pool list, fast (slow parts skipped)
         if: contains(inputs.parts, 'events') || contains(inputs.parts, 'scan')
         env:

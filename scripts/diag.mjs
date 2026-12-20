@@ -89,6 +89,107 @@ if (mode === 'probe') {
   done();
 }
 
+// hourly: DefiLlama's chart at period=1h (lib/history.mjs hourlyHistory), why the scan's requests get 400 (20 Dec 2026). Well-known
+// public tokens only for the request shapes (their URLs printed); the scanner's own token set (the market-data cache, when restored)
+// as counts only, never an address.
+if (mode === 'hourly') {
+  const L = 'https://coins.llama.fi', now = Math.floor(Date.now() / 1000), H = Math.floor(now / 3600) * 3600;
+  const KNOWN = ['0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '0xdac17f958d2ee523a2206206994597c13d831ec7',
+    '0x6b175474e89094c44da98b954eedeac495271d0f', '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', '0x1f9840a85d5af5bf1d1762f925bdaddc4201f984',
+    '0x514910771af9ca656af840dff83e8264ecf986ca', '0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9', '0x9f8f72aa9304c8b593d555f12ef6589cc3a579a2',
+    '0x5a98fcbea516cf06857215779fd812ca3bef1b32', '0xd533a949740bb3306d119cc777fa900ba034cd52', '0x6982508145454ce325ddbe47a25d4ec3d2311933',
+    '0x95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce', '0xc00e94cb662c3520282e6f5717214004a7f26888', '0xc011a73ee8576fb46f5e1c5751ca3b9fe0af2a6f',
+    '0xae7ab96520de3a18e5e111b5eaab095312d7fe84', '0x111111111117dc0aa78b770fa6a738034120c302', '0xc944e90c64b2c07662a292be6244bdf05cda44a7',
+    '0xc18360217d8f7ab5e7c516566761ea12ce7f9d72', '0x4d224452801aced8b2f0aebe155379bb5d594381', '0x6b3595068778dd592e39a122f4f5a5cf09c90fe2',
+    '0x0bc529c00c6401aef6d220be8c6ea1667f6ad93e', '0xba100000625a3754423978a60c9317c58a424e3d', '0xd33526068d116ce69f19a9ee46f0bd304f21a51f',
+    '0xbbbbca6a901c926f240b89eacb641d8aec7aeafd', '0x0f5d2fb29fb7d3cfee444a200298f468908cc942', '0x3845badade8e6dff049820680d1f14bd3903a5d0',
+    '0xbb0e17ef65f82ab018d8edd776e8dd940327b28b', '0x0d8775f648430679a709e98d2b0cb6250d2887ef', '0xe41d2489571d322189246dafa5ebde1f4699f498',
+    '0x4e3fbd56cd56c3e72c1403e103b45db9da5b9d2b', '0x3432b6a60d23ca0dfca7761b7ab56459d9c964d0', '0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0',
+    '0xae78736cd615f374d3085123a210448e74fc6393', '0xbe9895146f7af43049ca1c1ae358b0541ea49704', '0x7d1afa7b718fb893db30a3abc0cfc608aacfebb0'].map((a) => `ethereum:${a}`);
+  const k = (n) => KNOWN.slice(0, n).join(',');
+  const errText = (r) => clean(r.json?.message || r.json?.error || r.json?.errorMessage || r.text, 160);
+  const ask = async (url) => {
+    const r = await raw(url);
+    const coins = r.json?.coins ? Object.values(r.json.coins) : [];
+    const pts = coins.reduce((s, c) => s + (Array.isArray(c?.prices) ? c.prices.length : 0), 0);
+    const lastT = Math.max(-Infinity, ...coins.flatMap((c) => (c?.prices || []).map((p) => p.timestamp)));
+    await pause(700);
+    return { ...r, coins: coins.length, pts, lastAge: Number.isFinite(lastT) ? Math.round((now - lastT) / 60) : null, url };
+  };
+  const line = (r) => (r.status === 200 ? `HTTP 200, ${r.coins} coins, ${r.pts} points${r.lastAge != null ? `, newest ${r.lastAge} min old` : ''}` : `HTTP ${r.status}: ${errText(r)}`);
+  const q = (coins, qs) => `${L}/chart/${coins}?${qs}`;
+  // 1. the scan's own shapes. Incremental: from the last hour held (hour-aligned), span = ceil((now − start)/1 h) + 1, so the last
+  //    point asked can lie up to an hour in the future; first read: 31 days back in chunks of 240 points.
+  const a2 = H - 2 * 3600, nOld = Math.min(240, Math.ceil((now - a2) / 3600) + 1), nNow = Math.floor((now - a2) / 3600) + 1;
+  say('clock', `now is ${now - H} s past the hour; incremental start 2 h before the hour: the scan asks ${nOld} points (the last ${a2 + (nOld - 1) * 3600 - now} s ahead of now), ${nNow} reach no further than now`);
+  const shapes = [
+    ['scan incremental, 8 coins (last point ahead of now)', q(k(8), `start=${a2}&span=${nOld}&period=1h&searchWidth=600`)],
+    ['scan incremental, 1 coin (last point ahead of now)', q(k(1), `start=${a2}&span=${nOld}&period=1h&searchWidth=600`)],
+    ['incremental, 8 coins, last point no later than now', q(k(8), `start=${a2}&span=${nNow}&period=1h&searchWidth=600`)],
+    ['incremental, 1 coin, last point no later than now', q(k(1), `start=${a2}&span=${nNow}&period=1h&searchWidth=600`)],
+    ['1 coin, start at the hour, span 2 (second point ahead)', q(k(1), `start=${H}&span=2&period=1h&searchWidth=600`)],
+    ['1 coin, start at the hour, span 1', q(k(1), `start=${H}&span=1&period=1h&searchWidth=600`)],
+    ['scan first read, 8 coins, 240 points', q(k(8), `start=${now - 744 * 3600}&span=240&period=1h&searchWidth=600`)],
+    ['scan first read, 1 coin, 240 points', q(k(1), `start=${now - 744 * 3600}&span=240&period=1h&searchWidth=600`)],
+    ['end=now instead of start, 8 coins, span 4', q(k(8), `end=${now}&span=4&period=1h&searchWidth=600`)],
+    ['8 coins, span 4, no searchWidth', q(k(8), `start=${now - 3 * 3600}&span=4&period=1h`)],
+    ['8 coins, span 4, searchWidth 10m', q(k(8), `start=${now - 3 * 3600}&span=4&period=1h&searchWidth=10m`)],
+    ['8 coins, span 4, period 3600', q(k(8), `start=${now - 3 * 3600}&span=4&period=3600&searchWidth=600`)],
+    ['8 coins, start 40 days back, span 24', q(k(8), `start=${now - 40 * 86400}&span=24&period=1h&searchWidth=600`)],
+    ['7 coins + 1 unknown contract', q(k(7) + ',ethereum:0x000000000000000000000000000000000000dead', `start=${now - 3 * 3600}&span=4&period=1h&searchWidth=600`)],
+    ['7 coins + 1 malformed key', q(k(7) + ',ethereum:0xdead', `start=${now - 3 * 3600}&span=4&period=1h&searchWidth=600`)],
+    ['7 coins + 1 coin on another chain prefix', q(k(7) + ',base:0x4200000000000000000000000000000000000006', `start=${now - 3 * 3600}&span=4&period=1h&searchWidth=600`)],
+  ];
+  for (const [name, url] of shapes) { const r = await ask(url); say(`shape ${name}`, line(r)); }
+  say('shape url', `the first form in full: ${shapes[0][1].replace(L, '')}`);
+  // 2. the limit: coins × points, every point no later than now
+  const grid = [];
+  for (const n of [1, 4, 8, 16, 36]) for (const s of [4, 25, 100, 240, 500]) {
+    const r = await ask(q(k(n), `start=${now - (s - 1) * 3600}&span=${s}&period=1h&searchWidth=600`));
+    grid.push(`${n}×${s}=${n * s}: ${r.status === 200 ? `200 (${r.coins}c ${r.pts}p)` : `${r.status} ${errText(r).slice(0, 40)}`}`);
+  }
+  say('grid coins×span', grid.join('; '));
+  // 3. the scanner's own tokens (the market-data cache, when restored): counts only
+  let cache = null;
+  try { cache = JSON.parse(fs.readFileSync('out/cache/history-1h.json', 'utf8')); } catch { /* not restored */ }
+  if (cache?.entries) {
+    const keys = Object.keys(cache.entries), last = (x) => { const p = cache.entries[x]?.pts || []; return p.length ? p[p.length - 1][0] : null; };
+    const withPts = keys.filter((x) => last(x) != null), ages = withPts.map((x) => (now - last(x)) / 3600).sort((a, b) => a - b);
+    const startOf = (x) => Math.max(now - 744 * 3600, last(x) != null ? Math.floor(last(x) / 3600) * 3600 : -Infinity);
+    const groups = new Map();
+    for (const x of keys) { const s = startOf(x); if (!groups.has(s)) groups.set(s, []); groups.get(s).push(x); }
+    say('scanner tokens', `${keys.length} in the hourly cache (${keys.filter((x) => x.startsWith('ethereum:')).length} ethereum, ${keys.filter((x) => x.startsWith('base:')).length} base), ${withPts.length} with points; last point age median ${ages.length ? ages[Math.floor(ages.length / 2)].toFixed(1) : '—'} h, max ${ages.length ? ages.at(-1).toFixed(1) : '—'} h; ${groups.size} distinct start hours (the scan's batches never mix them)`);
+    const malformed = keys.filter((x) => !/^(ethereum|base):0x[0-9a-f]{40}$/.test(x)).length;
+    say('scanner keys', `${malformed} not of the form chain:0x + 40 hex`);
+    // the scan's old request for the first batches of the three largest start groups, and the same with no point ahead of now
+    const big = [...groups].sort((a, b) => b[1].length - a[1].length).slice(0, 3);
+    const tally = { old: {}, fixed: {} };
+    for (const [s, ks] of big) {
+      const part = ks.slice(0, 8).join(','), nO = Math.min(240, Math.ceil((now - s) / 3600) + 1), nF = Math.min(240, Math.floor((now - s) / 3600) + 1);
+      const o = await ask(q(part, `start=${s}&span=${nO}&period=1h&searchWidth=600`)), f = await ask(q(part, `start=${s}&span=${nF}&period=1h&searchWidth=600`));
+      const cat = (r) => (r.status === 200 ? `200 ${r.coins}/${Math.min(8, ks.length)} coins` : `${r.status} ${errText(r).slice(0, 60)}`);
+      tally.old[cat(o)] = (tally.old[cat(o)] || 0) + 1; tally.fixed[cat(f)] = (tally.fixed[cat(f)] || 0) + 1;
+    }
+    say('scanner batches', `old form: ${Object.entries(tally.old).map(([c, n]) => `${n}× ${c}`).join('; ')} · no point ahead of now: ${Object.entries(tally.fixed).map(([c, n]) => `${n}× ${c}`).join('; ')}`);
+    // single coins, no point ahead of now: does any coin of the set 400 alone?
+    const one = { ok: 0, empty: 0, refused: 0, why: {} };
+    for (const x of keys.filter((_, i) => i % Math.max(1, Math.floor(keys.length / 12)) === 0).slice(0, 12)) {
+      const r = await ask(q(x, `start=${now - 3 * 3600}&span=4&period=1h&searchWidth=600`));
+      if (r.status !== 200) { one.refused++; one.why[errText(r).slice(0, 50)] = (one.why[errText(r).slice(0, 50)] || 0) + 1; } else if (r.pts) one.ok++; else one.empty++;
+    }
+    say('scanner single coins', `12 sampled, span 4: answered with points ${one.ok}, answered empty ${one.empty}, refused ${one.refused}${one.refused ? ` (${Object.entries(one.why).map(([c, n]) => `${n}× ${c}`).join('; ')})` : ''}`);
+    // the scanner's own reader, as it is in this checkout, on the whole set with the production budget
+    const { hourlyHistory } = await import('../lib/history.mjs');
+    const { makeBudget } = await import('../lib/budget.mjs');
+    for (const [chain, cap] of [['ethereum', { ms: 20e3, calls: 12 }], ['base', { ms: 15e3, calls: 8 }]]) {
+      const ks = keys.filter((x) => x.startsWith(chain + ':'));
+      const t0 = Date.now(), r = await hourlyHistory(getJson, ks, { from: new Map(ks.map((x) => [x, last(x)])), budget: makeBudget(cap) });
+      say(`reader ${chain}`, `${r.series.size} of ${ks.length} tokens answered in ${r.calls} calls, ${Math.round((Date.now() - t0) / 1000)} s; ${r.skipped.length} left for later; unread ${r.unread.length}${r.lastError ? ` (${r.lastError})` : ''}${r.stats ? `; ${JSON.stringify(r.stats)}` : ''}`);
+    }
+  } else say('scanner tokens', 'no market-data cache restored');
+  done();
+}
+
 if (mode === 'events') {
   const PROVIDERS = {
     publicnode: 'https://ethereum-rpc.publicnode.com', drpc: 'https://eth.drpc.org', '1rpc': 'https://1rpc.io/eth',
