@@ -17,7 +17,7 @@ import { readV4Slot0, readV3Slot0, ZERO } from '../lib/pools.mjs';
 import { logsAdaptive } from '../lib/logs-adaptive.mjs';
 import { SWAP_TOPICS, decodeSwap, summarize, usdOfPair } from '../lib/swaps.mjs';
 import { feesVsAggregator } from '../lib/checks.mjs';
-import { parseGeckoPools, parseDexScreenerPairs } from '../lib/aggregators.mjs';
+import { parseGeckoPools, parseDexScreenerPairs, dexScreenerPairsNow } from '../lib/aggregators.mjs';
 
 const out = [], pub = console.log.bind(console);
 for (const m of ['log', 'info', 'debug', 'warn', 'error', 'trace', 'dir', 'table']) console[m] = () => {};
@@ -82,6 +82,16 @@ if (live?.pools?.length) {
   const swaps = (p) => p.w?.['24h']?.swaps;
   const bucket = (x) => [[0, 50], [50, 200], [200, 1000], [1000, Infinity]].map(([a, b]) => `${a}-${b === Infinity ? '∞' : b} swaps ${x.filter((p) => isNum(swaps(p)) && swaps(p) >= a && swaps(p) < b).length}`).join(', ');
   say(`  failing by the day's swaps: ${bucket(fails)}; all pools: ${bucket(P)}`);
+}
+
+// the read the scan now makes (lib/aggregators.mjs dexScreenerPairsNow): every pool of the pass, by chain, in batches
+const fresh = new Map();
+for (const chain of [...new Set((live?.pools || []).map((p) => p.chain))]) {
+  const P = live.pools.filter((p) => p.chain === chain), t0 = Date.now();
+  const r = await dexScreenerPairsNow(getJson, CHAINS[chain]?.dexscreener ?? chain, P.map((p) => p.id));
+  for (const [id, x] of r.got) fresh.set(id, { ...x, t: r.t });
+  const by = (f) => `v3 ${P.filter((p) => p.v === 3 && f(p)).length}, v4 ${P.filter((p) => p.v === 4 && f(p)).length}`;
+  say(`DexScreener pairs now (${chain}): ${P.length} pools in ${r.calls} calls, ${Math.round((Date.now() - t0) / 1000)} s; answered ${r.got.size} (${by((p) => r.got.has(lower(p.id)))}), with a 24 h volume ${[...r.got.values()].filter((x) => isNum(x.volumeUsd24h)).length}; unread ${r.unread.size}; not listed ${P.length - r.got.size - r.unread.size} (${by((p) => !r.got.has(lower(p.id)) && !r.unread.has(lower(p.id)))})`);
 }
 
 // ---- helpers ----
@@ -188,6 +198,8 @@ for (const w of WANT) {
     const dsV = dsRaw[0]?.volume || null;
     say(`DexScreener token list: ${dsRows ? `${dsRows.length} rows for this id` : 'unread'}${dsRaw.length ? ` · dex ${dsRaw[0].dexId}${dsRaw[0].labels ? ` [${dsRaw[0].labels.join(',')}]` : ''} · volume h24 ${usd(Number(dsV?.h24))}, h6 ${usd(Number(dsV?.h6))}, h1 ${usd(Number(dsV?.h1))}, m5 ${usd(Number(dsV?.m5))} · txns h24 ${dsRaw[0]?.txns?.h24 ? dsRaw[0].txns.h24.buys + dsRaw[0].txns.h24.sells : '—'}` : ''}`);
     say(`GeckoTerminal token list: ${gtRows ? `${gtRows.length} rows for this id${gtRows[0] ? ` · volume h24 ${usd(gtRows[0].volumeUsd24h)}` : ' (not in its first page)'}` : 'unread'} · pool page: ${ga ? `dex ${gtPool.data.relationships?.dex?.data?.id ?? '—'} · volume h24 ${usd(Number(ga.volume_usd?.h24))}, h6 ${usd(Number(ga.volume_usd?.h6))}, h1 ${usd(Number(ga.volume_usd?.h1))} · txns h24 ${ga.transactions?.h24 ? ga.transactions.h24.buys + ga.transactions.h24.sells : '—'}` : 'unread'} · hourly candles ${hours.size}`);
+    const fr = fresh.get(id);
+    say(`DexScreener pairs endpoint (the scan's read): ${fr ? `volume h24 ${usd(fr.volumeUsd24h)} at ${iso(fr.t)}; our window now ÷ it ${r3(fr.volumeUsd24h > 0 ? win(NOW - DAY, NOW).vol / fr.volumeUsd24h : null)}` : 'not answered'}`);
     const aggNow = Math.max(...[...(dsRows || []), ...(gtRows || [])].map((x) => x.volumeUsd24h).filter(isNum), -1);
     const agg = aggNow > 0 ? aggNow : null;
     // windows: the pass's own (its block's 24 h, at the pass's prices, as p.fees24h), and now's
