@@ -13,7 +13,8 @@
 //                                the raw scraped facts (lib/d1raw.mjs, migration 3) the restored snapshots.json (sx, tv, gt, the
 //                                day blocks) and the cache folder's price histories hold, into D1: every step of the raw sweep,
 //                                only what D1 lacks or holds at a lower rank, within the day's raw write budget (30,000 rows);
-//                                idempotent and resumable (run it again; the next UTC day for the budget). Then D1's rows per table
+//                                idempotent and resumable (run it again; the next UTC day for the budget). Then D1's rows per table.
+//                                A cached pool the newest live.json no longer lists takes its chain and tokens from D1's pools table
 // The archive's sealed copy (lib/d1backup.mjs, docs/RESTORE.md "The D1 archive"):
 //   node scripts/d1.mjs backup --out <staged backup folder> [--lock lock]
 //                                every table (schema and rows) read in key order within the read cap, sealed with the lock
@@ -290,10 +291,18 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     const v = Number((await c.raw(db, 'SELECT MAX(version) FROM schema_migrations')).rows[0]?.[0]) || 0;
     if (v < 3) { say(`schema version ${v}: the raw tables come with migration 3; run d1 setup first; nothing written`); return 1; }
     const m = await (args.loadRaw || rawSources)({ cacheDir: args.cache ?? null, now });
+    // the pools the caches still hold that live.json's pass no longer lists (scanned within 30 days): their chain and tokens from the
+    // archive's own pools table (written from live.json when each was first archived; the leak-sensitive check applies to them too)
+    const known = new Set((m.pools || []).map((p) => p.id)), more = [];
+    for (const [id, chain, t0, t1] of (await c.raw(db, 'SELECT pool_id, chain, token0, token1 FROM pools WHERE chain IS NOT NULL AND token0 IS NOT NULL AND token1 IS NOT NULL')).rows) {
+      if (!known.has(id)) { more.push({ id, chain, t0, t1 }); known.add(id); }
+    }
+    m.pools = [...(m.pools || []), ...more];
     const session = makeRawSession({ env, ...(fetchImpl ? { fetchImpl } : {}), exclude: m.exclude, now, clock, budget: { pass: Infinity, readPass: RAW.readDaily } });
     const rows = session.rowsOf(m);
     say(`the caches: ${KINDS.map((k) => `${fmt(rows[k].length)} ${k === 'exact' ? 'exact days' : k === 'tvl' ? 'tvl readings' : k === 'gt' ? 'gt days' : k === 'price' ? 'price days' : 'day blocks'}`).join(', ')}; `
-      + `${fmt(session.stats().unknown)} pool entries left out (not in live.json's pools); price histories in the cache folder: daily ${m.cache?.daily ? 'yes' : 'no'}, hourly ${m.cache?.hourly ? 'yes' : 'no'}`);
+      + `pools known ${fmt(m.pools.length - more.length)} from live.json and ${fmt(more.length)} more from the archive's pools table; ${fmt(session.stats().unknown)} pool entries left out (their tokens not known); `
+      + `price histories in the cache folder: daily ${m.cache?.daily ? 'yes' : 'no'}, hourly ${m.cache?.hourly ? 'yes' : 'no'}`);
     const t0 = clock();
     const r = await session.pass({ src: m, sweep: true, deadline: t0 + 25 * 60e3 });
     say(`sent ${KINDS.map((k) => `${fmt(r.sent[k])} ${k}`).join(', ')} (rows D1 lacked or held at a lower rank); written ${KINDS.map((k) => `${fmt(r.written[k])} ${k}`).join(', ')}`);

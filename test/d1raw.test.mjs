@@ -448,7 +448,14 @@ test('the backfill job (d1.mjs raw-backfill): refuses before migration 3; writes
   assert.ok(lines.some((l) => l.includes(`written ${all.exact.length} exact, ${all.tvl.length} tvl, ${all.price.length} price, ${all.gt.length} gt, ${all.block.length} block`)), lines.join('\n'));
   assert.ok(lines.some((l) => l.endsWith('complete: every step of the sweep done')));
   assert.ok(lines.some((l) => l.startsWith('D1 holds: raw_exact_day ')), lines.join('\n'));
-  assert.ok(lines.some((l) => /3 pool entries left out/.test(l)));
+  assert.ok(lines.some((l) => /pools known 5 from live\.json and 0 more from the archive's pools table; 3 pool entries left out/.test(l)), lines.join('\n'));
+  // a cached pool live.json no longer lists: known from the archive's own pools table (chain and tokens), so its rows go too
+  const h = await ready();
+  h.db.prepare('INSERT INTO pools (pool_id, chain, token0, token1, written_at) VALUES (?, ?, ?, ?, ?)').run(PU, 'ethereum', T0, T1, nowS);
+  lines.length = 0;
+  assert.equal(await job(h), 0);
+  assert.ok(lines.some((l) => /pools known 5 from live\.json and 1 more from the archive's pools table; 0 pool entries left out/.test(l)), lines.join('\n'));
+  assert.equal(h.one(`SELECT COUNT(*) AS n FROM raw_exact_day WHERE pool_id = '${PU}'`).n, w.sx.p.get(PU).d.size);
   clean(lines.join('\n'));
   lines.length = 0;
   assert.equal(await job(f, NOW + 60e3), 0);
