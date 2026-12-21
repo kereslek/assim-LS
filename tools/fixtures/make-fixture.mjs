@@ -224,7 +224,7 @@ const NEW_EXTRAS = [
 const NEW_POOL_MS = 72 * H, NEW_POOL_SENDERS = 20, BLOCKS_DAY = { ethereum: 7200, base: 43200 };
 
 // v0.9.0 (one price orientation per pair): two pairs whose pools hold their tokens in opposite on-chain orders. LUXA is the
-// LCX case: a v3 pool LUXA/WETH (token0 LUXA, price ≈ 0.0000180 WETH per LUXA) and a deeper v4 pool ETH/LUXA (native ETH as
+// thin-token case: a v3 pool LUXA/WETH (token0 LUXA, price ≈ 0.0000180 WETH per LUXA) and a deeper v4 pool ETH/LUXA (native ETH as
 // token0, price ≈ 55,556 LUXA per ETH); the page shows both as LUXA per ETH. USDT/USDC is a stablecoin pair near parity, one
 // pool each way round (the fixed ranking makes USDC the unit); RIVO/USDC (below) straddles the parity band. `flip` builds the pool, then swaps its tokens (price 1/x,
 // its sparkline 1/x); ETH/LUXA carries the zero address in `hooks`, as passes before 13 Dec 2026 wrote an unhooked v4 pool. Their own random stream, after every other pool, so no earlier draw moves.

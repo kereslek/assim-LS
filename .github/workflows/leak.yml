@@ -26,6 +26,8 @@ jobs:
           node-version: 22
       - name: Leak-check tests first (planted leaks must be found)
         run: node --test test/lock-leak.test.mjs
+      - name: Owner-sensitive terms guard (salted hashes only; file names and counts, never a term)
+        run: node --test test/sensitive.test.mjs && node scripts/sensitive-check.mjs
       # Every secret goes in as LEAK_SECRET_<NAME>; add a line here when a new secret is added.
       - name: Leak check (counts and yes/no only)
         env:

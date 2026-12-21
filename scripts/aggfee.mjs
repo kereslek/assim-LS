@@ -43,7 +43,12 @@ const pc = (x, d = 3) => (!isNum(x) ? '—' : `${(x * 100).toFixed(d)}%`);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const median = (a) => { const s = a.filter(isNum).sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
 
-const DEFAULT = 'ETH/LCX 1.10 ethereum 4; LCX/WETH 1.00 ethereum 3; UNI/WETH 0.30 ethereum 3; ETH/API3 1.10 ethereum 4; ETH/WOO 0.35 ethereum 4';
+// The default: well-known, busy benchmark pools (v3 and v4, Ethereum and Base), the APR audit's list, so the probe needs no
+// pool named by anyone; pass APR_POOLS (diag.yml's pool input) for others. A pool id after the version is allowed and
+// ignored here: only pools in the scanner's pass are read.
+const DEFAULT = 'USDC/WETH 0.05 ethereum 3 0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640; WETH/USDT 0.05 ethereum 3 0x11b815efb8f581194ae79006d24e0d814b7697f6; '
+  + 'UNI/WETH 0.30 ethereum 3 0x1d42064fc4beb5f8aaf85f4617ae8b3b5b8bd801; WETH/USDC 0.05 base 3 0xd0b53d9277642d899df5c87a3966a349a798f224; '
+  + 'ETH/USDC 0.05 ethereum 4 0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27';
 const WANT = String(process.env.APR_POOLS || DEFAULT).split(';').map((s) => s.trim()).filter(Boolean).map((s) => {
   const [pair, fee, chain, v] = s.split(/\s+/);
   return { pair, fee: Number(fee), chain: lower(chain), v: Number(v), label: `${pair} ${Number(fee).toFixed(2)}% ${chain} v${v}` };

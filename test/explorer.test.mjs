@@ -1,6 +1,6 @@
 // The exact-day reader's explorer fallback (lib/etherscan.mjs makeExplorerLogs, lib/exactfees.mjs exactFeesChain; the owner's
 // "yes etherscan", 20 Dec 2026), on made-up pools and a fake Etherscan (MOCKUP · MADE-UP NUMBERS). The probe of 15 Dec 2026
-// (diag apr, F2): ETH/LCX v4's 17 missing window days never read through the public log node within a pass; Etherscan's
+// (diag apr, F2): a thin 1% v4 pool's 17 missing window days never read through the public log node within a pass; Etherscan's
 // getLogs read the same days in seconds.
 //   - a chunk whose answer reaches the 1,000-row cap is split until none does; a single block at the cap is unread
 //   - a failed or partial read leaves the day unread, never 0; rows off the contract or the pool's id: unread

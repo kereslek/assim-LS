@@ -60,7 +60,11 @@ const lower = (a) => String(a || '').toLowerCase();
 const Q96 = 2 ** 96;
 const TICKET = 1000;
 
-const DEFAULT = 'ETH/LCX 1.10 ethereum 4; ETH/API3 1.10 ethereum 4; ETH/WOO 0.35 ethereum 4; WETH/SURPLUS 1.20 base 4; LCX/WETH 1.00 ethereum 3';
+// The default: well-known, busy benchmark pools (v3 and v4, Ethereum and Base) with their public ids, so the probe needs no
+// pool named by anyone; pass APR_POOLS (diag.yml's pool input) for others. Busy pools make a 30-day swap rebuild slow.
+const DEFAULT = 'USDC/WETH 0.05 ethereum 3 0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640; WETH/USDT 0.05 ethereum 3 0x11b815efb8f581194ae79006d24e0d814b7697f6; '
+  + 'UNI/WETH 0.30 ethereum 3 0x1d42064fc4beb5f8aaf85f4617ae8b3b5b8bd801; WETH/USDC 0.05 base 3 0xd0b53d9277642d899df5c87a3966a349a798f224; '
+  + 'ETH/USDC 0.05 ethereum 4 0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27';
 const WANT = String(process.env.APR_POOLS || DEFAULT).split(';').map((s) => s.trim()).filter(Boolean).map((s) => {
   const [pair, fee, chain, v, pid] = s.split(/\s+/); // pid (optional): the public pool id, for a pool not in the scanner's pass
   return { pair, fee: Number(fee), chain: lower(chain), v: Number(v), id: /^0x[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$/.test(pid || '') ? lower(pid) : null, label: `${pair} ${Number(fee).toFixed(2)}% ${chain} v${v}` };

@@ -8714,7 +8714,7 @@ async function testSim(browser) {
   }
 }
 // ---------- v0.9.0 · one price orientation per pair (the owner's "yes", 13 Dec 2026) ----------
-// Made-up fixtures: LUXA is the LCX case (a v3 pool LUXA/WETH, token0 LUXA, and a deeper v4 pool ETH/LUXA, native ETH as
+// Made-up fixtures: LUXA is the thin-token case (a v3 pool LUXA/WETH, token0 LUXA, and a deeper v4 pool ETH/LUXA, native ETH as
 // token0), USDT/USDC sits near parity with one pool each way round, RIVO/USDC straddles the parity band (its deep pool at 2.10,
 // its shallow one at 1.90). Every value expected here is worked out in the test from the raw data (1/x, [1/b, 1/a], e^(−o) − 1),
 // never read back from the page's own code.
@@ -8749,7 +8749,7 @@ function orTipOk(q, txt) { // a raw bar [ra, rb] whose prices and moves, turned 
 }
 async function testOrient(browser) {
   const X = OR_POOLS();
-  ok('orient: the fixtures hold the LCX case (token0 LUXA, token0 native ETH), a stablecoin pair each way round and a pair across the parity band',
+  ok('orient: the fixtures hold the thin-token case (token0 LUXA, token0 native ETH), a stablecoin pair each way round and a pair across the parity band',
     !!(X.lv3 && X.lv4 && X.s1 && X.s2 && X.rd && X.rs) && X.lv3.t0.sym === 'LUXA' && X.lv4.t0.sym === 'ETH' && X.s1.t1.sym === 'USDC' && X.s2.t0.sym === 'USDC' && X.rd.price > 2 && X.rs.price < 2 && X.rs.price > 0.5 && X.rd.tvlUsd > X.rs.tvlUsd);
   const views = DEVICE ? [{ phone: true }, { width: 1440 }] : [{ width: 393 }, { width: 1440 }];
   for (const o of views) {
@@ -8759,7 +8759,7 @@ async function testOrient(browser) {
     const off = FXD.live.pools.filter((q) => !H[q.id] || H[q.id].inv !== fxInv(q) || H[q.id].name !== fxName(q) || H[q.id].unit !== fxUnit(q));
     ok(`orient ${tag}: every pool reads as the rule says: one way round per pair, named BASE/QUOTE (${FXD.live.pools.length} pools, ${[...ORI_FX.values()].filter(Boolean).length} turned round)`, Object.keys(H).length === FXD.live.pools.length && !off.length, off.slice(0, 3).map((q) => `${q.pair}: ${JSON.stringify(H[q.id] || null)}`).join(' | '));
     const h3 = H[X.lv3.id] || {}, h4 = H[X.lv4.id] || {};
-    ok(`orient ${tag}: the LCX case: both pools in LUXA per (W)ETH, numbers ≥ 1 (${h3.px && Math.round(h3.px)} · ${h4.px && Math.round(h4.px)}), names WETH/LUXA and ETH/LUXA`,
+    ok(`orient ${tag}: the thin-token case: both pools in LUXA per (W)ETH, numbers ≥ 1 (${h3.px && Math.round(h3.px)} · ${h4.px && Math.round(h4.px)}), names WETH/LUXA and ETH/LUXA`,
       h3.unit === 'LUXA per WETH' && h4.unit === 'LUXA per ETH' && h3.name === 'WETH/LUXA' && h4.name === 'ETH/LUXA' && h3.px >= 1 && h4.px >= 1 && sig3(h3.px, 1 / X.lv3.price) && sig3(h4.px, X.lv4.price), JSON.stringify([h3, h4]));
     const a1 = H[X.s1.id] || {}, a2 = H[X.s2.id] || {}, r1 = H[X.rd.id] || {}, r2 = H[X.rs.id] || {};
     ok(`orient ${tag}: near parity the fixed ranking: both stablecoin pools in USDC per USDT (${a1.px} · ${a2.px && a2.px.toFixed(4)}), named USDT/USDC`,
@@ -8767,7 +8767,7 @@ async function testOrient(browser) {
     ok(`orient ${tag}: decided per pair, not per pool: RIVO's shallow pool (1.90, inside the parity band) follows its deep one (2.10): both RIVO per USDC`,
       r1.unit === 'RIVO per USDC' && r2.unit === 'RIVO per USDC' && r1.name === 'USDC/RIVO' && r2.name === 'USDC/RIVO' && sig3(r2.px, X.rs.price), JSON.stringify([r1, r2]));
     // 2 · the parity ranking never flips between passes: the stablecoin pair with its prices either side of 1, the deeper pool
-    // either one; TOVI/MUNT (MUNT a stablecoin by its address only) at 0.64 keeps MUNT the unit; the LCX pair whichever is deeper
+    // either one; TOVI/MUNT (MUNT a stablecoin by its address only) at 0.64 keeps MUNT the unit; the thin-token pair whichever is deeper
     const mk = (q, price, tvl) => ({ id: q.id, chain: q.chain, t0: q.t0, t1: q.t1, price, tvlUsd: tvl, offMarket: false });
     const tovi = FXD.live.pools.find((q) => q.pair === 'TOVI/MUNT');
     const runs = await p.evaluate((sets) => sets.map((s) => (window.__lpsHooks.ori ? window.__lpsHooks.ori(s) : {})), [

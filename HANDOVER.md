@@ -373,7 +373,10 @@ No contents are ever written here or in any public log. Kinds of personal data a
 | Market data (pools, fees, history) | `live.json`, `history.json`, `backtest.json`, `snapshots.json`, D1 | Sealed on `data` (market key; guests can read); D1 holds market data only and never writes `leakSensitive` pools |
 | Backups | `backup` branch, artifacts, D1 copies, R2, vault | The same sealed files unchanged; the D1 copy and the market caches' copy sealed under the owner slot |
 
-Guards: `leak.yml` (weekly scan of all branches, history and logs for private strings), `prune.yml` (runs older than 7 days
+Guards: `leak.yml` (weekly scan of all branches, history and logs for private strings), the owner-sensitive terms guard
+(`lib/sensitive.mjs`, `scripts/sensitive-check.mjs`, `test/sensitive.test.mjs`: no tracked file may name a term on a list kept
+only as salted SHA-256 hashes, such as a pool that would single out the owner's interest; it runs in every unit-test run and in
+`leak.yml`; add a term with `node scripts/sensitive-check.mjs --hash TERM`, never writing the term into the repo), `prune.yml` (runs older than 7 days
 deleted), low-profile site (blank root, unguessable folder, `noindex`, `no-referrer`). Obscurity is only an extra layer; the
 encryption protects the data.
 

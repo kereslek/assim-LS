@@ -192,7 +192,7 @@ test('B: a replay that starts before the last exact day\'s end counts only after
   assert.ok(w.lpFeesUsd + yd > 1.08 * tr7);
 });
 
-// a zeroed slot0 from one archive answer is not a creation: ETH/LCX v4's cache held its days only from a recent day on, as if
+// a zeroed slot0 from one archive answer is not a creation: a thin 1% v4 pool's cache held its days only from a recent day on, as if
 // the pool was born then, though its own snapshot rows went back 90 days
 test('B: a "not there" state read against what is known (an earlier held day, the first stored state) leaves the day unread, never a creation; a first day set so before is dropped and the days before it read (planted fault: the read believed)', async () => {
   const TODAY = Math.floor(NOW / DAY) * DAY, Q96 = 2n ** 96n, ID = '0x' + 'cd'.repeat(32);
@@ -265,7 +265,7 @@ test('B: a job that runs past its own cap is left and goes behind the days never
 
 // the queue as the probe of 15 Dec 2026 found it (diag run 49380223659, F0): days of pools with no swap head it, their empty
 // log answers unconfirmed (one node serves logs), each job running to its cap unread; behind them a pool that never reads,
-// and an ETH/LCX-like pool missing 17 of its window's days
+// and a thin-pool-like pool missing 17 of its window's days
 test('B: a 0-swap day reads as 0 from the pool\'s own state, with no log read; the 17 missing days of a pool behind a queue of empty and failing days fill within 3 passes (planted fault: the state without its counters, newest first, no cap)', async () => {
   const TODAY = Math.floor(NOW / DAY) * DAY, Q96 = 2n ** 96n, id = (c) => '0x' + c.repeat(32);
   const QS = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map(id), S = '0x' + 'cc'.repeat(20), L = id('dd');
@@ -306,7 +306,7 @@ test('B: a 0-swap day reads as 0 from the pool\'s own state, with no log read; t
   assert.equal(held(cache, L), 13, 'the planted fault: the queue of empty and failing days holds every pass');
 });
 
-// the probe of 15 Dec 2026 (diag run 49387230587, F2): ETH/LCX v4's missing days read slower than the 25 s cap (6 of 7 cut),
+// the probe of 15 Dec 2026 (diag run 49387230587, F2): a thin 1% v4 pool's missing days read slower than the 25 s cap (6 of 7 cut),
 // so a fixed cap cut each of them at the same point every pass, and they never filled
 test('B: a day slower than the 25 s cap gets 60 s, then 120 s, on its later tries: 17 days that each take 35 s to read fill (planted fault: a fixed 25 s cap)', async () => {
   const TODAY = Math.floor(NOW / DAY) * DAY, Q96 = 2n ** 96n, L = '0x' + 'dd'.repeat(32), F = '0x' + 'ee'.repeat(20), B = '0x' + 'ff'.repeat(20);
@@ -335,7 +335,7 @@ test('B: a day slower than the 25 s cap gets 60 s, then 120 s, on its later trie
   const held = (c) => c.p.get(L).d.size;
   let cache = start(), passes = 0;
   while (held(cache) < 30 && passes < 30) { await pass(cache); passes++; }
-  assert.equal(held(cache), 30, `ETH/LCX-like: ${held(cache)} of 30 days after ${passes} passes`);
+  assert.equal(held(cache), 30, `thin-pool-like: ${held(cache)} of 30 days after ${passes} passes`);
   assert.ok(passes <= 20, `${passes} passes (one 60 s pass, one slot, a 35 s day each)`);
   assert.equal(cache.p.get(F).d.size, 30, 'the fresh light days too');
   assert.ok((cache.u.get(`${B}|${TODAY - 2 * DAY}`) ?? 0) >= X.EXACT.chronic, 'the day that never reads ends behind everything');
@@ -372,7 +372,7 @@ test('B: replayOf books each swap\'s LP fee (the protocol\'s part out), v4 donat
 test('B: window-vs-replay passes within 10%, or where the swaps reproduce the counters along their path and the replay is whole; else it fails as before (planted fault: any gap explained)', () => {
   assert.equal(W.replayCheck(1.05), true);
   assert.equal(W.replayCheck(0.65), false, 'unexplained: a fail, the gem blocked as before');
-  assert.equal(W.replayCheck(0.65, { feeIdentity: true, replay: true }), true, 'ETH/LCX v4\'s case');
+  assert.equal(W.replayCheck(0.65, { feeIdentity: true, replay: true }), true, 'the thin v4 pool\'s case');
   assert.equal(W.replayCheck(0.65, { feeIdentity: true, replay: false }), false, 'no whole replay: the windows still count the counters');
   assert.equal(W.replayCheck(0.65, { feeIdentity: null, replay: true }), false);
   assert.equal(W.replayCheck(0.65, { feeIdentity: false, replay: true }), false);

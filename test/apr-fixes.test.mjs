@@ -277,7 +277,7 @@ test('fix 4: a re-centre pays the pair\'s cheapest liquid pool, else its own tie
   const own = run(s, '7d'), routed = run(s, '7d', { pool: { routeTier: 0.003 } });
   const N = 365 / own.rerangeDays;
   assert.ok(near(own.swapCost, N * 0.5 * (0.01 + 0.0005), 1e-9) && near(routed.swapCost, N * 0.00175, 1e-9));
-  assert.ok(near(own.swapCost / routed.swapCost, 3, 1e-9), 'about 3× (LCX and SURPLUS trade only in 1%+ pools)');
+  assert.ok(near(own.swapCost / routed.swapCost, 3, 1e-9), 'about 3× (some thin pairs trade only in 1%+ pools)');
   assert.ok(own.net < routed.net);
   // planted fault: the old min(tier, 0.3%) route reads the 1% pool's cost as the routed one
   const capped = (t) => (Number.isFinite(t) ? 0.5 * (Math.min(t, 0.003) + 0.0005) : null);
@@ -406,10 +406,10 @@ test('new fields: lpFeePct and protoFeePct from slot0 (0 read as zero, null unre
   };
   const cases = [
     [{ v: 3, fee: 10000, dex: 'uniswap', s: { feeProtocol: 0 } }, 1, 0],                       // a v3 1% pool, protocol off
-    [{ v: 3, fee: 10000, dex: 'uniswap', s: { feeProtocol: 102 } }, 10 / 12, 2 / 12],            // LCX/WETH: 1/6 each side
+    [{ v: 3, fee: 10000, dex: 'uniswap', s: { feeProtocol: 102 } }, 10 / 12, 2 / 12],            // a thin 1% v3 pool: 1/6 each side
     [{ v: 3, fee: 10000, dex: 'uniswap', s: { feeProtocol: null } }, null, null],                // slot0 unread
     [{ v: 3, fee: 2500, dex: 'pancakeswap', s: { feeProtocol: 3300 + 3400 * 65536 } }, 0.25 * (1 - 0.335), 0.25 * 0.335],
-    [{ v: 4, fee: 10000, s: { lpFee: 10000, protocolFee: 1000 + (1000 << 12) } }, 1, 0.1],       // ETH/LCX v4: 1% + 0.1%
+    [{ v: 4, fee: 10000, s: { lpFee: 10000, protocolFee: 1000 + (1000 << 12) } }, 1, 0.1],       // a thin 1% v4 pool: 1% + 0.1%
     [{ v: 4, fee: P.DYNAMIC_FEE, s: { lpFee: 12000, protocolFee: 0 } }, 1.2, 0],               // SURPLUS: dynamic, no protocol cut
     [{ v: 4, fee: 3000, s: { lpFee: 3000, protocolFee: 500 + (300 << 12) } }, 0.3, 0.04],        // two directions: the mean
     [{ v: 4, fee: 3000, s: { lpFee: null, protocolFee: 0 } }, null, 0],                          // lpFee unread
@@ -420,9 +420,9 @@ test('new fields: lpFeePct and protoFeePct from slot0 (0 read as zero, null unre
     assert.ok(eq(f.lpFeePct, lpPct) && eq(f.protoFeePct, protoPct), `${JSON.stringify(p)}: ${f.lpFeePct}, ${f.protoFeePct}`);
     assert.ok(eq(f.feeTier, b.feeTier) && eq(f.lpKeeps, b.lpKeeps) && f.dynamicFee === b.dynamicFee, `unchanged: ${JSON.stringify(p)}`);
   }
-  // ETH/LCX v4: the swap pays 1.099% in all, the LPs keep 90.9% of it, as the audit read on chain
-  const lcx = P.feeSettings({ v: 4, fee: 10000, s: { lpFee: 10000, protocolFee: 1000 + (1000 << 12) } });
-  assert.ok(Math.abs(lcx.feeTier - 0.010990) < 1e-9 && Math.abs(lcx.lpKeeps - 0.909) < 1e-3);
+  // a thin 1% v4 pool: the swap pays 1.099% in all, the LPs keep 90.9% of it, as the audit read on chain
+  const thin = P.feeSettings({ v: 4, fee: 10000, s: { lpFee: 10000, protocolFee: 1000 + (1000 << 12) } });
+  assert.ok(Math.abs(thin.feeTier - 0.010990) < 1e-9 && Math.abs(thin.lpKeeps - 0.909) < 1e-3);
   // planted fault: the protocol's share read as the LPs' (v3 1/6 swapped) is caught by the first check above
   assert.notEqual(P.feeSettings(cases[1][0]).lpFeePct, 2 / 12);
 });
