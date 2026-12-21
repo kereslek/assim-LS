@@ -67,7 +67,7 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
 | `site.yml` | dispatch (`page`, `only`, `repeat`, `probe`, `audit`) | Browser tests on made-up fixtures: WebKit iPhone 15 + Chromium Pixel 7, 3D and 2D looks |
 | `live-audit.yml` | after deploys, cron `43 4 * * *`, dispatch (`links`, `host` github/cloudflare) | Unlocks the live page and clicks every control (pass/fail only); `host=cloudflare` audits the Pages mirror |
 | `site-check.yml` | cron `41 6 * * 1`; dispatch | Live site headers and TLS, pass/fail |
-| `pools.yml` | push to `scripts/pools.mjs`, `scripts/scan.mjs`, itself; dispatch | One full scan outside the loop (pool list + scan + publish) |
+| `pools.yml` | dispatch only (since 21 Dec 2026; a code push no longer starts it) | One full scan outside the loop (pool list + scan + publish) |
 | `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits; `rpckeys`: the keyed RPC providers' measured limits and the exact-day reader before/after; `helius`: does `HELIUS_KEY` answer) |
 | `backtest.yml` | cron `41 4 * * *`; dispatch | Seals `backtest.json` (simulated LP positions on the top pools) |
 | `d1.yml` | dispatch (`mode`: check, setup, import, verify, audit, fix, restore-check, restore, raw-backfill) | D1 archive jobs; `raw-backfill`: the raw scraped facts from the data branch's `snapshots.json` and the loop's actions cache into D1 (idempotent, within 30,000 rows a day, resumable) |

@@ -1,7 +1,7 @@
 name: pools
 on:
-  push:
-    paths: ['scripts/pools.mjs', 'scripts/scan.mjs', '.github/workflows/pools.yml']   # lib changes: dispatch a run when needed
+  # dispatch only (21 Dec 2026): a push of the scanner's code no longer starts a real pass of unpinned code that
+  # publishes to the data branch; the live loop runs the pinned code, and a test pass is started by hand when needed
   workflow_dispatch:
 permissions:
   contents: write   # publish the sealed data branch (the owner approved replacing it each pass)
