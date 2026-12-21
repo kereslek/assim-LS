@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-cACbJdgec9s5ZmhIxjYsNNznU26vHBOg/cOK7tOjW0E='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CMsIxREM7EClOQa6y0zB3TMzRpm8TO6tVk77JS1jLFU=' 'sha256-YQ0a+jmsrje7VHTTvWVHpSJ/OjkYKTCk90Lp1Ov/3tw='; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://raw.githubusercontent.com https://assim-ls-api.kereslek.workers.dev; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06080B">
 <meta name="lps-data" content="https://raw.githubusercontent.com/kereslek/assim-LS/data/">
@@ -3223,11 +3223,11 @@ const pairName = (key) => { const p = pairPools(key)[0]; if (p && p.t0 && p.t1) 
 
 // ---------- v0.9.0 · one price orientation per pair (the owner's "yes", 13 Dec 2026) ----------
 // Every pool of a pair shows its price the same way round, decided once a pass and shared by every pool of the pair (WETH and
-// native ETH are one coin): "QUOTE per BASE" with the number ≥ 1, so the cheaper token is the unit (54,621 LCX per ETH, never
-// 0.0000183 WETH per LCX). It is decided from the pair's reference price, its deepest pool's (by TVL) current price, never
+// native ETH are one coin): "QUOTE per BASE" with the number ≥ 1, so the cheaper token is the unit (50,000 TOKX per ETH, never
+// 0.00002 WETH per TOKX). It is decided from the pair's reference price, its deepest pool's (by TVL) current price, never
 // pool by pool. Near parity (a reference between 0.5 and 2, or none read) a fixed ranking picks the quote, so it never flips
 // between passes: USD stablecoins first (USDC, USDT, DAI, then any other USD-pegged), then ETH/WETH, then BTC wrappers, then
-// the symbol first in A–Z order. Pool names follow it: BASE/QUOTE, each pool with its own symbols ("ETH/LCX", "WETH/LCX").
+// the symbol first in A–Z order. Pool names follow it: BASE/QUOTE, each pool with its own symbols ("ETH/TOKX", "WETH/TOKX").
 // Display only: ids, stored keys, favourites, links and data keep the on-chain order (price = token1 per token0). A pool shown
 // the other way round reads 1/x, a range [a, b] reads [1/b, 1/a], a log offset o reads −o (its charts mirror, so left is
 // always the lower price shown) and "% from the price" is worked out again from the shown price; an unread price stays "—".
@@ -3268,7 +3268,7 @@ const pxInv = (p) => { if (!p || !p.t0 || !p.t1) return false; if (ORI.live !== 
 const dPx = (p, x) => (!isNum(x) || !(x > 0) || !isFinite(x) ? null : pxInv(p) ? 1 / x : x); // a price as shown: unread (or 0) stays null, never 1/0
 const dPrice = (p) => dPx(p, p && p.price);
 const pxBase = (p) => (pxInv(p) ? p.t1 : p.t0), pxQuote = (p) => (pxInv(p) ? p.t0 : p.t1);
-const pxUnit = (p) => (p && p.t0 && p.t1 ? `${pxQuote(p).sym} per ${pxBase(p).sym}` : ''); // plain text ("LCX per ETH"): esc() it into markup
+const pxUnit = (p) => (p && p.t0 && p.t1 ? `${pxQuote(p).sym} per ${pxBase(p).sym}` : ''); // plain text ("TOKX per ETH"): esc() it into markup
 const pairTxt = (p) => { if (!p) return ''; const raw = String(p.pair || (p.t0 && p.t1 ? p.t0.sym + '/' + p.t1.sym : '')); if (!pxInv(p)) return raw; const s = raw.split('/'); return s.length === 2 ? s[1] + '/' + s[0] : `${p.t1.sym}/${p.t0.sym}`; };
 // the browser tests only: each pool as shown (made-up fixtures), and the rule alone over a list of pool-like objects
 if (window.__lpsHooks) window.__lpsHooks.oriShow = (p) => ({ inv: pxInv(p), name: pairTxt(p), unit: pxUnit(p), px: px(dPrice(p)) });
