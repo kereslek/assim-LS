@@ -319,8 +319,12 @@ export function remake(D, L) {
     const oldDays = windowDays(sx, { ...dec, mkt: (t) => book.pxOn(me, t), from }), newDays = windowDays(sx, { ...dec, mkt: mkt.px, from }), ex = windowExtras(sx, newDays, STATIC(p));
     const w24 = p.w?.['24h'], px1 = (t) => (usdHist?.[1] ? W.marketAt(usdHist[1], t, W.DAYPX) : null) ?? p.t1.usd;
     // the day's fees hour by hour as the counters grew (evenly where they did not): the store keeps the replay's sum only
-    const all = feeRows(series, cur), sp = W.counterSpans(all, W.PARTS), hr = Array.from({ length: 24 }, (_, k) => { const [a, b] = W.countersOver(sp, now - DAY + k * H, now - DAY + (k + 1) * H).raw; return (a / 10 ** dec.d0) * (p.t0.usd ?? 0) + (b / 10 ** dec.d1) * (p.t1.usd ?? 0); }), tot = sum(hr);
-    const replay = w24?.feeSrc?.s >= 0.5 && isNum(w24.lpFeesUsd) && p.t1.usd > 0 ? { from: now - DAY, to: now, swaps: Array.from({ length: 24 }, (_, k) => { const t = now - DAY + (k + 0.5) * H, q = (10 ** dec.d1 / px1(t)) * (tot > 0 ? hr[k] / tot : 1 / 24); return { t, raw: [0, w24.lpFeesUsd * q], ...(isNum(w24.volUsd) ? { vol: [0, w24.volUsd * q] } : {}) }; }) } : null;
+    const all = feeRows(series, cur), sp = W.counterSpans(all, W.PARTS), usdOver = (x, y) => { const [a, b] = W.countersOver(sp, x, y).raw; return (a / 10 ** dec.d0) * (p.t0.usd ?? 0) + (b / 10 ** dec.d1) * (p.t1.usd ?? 0); };
+    // the published 24 h window starts at the hourly row before it: that extra hour, from the counters, is in its figure too and
+    // must not be counted twice; a window that starts later earned nothing in the replay before its first row
+    const st = all.find((x) => x.t >= now - DAY - H)?.t ?? now - DAY, early = w24?.lpFeesUsd > 0 && st < now - DAY ? Math.max(0, 1 - usdOver(st, now - DAY) / w24.lpFeesUsd) : 1;
+    const hr = Array.from({ length: 24 }, (_, k) => usdOver(Math.max(st, now - DAY + k * H), Math.max(st, now - DAY + (k + 1) * H))), tot = sum(hr);
+    const replay = w24?.feeSrc?.s >= 0.5 && isNum(w24.lpFeesUsd) && p.t1.usd > 0 ? { from: now - DAY, to: now, swaps: Array.from({ length: 24 }, (_, k) => { const t = now - DAY + (k + 0.5) * H, q = (10 ** dec.d1 / px1(t)) * (tot > 0 ? hr[k] / tot : 1 / 24); return { t, raw: [0, w24.lpFeesUsd * early * q], ...(isNum(w24.volUsd) ? { vol: [0, w24.volUsd * early * q] } : {}) }; }) } : null;
     const volumes = p.dynamicFee || !gt || isNum(gt.miss) ? null : new Map([...(gt.days || [])].filter(([d, v]) => isNum(v[0]) && d >= from).map(([d, v]) => [d, v[0]]));
     const base = { feeTier: p.feeTier, routeTier: p.routeTier ?? null, lpKeeps: p.lpKeeps, ...dec, usd0: p.t0.usd ?? null, usd1: p.t1.usd ?? null, tvlUsd: tvlOf(p), gasUsd: (live.chains || []).find((c) => c.id === p.chain)?.gasUsd ?? null, walls: p.shape?.walls ?? null, checkList: p.checks || [], replay, usdHist };
     const flat = Array.from({ length: 33 * 24 }, (_, k) => ({ t: now - k * H, px: 1 })).reverse(); // the published volatility stands in (hourVariance below)
@@ -439,7 +443,8 @@ async function pricePaths(live, dir) {
 }
 
 // ---- the run (Actions) ------------------------------------------------------------------------------------------------
-// APR_PART=after: section F alone (no outside call), a minute instead of six.
+// APR_PART=after: section F alone (no outside call), a minute instead of six. APR_PART=ends: the top and the bottom 10% of every
+// ranked figure, on the new code's figures (scripts/aprends.mjs), about four minutes.
 export async function main({ env = process.env, now = Date.now(), getJson = null, pause = (ms) => new Promise((r) => setTimeout(r, ms)), out = null, data = null, gtMs = 4000, gtMax = 70, budgetMs = 6 * 60e3 } = {}) {
   const lines = [], KEYS = Object.entries(env).filter(([k, v]) => /KEY|TOKEN|PASS|SECRET/.test(k) && v && v.length >= 6).map(([, v]) => v), t0 = Date.now();
   let sens = [];
@@ -456,8 +461,9 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
     D = { live: store.get('live.json'), hist: store.get('history.json'), gt: unpackGt(snap?.gt), sx: unpackSx(snap?.sx), snaps: parseStore(snap), config: C.config, watchRead: W.read, watch: W.entries, configSealed: C.sealed, sensitive: C.config.leakSensitive || [] };
   }
   if (!D.usdHist && !data) D.usdHist = await pricePaths(D.live, env.APR_CACHE || 'pinned/out/cache');
-  const { live, hist, gt } = D, only = env.APR_PART === 'after' && !!D.sx;
+  const { live, hist, gt } = D, ends = env.APR_PART === 'ends' && !!D.sx, only = env.APR_PART === 'after' && !!D.sx;
   if (only) { getJson = async () => { throw new Error('not asked'); }; gtMax = 0; }
+  if (ends) gtMax = 0; // its own questions, for the pools at an end only (scripts/aprends.mjs)
   sens = (D.sensitive || []).filter((s) => typeof s === 'string').map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (!live?.pools?.length || !hist?.pools) { say('data: live or history missing, nothing to check'); return { code: 1, lines }; }
   const firstRow = (id) => { const h = hist.pools[id] || hist.pools[lower(id)], t = [h?.h?.[0]?.[0], h?.d?.[0]?.[0]].filter(isNum); return t.length ? Math.min(...t) : null; };
@@ -492,7 +498,12 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
     if (h) { ans++; ctx.get(p.id).hour = h; }
     await pause(gtMs);
   }
-  say(`GeckoTerminal hourly candles: ${ask.length} pools wanted (${good.length} a control group that agrees), ${asked} asked, ${ans} answered whole`);
+  if (!ends) say(`GeckoTerminal hourly candles: ${ask.length} pools wanted (${good.length} a control group that agrees), ${asked} asked, ${ans} answered whole`);
+  if (ends) {
+    const { runEnds } = await import('./aprends.mjs'), M = { exactfees: await import('../lib/exactfees.mjs'), windows: await import('../lib/windows.mjs'), sanity: await import('../lib/sanity.mjs'), chains: CHAINS };
+    let r = null; try { r = await runEnds(D, M, { say, pools, ctx: (p) => ctx.get(p.id), getJson, pause, gecko: (p) => CHAINS[p.chain]?.gecko, gtMs }); } catch (e) { say(`ends: ${cat(e)}`); if (data) throw e; }
+    say(`${Math.round((Date.now() - t0) / 1000)} s`); return { code: r ? 0 : 1, lines, ...r };
+  }
   const rows = pools.map((p) => { const X = ctx.get(p.id), R = runChecks(p, X); return { p, R, C: causesOf(p, X, R) }; });
   if (!only) report(rows, nameGuard({ pools, watchRead: D.watchRead, watch: D.watch, configSealed: D.configSealed, sensitive: D.sensitive }), { say });
   if (D.sx) {

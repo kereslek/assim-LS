@@ -23,7 +23,8 @@ name: diag
 # pass / fail / not checked, ratio quantiles, causes, and at most 25 public pools by ticker (never one that could be the
 # owner's). Alone it skips the unit tests (test.yml ran them on the same push), to spare Actions minutes. Its section F makes the
 # windows again with this branch's code and prints them beside the published ones (nothing written); pool: after runs that
-# section alone, in about a minute.
+# section alone, in about a minute; pool: ends judges the top and the bottom 10% of every ranked figure on this branch's own
+# figures (scripts/aprends.mjs: confirmed, explained, wrong or unconfirmed, each with its cause; nothing written), about 4 minutes.
 # rpckeys: the keyed RPC providers whose secret is set (ALCHEMY_KEY, INFURA_KEY; scripts/probe-keyrpc.mjs, lib/keyrpc.mjs): each
 # free plan's real limits on Ethereum and Base (latency, eth_getLogs block range and answer size on a busy public pool, archive
 # state 30-730 days back against the public archive nodes, bursts and batches) and the exact-day reader's days filled per pass on
@@ -98,7 +99,7 @@ jobs:
         timeout-minutes: 12
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
-          APR_PART: ${{ inputs.pool == 'after' && 'after' || '' }}
+          APR_PART: ${{ (inputs.pool == 'after' || inputs.pool == 'ends') && inputs.pool || '' }}
         run: node scripts/publish-data.mjs --restore && node scripts/aprround.mjs
       - name: Tier days (public data only; no lock)
         if: contains(inputs.parts, 'tiers')
