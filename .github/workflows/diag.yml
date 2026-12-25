@@ -18,6 +18,10 @@ name: diag
 # aggfee: the pool check fees-vs-aggregator taken apart (scripts/aggfee.mjs: opens the sealed data here, read-only): for the
 # named PUBLIC pools (pool: as apr) our 24 h fees and volume from the day's swaps, the aggregators' 24 h volume, the implied
 # fee rate, each window's ends, GeckoTerminal's hourly candles over our own hours; and the pass's check counts. Market data only.
+# round1: the APR check over EVERY tracked pool (scripts/aprround.mjs: opens the sealed data here, read-only; run it alone and
+# soon after a scan): fees and APRs against DexScreener, GeckoTerminal and DefiLlama, and each figure rebuilt from its parts;
+# pass / fail / not checked, ratio quantiles, causes, and at most 25 public pools by ticker (never one that could be the
+# owner's). Alone it skips the unit tests (test.yml ran them on the same push), to spare Actions minutes.
 # rpckeys: the keyed RPC providers whose secret is set (ALCHEMY_KEY, INFURA_KEY; scripts/probe-keyrpc.mjs, lib/keyrpc.mjs): each
 # free plan's real limits on Ethereum and Base (latency, eth_getLogs block range and answer size on a busy public pool, archive
 # state 30-730 days back against the public archive nodes, bursts and batches) and the exact-day reader's days filled per pass on
@@ -29,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, hourly, rpckeys, helius (comma list)'
+        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, round1, hourly, rpckeys, helius (comma list)'
         default: 'probe'
       pool:
         description: 'spikes: the pool to look at, in public market terms'
@@ -49,6 +53,7 @@ jobs:
         with:
           node-version: 22
       - name: Unit tests first
+        if: inputs.parts != 'round1'
         run: node --test test/*.test.mjs
       - name: Fee spikes (the sealed history opened here; public log dates, ratios, spans and counts only)
         if: contains(inputs.parts, 'spikes')
@@ -79,6 +84,12 @@ jobs:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
           APR_POOLS: ${{ contains(inputs.pool, ';') && inputs.pool || '' }}
         run: node scripts/publish-data.mjs --restore && node scripts/aggfee.mjs
+      - name: APR check, every pool (the sealed data opened here read-only; public log counts, ratios and public tickers only)
+        if: contains(inputs.parts, 'round1')
+        timeout-minutes: 12
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: node scripts/publish-data.mjs --restore && node scripts/aprround.mjs
       - name: Tier days (public data only; no lock)
         if: contains(inputs.parts, 'tiers')
         run: node scripts/probe-tiers.mjs

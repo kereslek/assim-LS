@@ -326,6 +326,7 @@ Check ids in `health.checks` (each across every chain scanned: false if any chai
        // swapCost = re-ranges a year × ½ × (the pool's routeTier + 0.05% impact): the pair's cheapest liquid pool, else the
        //   pool's own tier (before 14 Dec 2026 min(tier, 0.3%), a cheaper route assumed: 1%+ pools cost about 3× that)
   aggApr: <fees ÷ total TVL: "what trackers show">,
+       // (diag part round1, scripts/aprround.mjs, rebuilds these and compares every pool's fees with outside sources: read-only)
   top3Share: <0..1|null>,       // the share of the window's fees its 3 biggest days earned, over the days the gem's yield reads
                                 //   (the daily record's last 7 or 30 entries); null for 24h and with under 4 days of data
   netEx3: <annualised fraction|null>,   // the net APR without those 3 days: feeApr × (the other days' mean ÷ every day's mean)
