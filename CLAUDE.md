@@ -10,7 +10,7 @@
 
 ## Standing rules from the owner (1 Nov 2026)
 
-- **Usage budget (owner, 1 Nov 2026; replaces the earlier rules).** Use at most 80% of each 5-hour usage window, and stop whenever weekly usage reaches 80%, resuming after the weekly reset (Saturday 06:00 in the owner's time zone). At most 4 helper agents run at a time.
+- **Usage budget (owner, 1 Nov 2026; replaces the earlier rules).** Use at most about 75% of each 5-hour usage window (owner, 25 Dec 2026; was 80%), then wait for the next window and carry on by itself; stop whenever weekly usage reaches 80%, resuming after the weekly reset (Saturday 06:00 in the owner's time zone). At most 4 helper agents run at a time.
   - Claude sees only a warning flag per window (`get_session` → `rate_limit_info`: status allowed / allowed_warning, which window, reset time), never percentages. The weekly flag already shows at about 60%, so it can't mark 80%.
   - 5-hour windows: stop at the first 5-hour warning (finish the current small step, commit and push, tell helpers to stop, schedule a wake-up for the window's reset). When the next 5-hour window opens, just continue normally: no need to ask.
   - Weekly: the owner reads the % in the Claude app (Settings → Usage). Project the burn from the owner's readings and stop at a projected 75–80%. When unsure, ping the owner once for the %, and pause until they answer or the weekly reset.
