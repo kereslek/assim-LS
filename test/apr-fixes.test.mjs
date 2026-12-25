@@ -157,7 +157,9 @@ const jumpL = (t) => { const h = (t % DAY) / HOUR; return h >= 8 && h < 16 ? 10n
 test('fix 2: the 30-day window counts the exact swap days: within 2% of the swaps where the counters read 30% low (planted fault: exact days ignored)', () => {
   const s = sim({ L: jumpL, price: (t) => 2.5 * Math.exp(0.002 * Math.sin(t / 3.1e6)) });
   const from = firstFeeRow(s.series, '30d').t, tr = truth(s.swaps, from, NOW);
-  const plain = run(s, '30d'), ex = run(s, '30d', { pool: { exact: s.exact } });
+  // the counters alone, over the daily rows and unquestioned, as they were read until 25 Dec 2026 (test/feedays.test.mjs)
+  const daily = { view: (sr, t, ms) => ({ ...W.PARTS.view(sr, t, ms), h: [] }), unproven: () => false };
+  const plain = run(s, '30d', { parts: daily }), ex = run(s, '30d', { pool: { exact: s.exact } });
   assert.ok(plain.lpFeesUsd < 0.8 * tr, `precondition: the counters alone read ${(plain.lpFeesUsd / tr).toFixed(3)} of the swaps`);
   assert.ok(near(ex.lpFeesUsd, tr, 0.02), `with the exact days: ${(ex.lpFeesUsd / tr).toFixed(4)} of the swaps`);
   assert.ok(near(ex.volUsd, tr / 0.01, 0.02), 'volume follows');
@@ -176,7 +178,7 @@ test('fix 2: the 30-day window counts the exact swap days: within 2% of the swap
   const tr7 = truth(s.swaps, firstFeeRow(s.series, '7d').t, NOW);
   assert.ok(near(run(s, '7d', { pool: { exact: s.exact } }).lpFeesUsd, tr7, 0.01));
   // planted fault: a window maths that ignores the exact days reads the counters' 30% shortfall again
-  assert.ok(run(s, '30d', { pool: { exact: s.exact }, parts: { exactDays: () => new Map() } }).lpFeesUsd < 0.8 * tr);
+  assert.ok(run(s, '30d', { pool: { exact: s.exact }, parts: { ...daily, exactDays: () => new Map() } }).lpFeesUsd < 0.8 * tr);
 });
 
 test('fix 2: a day the swaps were not read is the counters\' (never 0); a q-only day counts only with its pool price within 10% of the market', () => {

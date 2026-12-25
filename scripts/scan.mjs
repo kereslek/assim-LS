@@ -42,9 +42,9 @@ import { marketBlock, carryMarket } from '../lib/market.mjs';
 import { DAY, parseStore, serializeStore, mergeStore, pastBlockAnswer } from '../lib/snapshots.mjs';
 import { BACKFILL, blockClock, storePoints, planBackfill, runBudgeted, retryJobs, readBackfill, probeMoments, oldestMissing } from '../lib/backfill.mjs';
 import { FEEHIST, DEEP_RANK, deepMoments, foldDeep, feeYear, fetchVolumes, packGt, unpackGt, windowSeries, median as midOf } from '../lib/feehist.mjs';
-import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, explorerLine, windowDays, replayOf, FILTER_TOPICS } from '../lib/exactfees.mjs';
+import { exactFeesChain, chainIo, emptyCache, packSx, unpackSx, exactLine, explorerLine, windowDays, windowExtras, replayOf, FILTER_TOPICS } from '../lib/exactfees.mjs';
 import { TVLHIST, endOfDay, reachDay, balanceCalls, readBalances, holdings, mapHoldings, emptyTv, tvHeld, touchTv, recordTv, packTv, unpackTv, tvlMoments, unionMoments, volTvlYear, tvlLines, splitWanted } from '../lib/tvlhist.mjs';
-import { allWindows, gemWarnings, isHooked, replayCheck, marketAt, DAYPX } from '../lib/windows.mjs';
+import { allWindows, gemWarnings, isHooked, replayCheck, marketAt, dayMarket, DAYPX } from '../lib/windows.mjs';
 import { buildPairs, pairKey } from '../lib/pairs.mjs';
 import { routeTiers, ROUTE } from '../lib/economics.mjs';
 import { historyRows } from '../lib/charts.mjs';
@@ -1025,7 +1025,37 @@ async function writeOutputs() {
   // GeckoTerminal's base token. The windows count a settled day the swaps gave with only its token1 total held (read before
   // the split, 11 Dec 2026) only when the pool's own price that day was within 10% of it (lib/exactfees.mjs windowDays);
   // the history's sanity gates below judge every exact figure by the same book.
+  // A token the book holds no close of that day (USDT, nearly always a candle's quote side) takes its own market price
+  // (lib/windows.mjs dayMarket).
   const mktBook = marketBook(mapped.map(mktPool), gtCache);
+  // Exact fees (lib/exactfees.mjs, docs/DATA.md history.json y 's'): each pool's settled UTC days summed from its own
+  // swaps, read once and kept in snapshots.json sx; newest days first, the pools in the last pass's order (gem first), new
+  // ones after them, largest first, within each chain's caps.exact (READ_CAPS {"<chain>": {"exact": {...}}} lowers them),
+  // the chains side by side. Before the windows (25 Dec 2026): a day read this pass counts in this pass's windows; read
+  // after them, as until then, it waited for the next pass, 8 hours on at the economy pace.
+  const lastRank = new Map((prev?.pools || []).map((x, i) => [x.id, i])), exactRank = (p) => lastRank.get(p.id) ?? lastRank.size;
+  // a part that breaks is "broke" in the line and changes nothing else in the pass
+  const exRuns = snapsOk ? await Promise.all(ctxs.map((X) => timed(X.CH.prefix + 'exact fees', async () => {
+    try {
+      const budget = makeBudget({ ...(X.CH.caps?.exact || {}), ...(CAP_OVERRIDE[X.CH.id]?.exact || {}) });
+      // w: each pool's swaps in the last 24 h (step 3), so a busy pool's day is a job of its own (lib/exactfees.mjs cutGroups)
+      // seenAt: the pool's first stored state with a price (its snapshot rows): a "not there" read after it is a bad answer,
+      // never its creation (lib/exactfees.mjs existedBefore)
+      const seenAt = (id) => { let m = null; const s2 = snaps2.get(id); for (const r of [...(s2?.d || []), ...(s2?.h || [])]) if (r.sqrtPriceX96 != null && BigInt(r.sqrtPriceX96) > 0n && isNum(r.t) && (m == null || r.t < m)) m = r.t; return m; };
+      const pools = mapped.filter((p) => p.chain === X.CH.id).sort((a, b) => exactRank(a) - exactRank(b) || (b.tvl ?? b.mapUsd ?? 0) - (a.tvl ?? a.mapUsd ?? 0)).map((p) => ({ id: p.id, v: p.v, dex: p.dex, fee: p.fee, createdAt: isNum(p.createdAt) ? p.createdAt * 1000 : null, seenAt: seenAt(p.id), w: X.sums?.get(p.id)?.swaps ?? null }));
+      // a chain whose own 24 h swap read got no answer at all this pass waits (its log nodes are not serving); one
+      // its swaps cap cut short still reads within its own cap
+      // Base: no day past its archive nodes' reach (lib/chains.mjs archiveDays); those days stay null
+      const reachMs = isNum(X.CH.archiveDays) ? X.CH.archiveDays * DAY : null;
+      // the explorer's fallback for days the log node never reads within a pass (lib/etherscan.mjs makeExplorerLogs, Ethereum
+      // only): at most EXPLORER.perSec calls a second, perPass this pass, perDay today (every Etherscan call of the day, the
+      // API counter); the key travels only in the request
+      const explorer = EXPLORER.chains.includes(X.CH.id) && process.env.ETHERSCAN_KEY ? makeExplorerLogs({ getJson, key: process.env.ETHERSCAN_KEY, chainId: X.CH.etherscan, poolManager: X.CH.c.v4PoolManager, topics: FILTER_TOPICS, dayUsed: () => apis.used('etherscan') }) : null;
+      const r = await exactFeesChain({ chain: X.CH.id, pools, cache: sxCache, now: X.passT, reachMs, io: chainIo(X.CH, { budget, head: X.block }), budget, explorer, hold: X.swapGroups && X.unreadGroups === X.swapGroups ? 'swaps unread' : null });
+      return { ...r, ms: budget.elapsed(), calls: budget.used() };
+    } catch (e) { console.error(e); return { chain: X.CH.id, broke: errWord(e), changed: false }; }
+  }))) : [];
+  const exChanged = exRuns.some((r) => r.changed);
   // every window per pool
   const firstAt = new Map((prev?.pools || []).map((x) => [x.id, x.gemFirstAt ?? null]));
   const prevPool = new Map((prev?.pools || []).map((x) => [x.id, x]));
@@ -1102,8 +1132,13 @@ async function writeOutputs() {
     const coin = coinOfPool(p), cv = coin ? cx.vol.get(coin) : null;
     const cex = { ...cexScreen({ cexVol24: cv?.usd ?? null, in9Usd: p.in9Usd ?? null, feeTier, sigmaDay: p.sigma ?? null, blocksPerDay: X.DAY_BLOCKS, t: cv?.t ?? null }), coin: cv ? coin : null, src: cv?.src ?? null, venues: cv?.venues ?? null };
     const cur = { ...p.row, aboveShare: p.aboveShare ?? null, segments: seg || undefined };
-    // the settled days the swaps gave (lib/exactfees.mjs windowDays), counted by the windows in place of the counters
-    const mP = mktPool(p), exactDays = windowDays(sxCache.p.get(p.id), { d0: t0.decimals, d1: t1.decimals, mkt: (t) => mktBook.pxOn(mP, t), from: X.passT - 32 * DAY });
+    // the settled days the swaps gave (lib/exactfees.mjs windowDays), this pass's included, counted by the windows
+    // in place of the counters, with their volume and the fees no swap paid (windowExtras); and the settled days' volume by
+    // GeckoTerminal's candles, which the windows use only once it is proven on the pool's own swap-read days (lib/windows.mjs
+    // PROOF; never for a dynamic fee, whose rate on a past day is not known)
+    const sxP = sxCache.p.get(p.id), exactDays = windowDays(sxP, { d0: t0.decimals, d1: t1.decimals, mkt: dayMarket(mktBook, mktPool(p), p.usdHist).px, from: X.passT - 32 * DAY });
+    const dyn = p.v === 4 && p.fee === DYNAMIC_FEE, extras = windowExtras(sxP, exactDays, dyn ? {} : { feeTier, keeps }), gtP = gtCache.get(p.id);
+    const volumes = dyn || !gtP || isNum(gtP.miss) ? null : new Map([...gtP.days].filter(([d, v]) => isNum(v[0]) && d >= X.passT - 32 * DAY).map(([d, v]) => [d, v[0]]));
     // the last 24 hours' swap replay (step 3's read, lib/exactfees.mjs replayOf): it stands in for the counters after the last
     // exact day in every window (lib/windows.mjs pool.replay); each swap at its block's moment from the pass's block and the
     // chain's block time; null when the read was not made or a fee can't be worked out (the counters stand)
@@ -1112,7 +1147,7 @@ async function writeOutputs() {
     const winsWith = (cks, over = {}) => allWindows({
       series, cur, chain: p.chain, config,
       pool: { feeTier, routeTier: p.routeTier ?? null, lpKeeps: keeps, d0: t0.decimals, d1: t1.decimals, usd0: t0.usd ?? null, usd1: t1.usd ?? null, tvlUsd: p.tvl ?? p.mapUsd ?? null,
-        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex, market: p.mktPath ?? null, marketH: p.mktPathH ?? null, exact: exactDays, replay, usdHist: p.usdHist ?? null,
+        gasUsd: X.gasUsd, walls: p.walls ?? null, inactiveShare: p.sticky ?? null, warnings, checkList: cks, flowq, cex, market: p.mktPath ?? null, marketH: p.mktPathH ?? null, exact: exactDays, exactVol: extras.vol, oneOff: extras.one, volumes, replay, usdHist: p.usdHist ?? null,
         flow: (() => {
           if (X.unreadIds.has(p.id)) return {};
           // traders a week: distinct senders over the last 7 days (lib/flowq.mjs sendersWeek), for every window's gem
@@ -1136,8 +1171,9 @@ async function writeOutputs() {
     // (fee-identity passed), so the counters' one liquidity figure an interval is what is off (liquidity moved, or the price
     // crossed a large position's edge, within the hour) and the windows count the replay (pool.replay) in their place. A
     // replay that is not whole (null) leaves the counters in the windows, and the difference unexplained: a fail, as before.
-    // (both at today's prices, as p.fees24h: the check compares the two reads of the same fees, not their prices)
-    const w24 = winsWith([...checks, { id: 'window-vs-replay', ok: null }], { replay: null, usdHist: null })['24h'];
+    // (both at today's prices, as p.fees24h: the check compares the two reads of the same fees, not their prices; the counters
+    // alone: no exact day or proven volume stands in for them)
+    const w24 = winsWith([...checks, { id: 'window-vs-replay', ok: null }], { replay: null, usdHist: null, exact: null, volumes: null })['24h'];
     const wr = w24?.lpFeesUsd != null && p.fees24h > 0 ? w24.lpFeesUsd / p.fees24h : null;
     const fid = checks.find((c) => c.id === 'fee-identity')?.ok ?? null;
     checks.push({ id: 'window-vs-replay', label: '24 h fees from the counters vs the swap replay', ok: replayCheck(wr, { feeIdentity: fid, replay: replay != null }) });
@@ -1239,34 +1275,6 @@ async function writeOutputs() {
       `${f.got} of ${f.asked} coins read (${f.unlisted} listed nowhere, ${f.mismatched} price mismatch, ${f.ambiguous} ambiguous ticker, ${f.unpriced} unpriced); venues ${Object.entries(f.venues).map(([k, v]) => `${k} ${v == null ? 'unread' : `${v} markets`}`).join(', ')}; ${f.note}${f.lastError ? `, last error ${f.lastError}` : ''}`}; pools with exchange volume: CoinGecko ${srcN('coingecko')}, exchanges ${srcN('exchanges')}`);
   }
   pub(`flow quality (${defaultWindow}): retail share ${fq('retailShare')}, drift ${fq('driftCorr')}, routing ${fq('routing')} of ${out.length} pools; exchange ratio ${out.filter((x) => x.cex.cexRatio != null).length}; lanes: new ${discovery.newPools.length}, exchange-led ${discovery.cexLed.length}, retail ${discovery.retailUp.length}`);
-  // Exact fees (lib/exactfees.mjs, docs/DATA.md history.json y 's'): each pool's settled UTC days summed from its own
-  // swaps, read once and kept in snapshots.json sx; newest days first, the pools in the dashboard's order (gem first),
-  // within each chain's caps.exact (READ_CAPS {"<chain>": {"exact": {...}}} lowers them), the chains side by side.
-  // Then every pool's year of fee rows (lib/feehist.mjs feeYear: swaps over counters over estimates) and the public
-  // line: counts, one ratio and seconds only.
-  const mById = new Map(mapped.map((p) => [p.id, p]));
-  // a part that breaks is "broke" in the line and changes nothing else in the pass
-  const exRuns = snapsOk ? await Promise.all(ctxs.map((X) => timed(X.CH.prefix + 'exact fees', async () => {
-    try {
-      const budget = makeBudget({ ...(X.CH.caps?.exact || {}), ...(CAP_OVERRIDE[X.CH.id]?.exact || {}) });
-      // w: each pool's swaps in the last 24 h (step 3), so a busy pool's day is a job of its own (lib/exactfees.mjs cutGroups)
-      // seenAt: the pool's first stored state with a price (its snapshot rows): a "not there" read after it is a bad answer,
-      // never its creation (lib/exactfees.mjs existedBefore)
-      const seenAt = (id) => { let m = null; const s2 = snaps2.get(id); for (const r of [...(s2?.d || []), ...(s2?.h || [])]) if (r.sqrtPriceX96 != null && BigInt(r.sqrtPriceX96) > 0n && isNum(r.t) && (m == null || r.t < m)) m = r.t; return m; };
-      const pools = out.filter((x) => x.chain === X.CH.id).map((x) => mById.get(x.id)).map((p) => ({ id: p.id, v: p.v, dex: p.dex, fee: p.fee, createdAt: isNum(p.createdAt) ? p.createdAt * 1000 : null, seenAt: seenAt(p.id), w: X.sums?.get(p.id)?.swaps ?? null }));
-      // a chain whose own 24 h swap read got no answer at all this pass waits (its log nodes are not serving); one
-      // its swaps cap cut short still reads within its own cap
-      // Base: no day past its archive nodes' reach (lib/chains.mjs archiveDays); those days stay null
-      const reachMs = isNum(X.CH.archiveDays) ? X.CH.archiveDays * DAY : null;
-      // the explorer's fallback for days the log node never reads within a pass (lib/etherscan.mjs makeExplorerLogs, Ethereum
-      // only): at most EXPLORER.perSec calls a second, perPass this pass, perDay today (every Etherscan call of the day, the
-      // API counter); the key travels only in the request
-      const explorer = EXPLORER.chains.includes(X.CH.id) && process.env.ETHERSCAN_KEY ? makeExplorerLogs({ getJson, key: process.env.ETHERSCAN_KEY, chainId: X.CH.etherscan, poolManager: X.CH.c.v4PoolManager, topics: FILTER_TOPICS, dayUsed: () => apis.used('etherscan') }) : null;
-      const r = await exactFeesChain({ chain: X.CH.id, pools, cache: sxCache, now: X.passT, reachMs, io: chainIo(X.CH, { budget, head: X.block }), budget, explorer, hold: X.swapGroups && X.unreadGroups === X.swapGroups ? 'swaps unread' : null });
-      return { ...r, ms: budget.elapsed(), calls: budget.used() };
-    } catch (e) { console.error(e); return { chain: X.CH.id, broke: errWord(e), changed: false }; }
-  }))) : [];
-  const exChanged = exRuns.some((r) => r.changed);
   // The history's sanity gates (lib/sanity.mjs, the owner's "audit all these figures", 3 Dec 2026): an exact day or a TVL
   // reading is valued through the pool's own price at its end, which counts only within 10% of the market that day (rule
   // 12). The market each day: the candle closes of the deepest pools holding each token as GeckoTerminal's base token.

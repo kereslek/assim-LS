@@ -21,7 +21,9 @@ name: diag
 # round1: the APR check over EVERY tracked pool (scripts/aprround.mjs: opens the sealed data here, read-only; run it alone and
 # soon after a scan): fees and APRs against DexScreener, GeckoTerminal and DefiLlama, and each figure rebuilt from its parts;
 # pass / fail / not checked, ratio quantiles, causes, and at most 25 public pools by ticker (never one that could be the
-# owner's). Alone it skips the unit tests (test.yml ran them on the same push), to spare Actions minutes.
+# owner's). Alone it skips the unit tests (test.yml ran them on the same push), to spare Actions minutes. Its section F makes the
+# windows again with this branch's code and prints them beside the published ones (nothing written); pool: after runs that
+# section alone, in about a minute.
 # rpckeys: the keyed RPC providers whose secret is set (ALCHEMY_KEY, INFURA_KEY; scripts/probe-keyrpc.mjs, lib/keyrpc.mjs): each
 # free plan's real limits on Ethereum and Base (latency, eth_getLogs block range and answer size on a busy public pool, archive
 # state 30-730 days back against the public archive nodes, bursts and batches) and the exact-day reader's days filled per pass on
@@ -84,11 +86,19 @@ jobs:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
           APR_POOLS: ${{ contains(inputs.pool, ';') && inputs.pool || '' }}
         run: node scripts/publish-data.mjs --restore && node scripts/aggfee.mjs
+      - name: The loop's price caches, read only (round1's before and after; never saved from here)
+        if: contains(inputs.parts, 'round1')
+        uses: actions/cache/restore@v4
+        with:
+          path: pinned/out/cache
+          key: loop-cache-${{ github.run_id }}
+          restore-keys: loop-cache-
       - name: APR check, every pool (the sealed data opened here read-only; public log counts, ratios and public tickers only)
         if: contains(inputs.parts, 'round1')
         timeout-minutes: 12
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+          APR_PART: ${{ inputs.pool == 'after' && 'after' || '' }}
         run: node scripts/publish-data.mjs --restore && node scripts/aprround.mjs
       - name: Tier days (public data only; no lock)
         if: contains(inputs.parts, 'tiers')
