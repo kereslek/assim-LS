@@ -42,7 +42,7 @@ test('pools that agree everywhere pass every check that applies, and nothing fai
   const r = await run([make(1), make(2, { vol: 5e4 }), make(3, { v: 4, keeps: 1 })]);
   assert.equal(r.code, 0);
   for (let k = 0; k < 3; k++) assert.deepEqual(failsOf(r, k), []);
-  for (const id of ['pass-fees', 'ds-now', 'gt-hours', 'week-volume', 'week-fees', 'llama-volume', 'llama-apr', 'tvl-ds', 'tvl-llama', 'agg-apr', 'fee-apr', 'net-apr', 'lvr', 'swap-cost', 'gas', 'fee-settings', 'fee-split', 'swap-rate', 'replay', 'nested', 'days-7d', 'days-30d', 'missing-days', 'day-sources', 'sane', 'tvl-map', 'range-map', 'capital']) assert.equal(r.rows[0].R[id].ok, true, id);
+  for (const id of ['pass-fees', 'ds-now', 'gt-hours', 'week-volume', 'week-fees', 'gt-7d', 'gt-30d', 'vol-7d', 'vol-30d', 'extra-fees', 'llama-volume', 'llama-apr', 'tvl-ds', 'tvl-llama', 'agg-apr', 'fee-apr', 'net-apr', 'lvr', 'swap-cost', 'gas', 'fee-settings', 'fee-split', 'swap-rate', 'replay', 'nested', 'days-7d', 'days-30d', 'missing-days', 'day-sources', 'sane', 'tvl-map', 'range-map', 'capital']) assert.equal(r.rows[0].R[id].ok, true, id);
   assert.match(r.text, /D\. THE LARGEST/);
 });
 
@@ -98,7 +98,7 @@ test('the owner\'s pools are never named, nor is anything when the lists could n
   const o = { watch: [{ a: A[2].p.t0.addr, c: 'ethereum', at: 1 }], sensitive: [A[3].p.id] };
   const r = await run(A, o);
   assert.match(r.text, /AAA1\/WETH/); assert.doesNotMatch(r.text, /SECRET|NOTLISTED|0x[0-9a-f]{8}/i);
-  assert.equal(r.text.match(/^a pool: /gm).length, 4);
+  assert.equal(r.text.match(/^(\* )?a pool: /gm).length, 4);
   // counted in the totals like any other
   assert.equal(r.rows.filter((x) => x.R['fee-apr'].ok === false).length, 5);
   // another pool of a watched token is hidden too
@@ -111,7 +111,7 @@ test('the owner\'s pools are never named, nor is anything when the lists could n
   assert.equal(bandOf({ tvlUsd: 5e4 }), bandOf({ tvlUsd: 9e5 })); assert.doesNotMatch(r.text, /ticket 2,?000|\$2,?000/);
 });
 
-test('causes: the clock, a wrong aggregator, the whole-fee definition', async () => {
+test('causes: the clock, a wrong aggregator, a wrong window, flash loans', async () => {
   // DexScreener's day alone is off: the pass agreed and GeckoTerminal's same hours agree
   let r = await run([make(1)], { vol: (x) => x.vol * 3 });
   assert.match(r.rows[0].C.find((c) => c.id === 'ds-now').cause, /^clock/);
@@ -119,8 +119,17 @@ test('causes: the clock, a wrong aggregator, the whole-fee definition', async ()
   assert.equal(r.rows[0].C.find((c) => c.id === 'pass-fees').whose, 'outside');
   // too old a pass: the live 24 h is not compared
   assert.equal((await run([make(3)], { now: T + 6 * H })).rows[0].R['ds-now'].ok, null);
-  const p = { ...make(4).p, _t: T }, X = { now: T, live: { t: T, ticket: TICKET, gasUsd: GAS }, days7: [], days30: [], ds: null, llama: { tvl: 5e6, apy1: null, apy7: p.w['7d'].aggApr / 0.75, vol1: 1e6, vol7: 7e6 } };
-  const R = runChecks(p, X); assert.equal(R['llama-apr'].ok, false, 'a quarter apart'); assert.match(causesOf(p, X, R).find((c) => c.id === 'llama-apr').cause, /whole fee/);
+  // the 30d window alone 40% too high: the settled days and the candles both say so, so it is ours, proven
+  const w = make(4); for (const k of ['lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'aggApr', 'feeApr']) w.p.w['30d'][k] *= 1.4; w.p.w['30d'].feeSrc = { s: 20, x: 10 };
+  r = await run([w]); assert.ok(['days-30d', 'gt-30d', 'vol-30d'].every((id) => failsOf(r).includes(id))); assert.ok(!failsOf(r).includes('gt-7d'));
+  const c = r.rows[0].C.find((x) => x.id === 'days-30d'); assert.equal(c.whose, 'ours'); assert.equal(c.sure, true); assert.match(c.cause, /too high/);
+  // a flash-loan day: fees no swap paid; the fees stand, the volume made from them does not
+  const f = make(5), extra = f.vol * 0.00225 * 20; f.h.y[35][1] += extra; for (const k of ['7d', '30d']) { f.p.w[k].lpFeesUsd += extra; f.p.w[k].volUsd = f.p.w[k].lpFeesUsd / 0.00225; }
+  r = await run([f]); assert.equal(r.rows[0].R['days-7d'].ok, true); assert.equal(r.rows[0].R['extra-fees'].ok, false);
+  assert.match(r.rows[0].C.find((x) => x.id === 'vol-7d').cause, /as if they were volume/); assert.equal(r.rows[0].C.find((x) => x.id === 'gt-7d').whose, 'basis');
+  // DefiLlama's day off, its reference made from its own volume and TVL
+  const p = { ...make(6).p, _t: T }, X = { now: T, live: { t: T, ticket: TICKET, gasUsd: GAS }, days7: [], days30: [], ds: null, llama: { tvl: 5e6, apy1: null, apy7: null, vol1: 1e6, vol7: 14e6 } };
+  const R = runChecks(p, X); assert.equal(R['llama-apr'].ok, false); assert.equal(R['days-7d'].ok, null); assert.ok(causesOf(p, X, R).some((q) => q.id === 'llama-apr'));
 });
 
 test('hours24 and llamaMatch: whole answers only, one to one only', () => {

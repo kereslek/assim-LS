@@ -38,7 +38,7 @@ export function worst(list) {
   const c = list.filter((x) => x.ok != null);
   return c.length ? c.reduce((a, b) => (b.ok === a.ok ? (dist(b) > dist(a) ? b : a) : b.ok ? a : b)) : (list[0] ?? none('no window'));
 }
-const perWin = (p, f) => worst(WINS.map(([k, n]) => { const w = p.w?.[k]; return w ? { ...f(w, k, n), win: k } : none('no window'); }));
+const perWin = (p, f) => worst(WINS.map(([k, n]) => { const w = p.w?.[k]; return w ? { ...f(w, k, n), win: k } : none(p._young ? 'no window: under a day of history held' : 'no window'); }));
 
 // ---- a pool's terms ---------------------------------------------------------------------------------------------------
 export const kindOf = (p) => (p.dynamicFee ? 'dynamic' : p.hooks ? 'hooked' : 'static');
@@ -77,8 +77,10 @@ export const CHECKS = [
   { id: 'gt-hours', side: 'out', tol: '±10%', name: "24h LP fees vs GeckoTerminal's hourly candles over the pass's own hours x LP fee (disagreeing pools + a control group)", f: (p, X) => (p.dynamicFee ? none('dynamic fee') : !X.hour ? none('not asked (agrees elsewhere) or unanswered') : cmp(p.w?.['24h']?.lpFeesUsd, lpRate(p) == null || !(X.hour.gt24 > 0) ? null : X.hour.gt24 * lpRate(p), 0.1)) },
   { id: 'week-volume', side: 'out', tol: '±10%', name: 'last 7 settled UTC days: our swap volume vs GeckoTerminal day candles, same days', f: (p, X) => { const w = weekOf(X); return w ? cmp(w.vol, w.gt, 0.1) : none(weekWhy(X)); } },
   { id: 'week-fees', side: 'out', tol: '±10%', name: 'last 7 settled UTC days: our swap fees vs GeckoTerminal volume x LP fee, same days', f: (p, X) => { if (p.dynamicFee) return none('dynamic fee'); const w = weekOf(X); return w ? cmp(w.fee, lpRate(p) == null ? null : w.gt * lpRate(p), 0.1) : none(weekWhy(X)); } },
+  { id: 'gt-7d', side: 'out', tol: '±10% past the bounds', name: "the 7d window's LP fees within what GeckoTerminal's day candles x LP fee allow", f: (p, X) => (p.dynamicFee ? none('dynamic fee') : boundCheck(p, X, '7d', { of: gtFee(p), w: (w) => w.lpFeesUsd, tol: 0.1 })) },
+  { id: 'gt-30d', side: 'out', tol: '±10% past the bounds', name: 'the same for the 30d window', f: (p, X) => (p.dynamicFee ? none('dynamic fee') : boundCheck(p, X, '30d', { of: gtFee(p), w: (w) => w.lpFeesUsd, tol: 0.1 })) },
   { id: 'llama-volume', side: 'out', tol: '±25%', name: 'volume a day vs DefiLlama (its 7 days if given, else its last day)', f: (p, X) => { const L = X.llama; if (!L) return none(X.llamaWhy); const k = L.vol7 > 0 ? '7d' : '24h', w = p.w?.[k], v = L.vol7 > 0 ? L.vol7 / 7 : L.vol1; return p.dynamicFee ? none('dynamic fee') : cmp(winDays(w || {}) ? w.volUsd / w.days : null, v > 0 ? v : null, 0.25); } },
-  { id: 'llama-apr', side: 'out', tol: '±20%', name: 'fees / whole-pool TVL (aggregator APR) vs DefiLlama base APY (7 days if given, else its last day)', f: (p, X) => { const L = X.llama; if (!L) return none(X.llamaWhy); const k = L.apy7 > 0 ? '7d' : '24h'; return cmp(p.w?.[k]?.aggApr, L.apy7 > 0 ? L.apy7 : L.apy1 > 0 ? L.apy1 : null, 0.2); } },
+  { id: 'llama-apr', side: 'out', tol: '±20%', name: "fees / whole-pool TVL (aggregator APR) vs DefiLlama's: its volume (7 days if given, else its last day) x LP fee / its TVL", f: (p, X) => { const L = X.llama; if (!L) return none(X.llamaWhy); const k = L.vol7 > 0 ? '7d' : '24h', v = L.vol7 > 0 ? L.vol7 / 7 : L.vol1; return cmp(p.w?.[k]?.aggApr, v > 0 && L.tvl > 0 && lpRate(p) != null ? (365 * v * lpRate(p)) / L.tvl : null, 0.2); } },
   { id: 'tvl-ds', side: 'out', tol: '±15%', name: 'pool value vs DexScreener liquidity now', f: (p, X) => (!X.ds ? none(X.dsRead ? 'not listed by DexScreener' : 'DexScreener did not answer') : cmp(tvlOf(p), X.ds.reserveUsd > 0 ? X.ds.reserveUsd : null, 0.15)) },
   { id: 'tvl-llama', side: 'out', tol: '±15%', name: 'pool value vs DefiLlama TVL', f: (p, X) => (!X.llama ? none(X.llamaWhy) : cmp(tvlOf(p), X.llama.tvl > 0 ? X.llama.tvl : null, 0.15)) },
 
@@ -97,6 +99,9 @@ export const CHECKS = [
   { id: 'nested', side: 'in', tol: '3%', name: 'fees of 24h <= 7d <= 30d (totals)', f: (p) => { const [a, b, c] = WINS.map(([k]) => p.w?.[k]?.lpFeesUsd), part = (x, y) => (isNum(x) && isNum(y) ? { ok: y >= x * 0.97 - 1e-9, ratio: x > 0 ? y / x : null } : none('a window is missing')); const l = [part(a, b), part(b, c)], bad = l.find((x) => x.ok === false); return bad || (l.some((x) => x.ok) ? { ok: true, ratio: null } : l[0]); } },
   { id: 'days-7d', side: 'in', tol: '±3% past the bounds', name: "7d fees within what the settled days' own fees allow", f: (p, X) => boundCheck(p, X, '7d') },
   { id: 'days-30d', side: 'in', tol: '±3% past the bounds', name: "30d fees within what the settled days' own fees allow", f: (p, X) => boundCheck(p, X, '30d') },
+  { id: 'vol-7d', side: 'in', tol: '±5% past the bounds', name: "7d volume shown (fees / LP fee) within the settled days' own swap volume", f: (p, X) => boundCheck(p, X, '7d', { of: volOf, w: (w) => w.volUsd, tol: 0.05 }) },
+  { id: 'vol-30d', side: 'in', tol: '±5% past the bounds', name: 'the same for the 30d window', f: (p, X) => boundCheck(p, X, '30d', { of: volOf, w: (w) => w.volUsd, tol: 0.05 }) },
+  { id: 'extra-fees', side: 'in', soft: true, tol: '±5%', name: "30 settled days: swap days' LP fees vs their volume x LP fee (above 1: fees no swap paid, flash loans or donations)", f: (p, X) => { const d = X.days30.filter((x) => x.feeSrc === 's' && x.volSrc === 's' && isNum(x.fee) && isNum(x.vol)); return p.dynamicFee ? none('dynamic fee') : d.length < 5 || sum(d.map((x) => x.fee)) < 5 ? none('under 5 swap days or $5 of fees') : cmp(sum(d.map((x) => x.fee)), lpRate(p) == null ? null : sum(d.map((x) => x.vol)) * lpRate(p), 0.05); } },
   { id: 'missing-days', side: 'in', tol: '', name: 'a window covering fewer days than its name says so', f: (p) => { const l = WINS.map(([k, n]) => { const w = p.w?.[k]; if (!w) return none('no window'); if (!isNum(w.days)) return { ok: false, ratio: null, note: 'days missing' }; return { ok: w.days >= n - (n > 7 ? 1.05 : 0.09) || w.partial === true, ratio: w.days / n }; }); return worst(l); } },
   { id: 'day-sources', side: 'in', tol: '0.1 day', name: 'the days by source (swaps/counters, market/today price) add up to the days covered', f: (p) => perWin(p, (w) => (!w.feeSrc || !w.priceSrc || !winDays(w) ? none('no source split') : (() => { const a = (w.feeSrc.s ?? NaN) + (w.feeSrc.x ?? NaN), b = (w.priceSrc.m ?? NaN) + (w.priceSrc.t ?? NaN); return isNum(a) && isNum(b) ? { ok: Math.abs(a - w.days) <= 0.1 && Math.abs(b - a) <= 0.1, ratio: a / w.days } : none('no source split'); })())) },
   { id: 'sane', side: 'in', tol: '', name: 'no impossible figure: fee APR negative or over 36,500%, fees with no swaps, swaps with no fees, a text for a number', f: (p) => { const l = WINS.map(([k]) => { const w = p.w?.[k]; if (!w) return none('no window'); const v = [w.feeApr, w.aggApr, w.lpFeesUsd, w.volUsd, w.lvr, w.swapCost, w.gas, w.inRangeUsd, w.net]; if (v.every((x) => x == null)) return none('every figure blank'); const bad = v.some((x) => x != null && !isNum(x)) || v.slice(0, 8).some((x) => isNum(x) && x < 0) || w.feeApr > 365 || w.aggApr > 365 || (w.swaps === 0 && w.lpFeesUsd > 1) || (w.swaps > 0 && w.lpFeesUsd === 0 && lpRate(p) != null); return { ok: !bad, ratio: null }; }); return worst(l); } },
@@ -112,18 +117,25 @@ function rateCheck(p, X, tol) {
 }
 // A window [T - days, T] holds every whole settled day inside it and at most the first cut day and today (whose fees are at
 // most the last 24 hours'): bounds, not an estimate, so the hour of the pass can't make a false alarm.
-export function boundCheck(p, X, k) {
-  const w = p.w?.[k], T = p.stale || p._t;
-  if (!isNum(w?.lpFeesUsd) || !winDays(w)) return none('no window');
-  const from = T - w.days * DAY, all = X.days30.filter((x) => x.t + DAY <= T && x.t + DAY > from + 0.01 * DAY), whole = all.filter((x) => x.t >= from - 0.02 * DAY), cut = all.filter((x) => x.t < from - 0.02 * DAY);
-  const f24 = p.w?.['24h']?.lpFeesUsd;
-  if (!whole.length || !isNum(f24)) return none('no settled days');
-  if (all.some((x) => !(x.feeSrc === 's' || x.feeSrc === 'x') || !isNum(x.fee))) return none('a settled day only estimated or unread');
-  const lo = sum(whole.map((x) => x.fee)), hi = lo + sum(cut.map((x) => x.fee)) + f24;
+const dayFee = (x) => (x.feeSrc === 's' || x.feeSrc === 'x' ? x.fee : null), volOf = (x) => (x.volSrc === 's' ? x.vol : null);
+// a day without a candle had no trade only when our own swap read says so too
+const gtFee = (p) => (x) => { const v = isNum(x.gt) ? x.gt : x.volSrc === 's' && x.vol === 0 ? 0 : null; return v == null || lpRate(p) == null ? null : v * lpRate(p); };
+export function spanOf(p, X, k) {
+  const w = p.w?.[k], T = p.stale || p._t; if (!w || !winDays(w)) return null;
+  const from = T - w.days * DAY, all = X.days30.filter((x) => x.t + DAY <= T && x.t + DAY > from + 0.01 * DAY);
+  return { all, whole: all.filter((x) => x.t >= from - 0.02 * DAY), cut: all.filter((x) => x.t < from - 0.02 * DAY) };
+}
+export function boundCheck(p, X, k, { of = dayFee, w: val = (w) => w.lpFeesUsd, tol = 0.03 } = {}) {
+  const w = p.w?.[k], S = spanOf(p, X, k), f24 = p.w?.['24h'] ? val(p.w['24h']) : null;
+  if (!S || !isNum(val(w))) return none(!w ? noWin(X) : 'fees not known');
+  if (!S.whole.length || !isNum(f24)) return none('no settled days');
+  if (S.all.some((x) => !isNum(of(x)))) return none('a settled day only estimated or unread');
+  const lo = sum(S.whole.map(of)), hi = lo + sum(S.cut.map(of)) + f24, v = val(w);
   if (hi < 1) return none('no fees to compare');
-  const v = w.lpFeesUsd, ok = v >= lo * 0.97 && v <= hi * 1.03;
+  const ok = v >= lo * (1 - tol) && v <= hi * (1 + tol);
   return { ok, ratio: ok ? 1 : v < lo ? v / lo : v / hi };
 }
+const noWin = (X) => (X.histDays < 1 ? 'no window: under a day of history held' : 'no window');
 
 export const runChecks = (p, X) => Object.fromEntries(CHECKS.map((c) => { let r; try { r = c.f(p, X); } catch { r = none('the check broke'); } return [c.id, r]; }));
 
@@ -154,14 +166,21 @@ export function causesOf(p, X, R) {
     else if (R['ds-now']?.ok === true || R['pass-volume']?.ok === true) add(id, `steady gap to GeckoTerminal's candles while DexScreener agrees with ours (${wk?.vol > wk?.gt ? 'candles lower' : 'candles higher'})`, 'outside');
     else add(id, `steady gap to GeckoTerminal's candles (${wk?.vol > wk?.gt ? 'candles lower' : 'candles higher'})`, 'open');
   }
+  for (const [id, d] of [['gt-7d', 'days-7d'], ['gt-30d', 'days-30d']]) {
+    if (!bad(id)) continue;
+    if (R['extra-fees']?.ok === false && R['extra-fees'].ratio > 1 && R[id].ratio > 1) add(id, 'fees no swap paid (flash loans, donations): ours counts them, a volume figure cannot', 'basis', true);
+    else if (R[d]?.ok === false) add(id, "our window disagrees with our own settled days too", 'ours', true);
+    else if (R[d]?.ok === true) add(id, 'our window matches our own settled swap days; the candles differ', 'outside');
+    else add(id, 'no whole set of our own settled days to settle it', 'open');
+  }
   const L = X.llama;
   if (bad('llama-volume')) add('llama-volume', R['week-volume']?.ok === true || R['ds-now']?.ok === true ? "DefiLlama's volume off; another outside source agrees with ours" : "DefiLlama's volume differs, not settled", R['week-volume']?.ok === true || R['ds-now']?.ok === true ? 'outside' : 'open');
   if (bad('llama-apr') && L) {
-    const r = R['llama-apr'].ratio, keeps = p.lpKeeps, t = tvlOf(p) / L.tvl, v = R['llama-volume']?.ratio;
-    if (isNum(keeps) && keeps < 0.97 && near(r, keeps, 0.1)) add('llama-apr', "DefiLlama counts the whole fee, the protocol's cut not taken off", 'basis', true);
+    const r = R['llama-apr'].ratio, t = tvlOf(p) / L.tvl, v = R['llama-volume']?.ratio;
+    if (R['extra-fees']?.ok === false && R['extra-fees'].ratio > 1 && r > 1) add('llama-apr', 'fees no swap paid (flash loans, donations): ours counts them', 'basis', true);
     else if (t > 0 && Math.abs(Math.log(t)) > 0.2 && near(r * t, isNum(v) ? v : 1, 0.25)) add('llama-apr', 'the two pool values differ', 'basis');
     else if (isNum(v) && Math.abs(Math.log(v)) > 0.2) add('llama-apr', 'the two volumes differ (another day, or missed trades)', R['llama-volume']?.ok === false && (R['week-volume']?.ok === true || R['ds-now']?.ok === true) ? 'outside' : 'open');
-    else add('llama-apr', 'protocol cut, value and volume gaps together, or its own method', 'open');
+    else add('llama-apr', 'value and volume gaps together', 'open');
   }
   for (const id of ['tvl-ds', 'tvl-llama']) {
     if (!bad(id)) continue;
@@ -175,8 +194,11 @@ export function causesOf(p, X, R) {
     if (c.side !== 'in' || !bad(c.id)) continue;
     if (c.id === 'days-7d' || c.id === 'days-30d') {
       const w = p.w[c.id.slice(5)], n = w.days || 1, xs = X.days30.slice(-Math.ceil(n)).filter((x) => x.feeSrc === 'x').length;
-      add(c.id, w.feeSrc?.x > 0.15 * n || xs > 0.15 * n ? 'part of the days still read from the fee counters, not from swaps' : w.priceSrc?.t > 0.15 * n ? "part of the fees priced at today's price, the settled days at their own" : 'the same swap days, summed apart: pricing (day close vs market path) or a day edge', 'open');
+      const g = R[c.id === 'days-7d' ? 'gt-7d' : 'gt-30d'], me = R[c.id].ratio;
+      if (g?.ok === false && me > 0 && (me > 1) === (g.ratio > 1)) add(c.id, `the window's fees are ${me > 1 ? 'too high' : 'too low'}: the settled days and GeckoTerminal's candles both contradict it (days from counters: ${w.feeSrc?.x > 0.15 * n ? 'many' : 'few'})`, 'ours', true);
+      else add(c.id, w.feeSrc?.x > 0.15 * n || xs > 0.15 * n ? 'part of the days still read from the fee counters, not from swaps' : w.priceSrc?.t > 0.15 * n ? "part of the fees priced at today's price, the settled days at their own" : 'the same swap days, summed apart: pricing (day close vs market path) or a day edge', 'open');
     } else if (c.id === 'swap-rate') add(c.id, R['swap-rate'].ratio > 1 ? "today's LP fee is higher than the week's swaps paid" : "today's LP fee is lower than the week's swaps paid", 'open');
+    else if (c.id === 'vol-7d' || c.id === 'vol-30d') add(c.id, R['extra-fees']?.ok === false && R['extra-fees'].ratio > 1 ? 'fees no swap paid (flash loans, donations) shown as if they were volume' : R[c.id === 'vol-7d' ? 'days-7d' : 'days-30d']?.ok === false ? "follows the window's fees, which are off too" : 'volume alone off', R['extra-fees']?.ok === false ? 'ours' : 'open', R['extra-fees']?.ok === false && R['extra-fees'].ratio > 1);
     else if (c.id === 'replay') add(c.id, 'day prices in the window, today\'s price in the swap sum: a token that moved over the day, or a fault', 'open');
     else if (c.id === 'counters') add(c.id, `counters and swaps differ${check(p, 'fee-identity') === null ? ', path check not run' : check(p, 'fee-identity') ? '' : ', and the swaps do not reproduce the counters'}`, 'open');
     else if (c.id === 'tvl-map') add(c.id, p.mapUsd < p.tvlUsd ? 'balances well above the positions on the map (uncollected fees, or value out of the map)' : 'the map holds more than the balances', 'open');
@@ -264,17 +286,18 @@ export function report(rows, name, { say }) {
   const order = new Map(CHECKS.map((c, i) => [c.id, i]));
   for (const [k, l] of [...by].sort((a, b) => order.get(a[0].split('\0')[0]) - order.get(b[0].split('\0')[0]) || b[1].length - a[1].length)) {
     const [id, cause, whose, sure] = k.split('\u0000'), ra = l.map((c) => c.ratio).filter(isNum);
-    say(`${id}: ${l.length} pools | ${cause} | looks wrong: ${whose === 'basis' ? 'neither, a difference of definition' : whose} (${sure === 'true' ? 'proven' : 'guess'})${ra.length ? ` | ours/ref median ${r2(median(ra))}, middle half ${r2(quant(ra, 0.25))}-${r2(quant(ra, 0.75))}` : ''}`);
+    say(`${id}: ${l.length} pools | ${cause} | looks wrong: ${whose === 'basis' ? 'neither, a difference of definition' : whose} (${sure === 'true' ? 'proven' : 'guess'})${ra.length ? ` | ours/ref median ${r2(median(ra))}, middle half ${r2(quant(ra, 0.25))}-${r2(quant(ra, 0.75))}, ours higher in ${ra.filter((x) => x > 1).length}` : ''}`);
   }
   const hard = CHECKS.filter((c) => !c.soft).map((c) => c.id), any = (side) => rows.filter((x) => CHECKS.some((c) => c.side === side && !c.soft && x.R[c.id].ok === false)).length;
   say(`pools with at least one outside disagreement: ${any('out')}; with at least one inside failure (info lines left out): ${any('in')}`);
-  say(`\nD. THE LARGEST DISAGREEMENTS (one line a pool, at most ${WORST_MAX}; "a pool" = not certainly a public benchmark, or a token CoinGecko does not list)`);
-  const w = rows.map((x) => { const f = hard.map((id) => ({ id, ...x.R[id] })).filter((r) => r.ok === false && r.ratio > 0).sort((a, b) => dist(b) - dist(a)); return { x, f }; }).filter((y) => y.f.length).sort((a, b) => dist(b.f[0]) - dist(a.f[0])).slice(0, WORST_MAX);
-  for (const { x, f } of w) say(`${name(x.p)}: ${f.slice(0, 4).map((r) => `${r.id} x${r2(r.ratio)}${r.win ? ` (${r.win})` : ''}`).join(', ')}`);
+  say(`\nD. THE LARGEST DISAGREEMENTS (our own proven faults first, * = one; one line a pool, at most ${WORST_MAX}; "a pool" = not certainly a public benchmark, or a token CoinGecko does not list)`);
+  const ours = (x) => (x.C.some((c) => c.whose === 'ours' && c.sure) ? 1 : 0); // our own proven faults first
+  const w = rows.map((x) => { const f = hard.map((id) => ({ id, ...x.R[id] })).filter((r) => r.ok === false && r.ratio > 0).sort((a, b) => dist(b) - dist(a)); return { x, f }; }).filter((y) => y.f.length).sort((a, b) => ours(b.x) - ours(a.x) || dist(b.f[0]) - dist(a.f[0])).slice(0, WORST_MAX);
+  for (const { x, f } of w) say(`${ours(x) ? '* ' : ''}${name(x.p)}: ${f.slice(0, 5).map((r) => `${r.id} x${r2(r.ratio)}${r.win ? ` (${r.win})` : ''}`).join(', ')}`);
 }
 
 // ---- the run (Actions) ------------------------------------------------------------------------------------------------
-export async function main({ env = process.env, now = Date.now(), getJson = null, pause = (ms) => new Promise((r) => setTimeout(r, ms)), out = null, data = null, gtMs = 2600, gtMax = 70, budgetMs = 6 * 60e3 } = {}) {
+export async function main({ env = process.env, now = Date.now(), getJson = null, pause = (ms) => new Promise((r) => setTimeout(r, ms)), out = null, data = null, gtMs = 4000, gtMax = 70, budgetMs = 6 * 60e3 } = {}) {
   const lines = [], KEYS = Object.entries(env).filter(([k, v]) => /KEY|TOKEN|PASS|SECRET/.test(k) && v && v.length >= 6).map(([, v]) => v), t0 = Date.now();
   let sens = [];
   const say = (m) => { for (const l0 of String(m).split('\n')) { let l = l0; for (const k of KEYS) l = l.split(k).join('[key]'); if (/0x[0-9a-f]{8,}/i.test(l) || countHits(l) > 0 || sens.some((s) => s.length >= 4 && l.toLowerCase().includes(s))) l = 'a line held back'; lines.push(l); (out || console._pub)(l); } };
@@ -291,7 +314,8 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
   const { live, hist, gt } = D;
   sens = (D.sensitive || []).filter((s) => typeof s === 'string').map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (!live?.pools?.length || !hist?.pools) { say('data: live or history missing, nothing to check'); return { code: 1, lines }; }
-  const pools = live.pools.map((p) => ({ ...p, _t: live.t })), age = now - live.t;
+  const firstRow = (id) => { const h = hist.pools[id] || hist.pools[lower(id)], t = [h?.h?.[0]?.[0], h?.d?.[0]?.[0]].filter(isNum); return t.length ? Math.min(...t) : null; };
+  const pools = live.pools.map((p) => { const a = firstRow(p.id); return { ...p, _t: live.t, _young: a == null || live.t - a < DAY - H }; }), age = now - live.t;
   say(`APR check, round 1: ${pools.length} pools, the pass ${(age / H).toFixed(1)} h old, history ${hist.t === live.t ? 'from the same pass' : `${(Math.abs(hist.t - live.t) / H).toFixed(1)} h apart`}; read-only, no figure changed`);
   const byId = new Map(pools.map((p) => [lower(p.id), p]));
   // outside, one call per 30 pools
@@ -306,18 +330,18 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
   say(`outside: DexScreener ${ds.size} answered, ${dsUnread.size} unread, ${calls} calls; DefiLlama ${llRows ? `${llRows.length} rows, ${L.got.size} pools matched one to one` : 'not read'}; GeckoTerminal day candles held for ${pools.filter((p) => gt.get(p.id)?.days?.size || gt.get(lower(p.id))?.days?.size).length}`);
   const ctx = new Map(pools.map((p) => {
     const id = lower(p.id), g = gt.get(p.id) || gt.get(id), h = hist.pools[p.id] || hist.pools[id];
-    return [p.id, { now, live: { t: p.stale || live.t, ticket: live.ticket, gasUsd: (live.chains || []).find((c) => c.id === p.chain)?.gasUsd ?? null }, days7: settled(h, g?.days, live.t, 7), days30: settled(h, g?.days, live.t, 31), gtKnown: !!g?.days?.size, ds: ds.get(id) || null, dsRead: !dsUnread.has(id), hour: null, llama: L.got.get(p.id) || null, llamaWhy: llRows ? L.why.get(p.id) : 'DefiLlama not read' }];
+    return [p.id, { now, live: { t: p.stale || live.t, ticket: live.ticket, gasUsd: (live.chains || []).find((c) => c.id === p.chain)?.gasUsd ?? null }, histDays: p._young ? 0 : 9, days7: settled(h, g?.days, live.t, 7), days30: settled(h, g?.days, live.t, 31), gtKnown: !!g?.days?.size, ds: ds.get(id) || null, dsRead: !dsUnread.has(id), hour: null, llama: L.got.get(p.id) || null, llamaWhy: llRows ? L.why.get(p.id) : 'DefiLlama not read' }];
   }));
   // the same hours at GeckoTerminal: the pools whose 24 h disagree (largest first), then a control group that agrees
   const first = pools.map((p) => ({ p, R: runChecks(p, ctx.get(p.id)) })), size = (x) => tvlOf(x.p) ?? 0;
   const off = first.filter((x) => ['pass-volume', 'pass-fees', 'ds-now'].some((k) => x.R[k].ok === false) && !x.p.dynamicFee).sort((a, b) => size(b) - size(a));
   const good = first.filter((x) => x.R['ds-now'].ok === true && x.R['pass-fees'].ok !== false).sort((a, b) => (lower(a.p.id) < lower(b.p.id) ? -1 : 1)).slice(0, 12);
-  const ask = [...good, ...off].slice(0, gtMax); let asked = 0, ans = 0, refused = 0;
+  const ask = [...off, ...good].slice(0, gtMax); let asked = 0, ans = 0, refused = 0;
   for (const { p } of ask) {
-    if (Date.now() - t0 > budgetMs || refused >= 3) break;
+    if (Date.now() - t0 > budgetMs || refused >= 6) break;
     asked++;
     const url = `https://api.geckoterminal.com/api/v2/networks/${CHAINS[p.chain]?.gecko}/pools/${lower(p.id)}/ohlcv/hour?aggregate=1&limit=72&currency=usd`;
-    let j = null; try { j = await getJson(url, { headers: { accept: 'application/json' } }, 20000); } catch (e) { if (/429/.test(String(e?.message))) { refused++; await pause(gtMs * 10); try { j = await getJson(url, { headers: { accept: 'application/json' } }, 20000); } catch { j = null; } } }
+    let j = null; try { j = await getJson(url, { headers: { accept: 'application/json' } }, 20000); } catch (e) { if (/429/.test(String(e?.message))) { refused++; await pause(gtMs * 9); try { j = await getJson(url, { headers: { accept: 'application/json' } }, 20000); } catch { j = null; } } }
     const h = hours24(j?.data?.attributes?.ohlcv_list, p.stale || live.t);
     if (h) { ans++; ctx.get(p.id).hour = h; }
     await pause(gtMs);
@@ -328,6 +352,20 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
   // what fee DefiLlama itself counts: its last day's APY x its TVL / its volume, against the LP fee and against the whole tier
   const ll = pools.filter((p) => p.lpKeeps < 0.97 && lpRate(p) != null).map((p) => { const l = L.got.get(p.id); return l && l.apy1 > 0 && l.tvl > 0 && l.vol1 > 0 ? (l.apy1 * l.tvl) / 365 / l.vol1 / lpRate(p) : null; }).filter(isNum);
   say(`\nDefiLlama's own fee rate / our LP fee, pools with a protocol cut: ${ll.length} pools, ${q5(ll)} (1 = it takes the cut off; 1.2-1.5 = it counts the whole fee)`);
+  const l7 = pools.map((p) => { const l = L.got.get(p.id); return l && l.apy7 > 0 && l.tvl > 0 && l.vol7 > 0 && lpRate(p) != null ? (l.apy7 * l.tvl * 7) / 365 / l.vol7 / lpRate(p) : null; }).filter(isNum);
+  say(`DefiLlama's own 7-day APY / the APR its own 7-day volume, LP fee and TVL give: ${l7.length} pools, ${q5(l7)}, within 10% in ${l7.filter((x) => Math.abs(x - 1) <= 0.1).length} (1 = consistent with itself)`);
+  // one settled day at a time against the candles, by how our day was read; then the part of the 30d window that came from counters
+  const dayR = { s: [], x: [] }, part = [];
+  for (const { p, R } of rows) {
+    if (p.dynamicFee || lpRate(p) == null) continue; const X = ctx.get(p.id), of = gtFee(p);
+    for (const d of X.days30) if (dayR[d.feeSrc] && of(d) >= 5 && isNum(d.fee)) dayR[d.feeSrc].push(d.fee / of(d));
+    const w = p.w?.['30d'], S = spanOf(p, X, '30d'); if (!S || !(w.feeSrc?.x > 0.15 * w.days)) continue;
+    const sDays = S.all.filter((x) => x.feeSrc === 's').length; part.push({ more: sDays - (w.feeSrc.s ?? 0), ok: R['days-30d'].ok, r: R['days-30d'].ratio });
+  }
+  for (const [k, l] of Object.entries(dayR)) say(`one settled day's LP fees / GeckoTerminal's candle x LP fee, days read from ${k === 's' ? 'swaps' : 'the fee counters'}: ${l.length} pool-days, ${q5(l)}, within 10% ${l.length ? Math.round((100 * l.filter((x) => Math.abs(x - 1) <= 0.1).length) / l.length) : '-'}%`);
+  say(`30d windows resting on counters for over 15% of their days: ${part.length} pools; of those our history now holds at least 2 more swap-read days than the window used in ${part.filter((x) => x.more >= 2).length}; against the settled days ${part.filter((x) => x.ok === true).length} pass, ${part.filter((x) => x.ok === false).length} fail, ${part.filter((x) => x.ok == null).length} not checked`);
+  { const w = pools.filter((p) => p.offMarket); say(`pools trading over 10% off the market price: ${w.length}; with a 24h window ${w.filter((p) => p.w?.['24h']).length}, with an LP fee over 0 ${w.filter((p) => lpRate(p) != null).length}, with a 24h fee APR over 1% ${w.filter((p) => p.w?.['24h']?.feeApr > 0.01).length}`); }
+  { const z = pools.filter((p) => lpRate(p) == null); say(`pools whose LP fee is 0 or unread: ${z.length} (hooked ${z.filter((p) => p.hooks).length}), with a 24h window ${z.filter((p) => p.w?.['24h']).length}; pools with under a day of history: ${pools.filter((p) => p._young).length}`); }
   // what the fee settings are, and how much each window rests on estimates
   const keep = new Map(); for (const p of pools) { const k = `${p.chain} ${p.dex === 'pancakeswap' ? 'pcs ' : ''}v${p.v} ${p.dynamicFee ? 'dynamic' : `${+((p.v === 4 ? p.lpFeePct : p.feeTier * 100) ?? -1).toFixed(3)}%`}`.replace('-1%', 'fee unread'); keep.set(k, [...(keep.get(k) || []), p.lpKeeps]); }
   say('\nE. LP share after the protocol cut, by venue and tier (pools: median, min-max)');
