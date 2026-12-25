@@ -421,6 +421,7 @@ encryption protects the data.
 | Decision | Options / note |
 |---|---|
 | Move the 24/7 scanner to a rented server | **Decided: Oracle Cloud Always Free** (13 Dec 2026), GitHub as the standby; kit built (`tools/server/`, section 4.1); `loop/PIN` with server mode promoted 13 Dec 2026 (e575550; the Worker `assim-ls-api` with the lease, `/live` and the watchdog cron deployed the same day); open: the owner creates the VM |
+| Which machine runs the scanner (25 Dec 2026) | **Plan: the owner's own always-on Linux machine first**, once it is on a wired network and has had a week of clean nights; Oracle Always Free is parked as a later add-on (no free capacity; stack saved); a paid EU server (about 6-8 EUR a month) is the fallback and needs the owner's yes. Until then GitHub Actions runs the loop |
 | Move the watchdog to a Cloudflare scheduled Worker | Would survive GitHub cron gaps; not built |
 | Spike alerts | Proposed design "O + (a)" (mockup on 28 Nov 2026); awaiting the owner's pick; not built |
 | ntfy | Phone alerts via ntfy: awaiting the owner's set-up ("ntfy done"); not wired into the code (no ntfy host in it) |
