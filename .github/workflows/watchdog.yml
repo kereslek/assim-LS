@@ -1,15 +1,17 @@
 name: watchdog
-# The backup route for the always-on loop: if no loop run is queued or in progress and the readable t of
-# live.json on the data branch is older than 20 minutes (or the file is missing), start the loop in live
-# mode on BRANCH (the default branch, the one loop.yml dispatches its successor on), with by=watchdog: the
-# loop then records that start as health.loop.watchdogLast in the sealed live.json (scripts/loop.mjs).
+# The fallback for the scans' clock (the Worker's own cron, worker/api.mjs), twice a day: if no loop run is queued or in
+# progress and the readable t of live.json on the data branch is over 10 hours old (economy pace; 20 minutes at full pace:
+# loop/PACE, loop/pace.mjs STALE_MIN) or the file is missing, start the loop in live mode on BRANCH (the default branch), with
+# by=watchdog: the loop then records that start as health.loop.watchdogLast in the sealed live.json (scripts/loop.mjs).
 # Scheduled runs act for real; a manual dispatch is a dry run unless dry_run is unticked.
 # The primary lease first (docs/DATA.md "Primary lease and live data mirror"): a live lease held by the server means the
 # server runs the scanner, so nothing is done; the lease unread (the Worker down, older pinned code) changes nothing.
+# loop.yml then checks for itself whether a scan is due (at most three a day), so a start too many ends in a minute.
+# The sealed copies' fallback too (loop/pace.mjs copies): no good backup for 26 hours → start one; the same for the off-site copy.
 # Public log: counts, minutes and yes/no only.
 on:
   schedule:
-    - cron: '7-59/20 * * * *'   # every 20 min at :07, :27, :47 (clear of the loop's :23 backup cron; every 10 min until 28 Nov 2026)
+    - cron: '37 7,15 * * *'   # twice a day, between the scans (every 20 min until 25 Dec 2026: each run bills a whole minute)
   workflow_dispatch:
     inputs:
       dry_run:
@@ -28,7 +30,6 @@ jobs:
     timeout-minutes: 5
     env:
       BRANCH: claude/ecstatic-dirac-wkrqja
-      STALE_MIN: 20
     steps:
       - name: Read the pinned commit
         uses: actions/checkout@v5
@@ -41,6 +42,9 @@ jobs:
           sha=$(tr -d '[:space:]' < loop/PIN)
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo 'loop/PIN holds a commit SHA: no'; exit 1; fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          stale=$(node loop/pace.mjs stale-min)
+          if ! [[ "$stale" =~ ^[0-9]+$ ]]; then echo 'stale limit: unread'; exit 1; fi
+          echo "stale=$stale" >> "$GITHUB_OUTPUT"
       - name: Check out the pinned scripts
         uses: actions/checkout@v5
         with:
@@ -56,6 +60,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIVE_API: https://assim-ls-api.kereslek.workers.dev
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}   # the lease's write key is derived from it inside the step, never printed
+          STALE_MIN: ${{ steps.pin.outputs.stale }}
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'yes' || 'no' }}
         run: |
           if [ "$DRY" = yes ]; then node scripts/loop.mjs watchdog --dry-run --stale-min "$STALE_MIN"; else node scripts/loop.mjs watchdog --stale-min "$STALE_MIN"; fi
+      - name: Sealed copies under 26 hours old?
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'yes' || 'no' }}
+        run: |
+          if [ "$DRY" = yes ]; then node loop/pace.mjs copies --dry-run; else node loop/pace.mjs copies; fi

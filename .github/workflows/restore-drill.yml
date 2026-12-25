@@ -79,7 +79,7 @@ jobs:
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
           STAMP: ${{ steps.hourly.outputs.stamp }}
-        run: node scripts/restore.mjs drill --label hourly --backup "hourly/$STAMP" --stamp "$STAMP" --lock lock --live data-branch --max-age-h 2
+        run: node scripts/restore.mjs drill --label hourly --backup "hourly/$STAMP" --stamp "$STAMP" --lock lock --live data-branch --max-age-h 27
       - name: Drill the newest daily folder
         if: always() && steps.daily.outputs.stamp != ''
         env:

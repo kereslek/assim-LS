@@ -1,5 +1,5 @@
 name: live-audit
-# Audits the LIVE dashboard after each Pages deploy, daily, and on demand: waits until the newest page
+# Audits the LIVE dashboard after each Pages deploy, twice a month, and on demand: waits until the newest page
 # is served, unlocks it with the real passphrase, clicks every visible control and locks it again, in
 # WebKit as an iPhone 15 and in Chromium at 1440×900.
 # A dispatch with host=cloudflare audits the Cloudflare Pages mirror (mirror.yml) instead: the same page, the same walk.
@@ -21,7 +21,7 @@ on:
     workflows: [pages]
     types: [completed]
   schedule:
-    - cron: '43 4 * * *' # daily, at an odd minute
+    - cron: '43 6 8,22 * *' # the 8th and 22nd (daily until 25 Dec 2026: about 25 Actions minutes each)
 permissions:
   contents: read
 concurrency:

@@ -42,13 +42,15 @@ const oneWord = (r) => /^[a-z]+$/.test(r.body);
 function d1(db, { fail = false } = {}) {
   return { prepare(sql) { const st = { args: [], bind(...a) { return { ...st, args: a }; }, async all() { if (fail) throw new Error('SQLITE_ERROR: made-up secret detail'); return { results: db.prepare(sql).all(...this.args), success: true }; } }; return st; } };
 }
-function github({ runs = [], dispatch = 204, down = false, runsStatus = 200 } = {}) {
-  const gh = { calls: [], runs, dispatch, down, runsStatus };
+// pace: loop/PACE's text (null: unreadable). Each run may carry run_started_at.
+function github({ runs = [], dispatch = 204, down = false, runsStatus = 200, pace = 'full' } = {}) {
+  const gh = { calls: [], runs, dispatch, down, runsStatus, pace };
   gh.fetch = async (url, o = {}) => {
     gh.calls.push({ url, method: o.method || 'GET', headers: o.headers, body: o.body ? JSON.parse(o.body) : null });
     if (gh.down) throw new TypeError('fetch failed');
     if (/\/runs\?/.test(url)) return gh.runsStatus === 200 ? new Response(JSON.stringify({ workflow_runs: gh.runs }), { status: 200 }) : new Response('oops', { status: gh.runsStatus });
     if (/\/dispatches$/.test(url)) return new Response(null, { status: gh.dispatch });
+    if (/\/loop\/PACE$/.test(url) && gh.pace !== null) return new Response(gh.pace, { status: 200 });
     return new Response('{}', { status: 404 });
   };
   return gh;
@@ -347,7 +349,7 @@ test('the archive API answers both page hosts and no other (the same rule as /li
 });
 
 // ---- the watchdog cron ------------------------------------------------------------------------------------------------
-test('the watchdog cron: held or idle under an hour does nothing; idle over an hour with no loop run dispatches loop.yml once per 30 min', noSql, async () => {
+test('the watchdog cron at full pace: held or idle under an hour does nothing; idle over an hour with no loop run dispatches loop.yml once per 30 min', noSql, async () => {
   const s = setup();
   // a row never taken: idle since 1970; no loop run on GitHub: dispatch
   let w = await s.h.scheduled(s.env, s.clock.t);
@@ -390,6 +392,27 @@ test('the watchdog cron: held or idle under an hour does nothing; idle over an h
   const L = await s.lease('github', 'peek');
   assert.equal(L.cron.word, 'waiting'); assert.equal(L.cron.at, s.clock.t);
   assert.deepEqual([watchState({ holder: 'github', expires_ms: NOW + 1 }, NOW), watchState({ holder: '', expires_ms: NOW - 61 * MIN }, NOW), watchState({ holder: 'server', expires_ms: NOW - 59 * MIN }, NOW)], ['held', 'idle', 'waiting']);
+});
+
+test('the cron at economy pace (loop/PACE, also when it can not be read): one start a slot, never within 4 hours of the last run, by=cf-schedule', noSql, async () => {
+  const at = (s) => Date.parse(`2026-12-27T${s}:00Z`), run = (t) => ({ status: 'completed', conclusion: 'success', run_started_at: new Date(t).toISOString() });
+  for (const pace of ['# notes\neconomy\n', null, 'nonsense']) {
+    const s = setup({ gh: github({ pace, runs: [run(at('05:00')), run(at('05:00') - 8 * 60 * MIN)] }) }), posts = () => s.gh.calls.filter((c) => c.method === 'POST');
+    assert.equal(await s.h.scheduled(s.env, at('12:50')), 'paced', 'idle for hours, but this slot has had its run');
+    assert.equal(posts().length, 0); assert.equal(s.row().dispatched_ms, 0, 'nothing claimed');
+    assert.equal(await s.h.scheduled(s.env, at('13:00')), 'dispatched');
+    assert.deepEqual(posts()[0].body, { ref: 'claude/ecstatic-dirac-wkrqja', inputs: { mode: 'live', by: 'cf-schedule' } });
+    assert.equal(posts()[0].headers.authorization, 'Bearer made-up-github-token-0123456789');
+    assert.ok(s.gh.calls.filter((c) => /PACE$/.test(c.url)).every((c) => !c.headers.authorization), 'the token goes to the GitHub API only');
+    s.gh.runs = [run(at('13:00')), ...s.gh.runs];
+    assert.equal(await s.h.scheduled(s.env, at('14:30')), 'paced');
+    // a run by hand at 19:30: the 21:00 slot waits for its 4 hours
+    s.gh.runs = [run(at('19:30')), ...s.gh.runs];
+    assert.equal(await s.h.scheduled(s.env, at('21:10')), 'paced'); assert.equal(await s.h.scheduled(s.env, at('23:30')), 'dispatched');
+  }
+  // no run listed at all: a start is due; a dispatch GitHub refused is tried again after the 30 minutes
+  const r = setup({ gh: github({ pace: 'economy', dispatch: 422 }) });
+  assert.equal(await r.h.scheduled(r.env, at('13:00')), 'refused'); assert.equal(await r.h.scheduled(r.env, at('13:10')), 'rate'); assert.equal(await r.h.scheduled(r.env, at('13:40')), 'refused');
 });
 
 test('the watchdog cron never fails: no token, GitHub down or refusing, no database, a D1 error; two crons at once dispatch once', noSql, async () => {
@@ -541,7 +564,7 @@ test('the deployed modules stay import-free and quiet; the live section is docum
   assert.match(data, /^## Primary lease and live data mirror/m);
   for (const w of ['x-lps-sig', 'x-lps-sha256', 'assim-ls-live-write', 'LIVE_WRITE_KEY', 'GH_DISPATCH_TOKEN', 'ASSIM_GH_TOKEN', 'assim-ls-live', '*/10 * * * *', 'https://assim-ls.pages.dev']) assert.ok(data.includes(w), w);
   const loop = fs.readFileSync(new URL('../.github/workflows/loop.yml', import.meta.url), 'utf8');
-  assert.match(loop, /options: \[manual, self, watchdog, cf-watchdog\]/);
+  assert.match(loop, /options: \[manual, self, watchdog, cf-watchdog, cf-schedule\]/);
   assert.match(loop, /out\/loop\/standby[\s\S]*the server is primary[\s\S]*node scripts\/publish-data\.mjs --own-keys/);
   assert.match(loop, /grep -q "'live-push'" scripts\/loop\.mjs; then node scripts\/loop\.mjs live-push \|\| true/);
   const wd = fs.readFileSync(new URL('../.github/workflows/watchdog.yml', import.meta.url), 'utf8');

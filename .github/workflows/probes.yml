@@ -1,7 +1,6 @@
 name: probes
 on:
-  push:
-    paths: ['scripts/probes.mjs', 'lib/**', '.github/workflows/probes.yml']
+  # dispatch only (25 Dec 2026): a push to lib/ ran the full unit tests here a second time, next to test.yml
   workflow_dispatch:
 permissions:
   contents: read

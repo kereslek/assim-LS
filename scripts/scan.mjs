@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import { makeRpc, mapLimit, getJson as rawGetJson } from '../lib/rpc.mjs';
 import { makeMulticall } from '../lib/multicall.mjs';
 import { encodeCall } from '../lib/abi.mjs';
-import { ZERO, DYNAMIC_FEE, TOPICS, decodeModifyLiquidity, readV3Slot0, readV4Slot0, readUint, v4Slot0Call, poolPrice, extremeFee, PANCAKE_V3, UNISWAP_V3_SPACING, feeSettings, carryStale } from '../lib/pools.mjs';
+import { ZERO, DYNAMIC_FEE, TOPICS, decodeModifyLiquidity, readV3Slot0, readV4Slot0, readUint, v4Slot0Call, poolPrice, extremeFee, PANCAKE_V3, UNISWAP_V3_SPACING, feeSettings, carryStale, staleMaxMs } from '../lib/pools.mjs';
 import { readMaps, wordsFor, feeGrowthCalls, readFeeGrowth } from '../lib/maps.mjs';
 import { sqrtX96ToSqrt, ticksForLog } from '../lib/v3math.mjs';
 import { hollowness, shapeTag, bandStats, depthHistogram, nearestWalls, depthProfile, depthFields } from '../lib/shape.mjs';
@@ -71,7 +71,12 @@ const NEAR_MIN = 0.02;
 // Snapshots written before the backfill checked each batch's block time are rebuilt once.
 const SNAP_FIX = 2;
 // The discovery lanes: a new pool is under 72 hours old and has at least 20 distinct senders in a day.
-const NEW_POOL_MS = 72 * 3600e3, NEW_POOL_SENDERS = 20, TX_BUDGET = 3000, YOUNG_TXS = 300;
+// SCAN_EVERY_H: hours between scans at loop.yml's economy pace (loop/pace.mjs); empty at the full pace (a pass every 6 minutes). A
+// scan that follows 8 hours of silence reads what many passes shared before: more of the day's transactions (the distinct
+// traders of a week, else a lower bound for every busy pool), and the last scan's entry still covers one missed read.
+const EVERY_H = Number(process.env.SCAN_EVERY_H) > 0 ? Number(process.env.SCAN_EVERY_H) : 0;
+const SLOW_TXS = Object.freeze({ ethereum: Object.freeze({ ms: 60e3, calls: 200, max: 9000 }), base: Object.freeze({ ms: 30e3, calls: 90, max: 3000 }) });
+const NEW_POOL_MS = 72 * 3600e3, NEW_POOL_SENDERS = 20, TX_BUDGET = EVERY_H >= 2 ? 12000 : 3000, YOUNG_TXS = 300;
 const nearOf = (p) => Math.max(NEAR_MIN, p.score?.r ?? 0);
 const spacingOf = (p) => (p.dex === 'pancakeswap' ? PANCAKE_V3.spacing : UNISWAP_V3_SPACING)[p.fee];
 
@@ -215,7 +220,7 @@ async function scanChain(CH, list) {
   // this chain's read caps (Ethereum: only its new parts; lib/chains.mjs)
   const caps = new Map();
   const cap = (k) => {
-    const c = { ...(CH.caps?.[k] || {}), ...(CAP_OVERRIDE[CH.id]?.[k] || {}) };
+    const c = { ...(CH.caps?.[k] || {}), ...(k === 'txs' && EVERY_H >= 2 ? SLOW_TXS[CH.id] : {}), ...(CAP_OVERRIDE[CH.id]?.[k] || {}) };
     if (!c.ms && !c.calls) return UNLIMITED;
     const b = makeBudget(c); caps.set(k, b); return b;
   };
@@ -951,7 +956,7 @@ async function writeOutputs() {
       }
       // each chain within its transactions cap (lib/chains.mjs caps.txs: time, calls and how many); the rest wait
       // for a later pass (read transactions are cached)
-      const tc = X.CH.caps?.txs, txCap = X.cap('txs');
+      const tc = EVERY_H >= 2 && SLOW_TXS[X.CH.id] ? SLOW_TXS[X.CH.id] : X.CH.caps?.txs, txCap = X.cap('txs');
       const ask = [...want].filter((h) => !txMap.has(h)).slice(0, Math.max(0, Math.min(TX_BUDGET - txAsked, tc?.max ?? Infinity)));
       txAsked += ask.length;
       const parts = [];
@@ -1170,7 +1175,7 @@ async function writeOutputs() {
   }
   // a pool chosen this pass whose state or map came back unread keeps its last entry, marked stale, under 2 hours old
   // (lib/pools.mjs carryStale): a missed read never makes a tracked pool vanish from the page
-  const carried = carryStale(out, { chosen: ctxs.flatMap((X) => (X.chosen || []).map((p) => p.id)), prev, now: passT });
+  const carried = carryStale(out, { chosen: ctxs.flatMap((X) => (X.chosen || []).map((p) => p.id)), prev, now: passT, maxAgeMs: staleMaxMs(EVERY_H) });
   out.push(...carried);
   pub(`stale: ${carried.length} pools carried from the last pass (their state or map unread this pass)`);
   const gemOf = (x) => x.w[defaultWindow]?.gem?.total ?? -1;
@@ -1419,7 +1424,7 @@ async function writeOutputs() {
   // sealed file is written; one public line of counts. Never fails the pass: no secrets is "skipped", a failure its category.
   if (histPools) {
     let d1 = null;
-    try { d1 = await timed('d1', () => d1Pass({ history: histPools, live: out, gt: gtCache, now: passT, exclude: config.leakSensitive || [] })); } catch { d1 = { line: 'd1: error internal' }; }
+    try { d1 = await timed('d1', () => d1Pass({ history: histPools, live: out, gt: gtCache, now: passT, exclude: config.leakSensitive || [], everyH: EVERY_H })); } catch { d1 = { line: 'd1: error internal' }; }
     pub(d1.line);
   } else pub('d1: idle (history.json unchanged this pass)');
   // the raw facts (lib/d1raw.mjs): what this pass added to the caches, then once a UTC day from 02:00 the sweep of the rest; one

@@ -1,8 +1,14 @@
 name: loop
-# The always-on scanner loop: one long job runs a pass every SPACING seconds for about 5 h 20 min, then
-# dispatches its own successor (the one event the default token may start). The scripts come from the
-# commit named in loop/PIN, checked out into pinned/, so later pushes don't change a running loop;
-# promoting a version is a normal commit that edits loop/PIN.
+# The scanner on GitHub, at the pace loop/PACE names (loop/pace.mjs; HANDOVER.md 2.3 "Pace on GitHub"):
+# - economy (since 25 Dec 2026: the owner's order to stay inside 2,000 Actions minutes a month): one run = one scan, published, the
+#   caches and the sealed pool lists kept, one sealed copy started, the end. No successor. The Worker's cron starts it from 05:00,
+#   13:00 and 21:00 UTC (worker/api.mjs), watchdog.yml once in a while should that fail; a run nobody is due for ends in its first
+#   step, so nothing can bring the endless loop back. Over the budget guard: one scan a day.
+# - full (before that date): one long job runs a pass every 6 minutes for about 5 h 20 min, then dispatches its own successor (the
+#   one event the default token may start).
+# The scripts come from the commit named in loop/PIN, checked out into pinned/, so later pushes don't change a running loop;
+# promoting a version is a normal commit that edits loop/PIN. The pace (loop/*.mjs) comes from the branch's tip, like this file.
+# The unit tests run once per pinned commit: a marker in the actions cache, named by the commit's full SHA, stands for a pass.
 # Rehearsal mode: 3 short passes of a dummy pass (one planted failure), publish as a dry run, no successor.
 # Public log: pass/fail, counts, dates and timings (names and seconds) only; everything else is sealed.
 on:
@@ -16,10 +22,9 @@ on:
       by:
         description: 'who started this run'
         type: choice
-        options: [manual, self, watchdog, cf-watchdog]   # cf-watchdog: the Worker's cron (docs/DATA.md "Primary lease and live data mirror")
+        options: [manual, self, watchdog, cf-watchdog, cf-schedule]   # cf-*: the Worker's cron (docs/DATA.md "Primary lease and live data mirror")
         default: manual
-  schedule:
-    - cron: '23 */6 * * *'   # backup only: queues behind a running loop (one run at a time)
+  # no schedule: the Worker's cron is the clock, watchdog.yml its fallback
 permissions:
   contents: write   # publish the sealed data branch
   actions: write    # dispatch the successor
@@ -33,7 +38,7 @@ jobs:
     timeout-minutes: 350
     env:
       MODE: ${{ inputs.mode || 'live' }}
-      BY: ${{ inputs.by || 'schedule' }}
+      BY: ${{ inputs.by || 'manual' }}
       BRANCH: claude/ecstatic-dirac-wkrqja
       # the primary lease and the live mirror (docs/DATA.md "Primary lease and live data mirror"): the Worker's host, public
       # anyway (the page's CSP names it); pinned code without lib/lease.mjs ignores it
@@ -41,41 +46,88 @@ jobs:
       # the live pass: the pool list when it is over 6 hours old, then the scan (maps, fees, windows, sealed outputs)
       LIVE_PASS: 'if [ ! -f out/pools-ethereum.json ] || [ $(( $(date +%s) - $(stat -c %Y out/pools-ethereum.json) )) -gt 21600 ]; then node scripts/pools.mjs; fi && node scripts/scan.mjs'
     steps:
-      - name: Read the pinned commit
+      - name: Read the pace and the pinned commit
         uses: actions/checkout@v5
         with:
           sparse-checkout: loop
           persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Pace, minutes, due? (GO=no ends the run here)
+        id: pace
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node loop/pace.mjs plan
       - name: Which code runs
         id: pin
+        if: env.GO == 'yes'
         run: |
           sha=$(tr -d '[:space:]' < loop/PIN)
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo 'loop/PIN holds a commit SHA: no'; exit 1; fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "mode $MODE, started by $BY; pinned code ${sha:0:12}"
       - name: Check out the pinned scripts
+        if: env.GO == 'yes'
         uses: actions/checkout@v5
         with:
           ref: ${{ steps.pin.outputs.sha }}
           path: pinned
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
       - name: Restore the market-data caches (public prices and counts; each token's history once a UTC day)
+        if: env.GO == 'yes'
         uses: actions/cache/restore@v4
         with:
           path: pinned/out/cache
           key: loop-cache-${{ github.run_id }}
           restore-keys: loop-cache-
+      - name: Did this very commit pass its unit tests before? (the marker is named by its full SHA; no other key fits)
+        if: env.GO == 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: tests-ok
+          key: tests-ok-${{ steps.pin.outputs.sha }}
       - name: Unit tests first (the pinned code; a broken check never reads real data)
-        working-directory: pinned
-        run: node --test test/*.test.mjs
-      - name: Start the sealed copies (backup.yml now and every 2 hours while the loop runs)
+        id: tests
+        if: env.GO == 'yes'
+        timeout-minutes: 20
+        env:
+          SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          if [ -n "$SHA" ] && [ "$(cat tests-ok/sha 2>/dev/null)" = "$SHA" ]; then echo "unit tests: this commit (${SHA:0:12}) passed them before; not run again"; exit 0; fi
+          (cd pinned && node --test test/*.test.mjs)
+          rm -rf tests-ok && mkdir -p tests-ok && echo "$SHA" > tests-ok/sha
+          echo 'ran=yes' >> "$GITHUB_OUTPUT"
+      - name: Keep the marker of the tests that just passed
+        if: env.GO == 'yes' && steps.tests.outputs.ran == 'yes'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: tests-ok
+          key: tests-ok-${{ steps.pin.outputs.sha }}
+      - name: The pool lists kept from the last run (sealed; economy pace)
+        if: env.GO == 'yes' && env.PACE == 'economy' && env.MODE == 'live'
+        uses: actions/cache/restore@v4
+        with:
+          path: loop-keep
+          key: loop-lists-${{ github.run_id }}
+          restore-keys: loop-lists-
+      - name: Bring them up to date (states, balances, prices; without a usable one the pass builds the list)
+        if: env.GO == 'yes' && env.PACE == 'economy' && env.MODE == 'live'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+          ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}
+        run: |
+          mkdir -p pinned/loop && cp loop/*.mjs pinned/loop/
+          cd pinned && node loop/lists.mjs open --dir ../loop-keep
+      - name: Start the sealed copies (full pace, backup.yml now and every 2 hours while the loop runs)
         # docs/RESTORE.md: the newest copy stays under about 2 hours old while the loop runs (every 50 minutes until
         # 28 Nov 2026; every 2 hours since, for less Actions time); GitHub's cron alone
         # fires a few times a day. A background timer only: it never touches the pass, and a failure here never
         # stops the loop (continue-on-error). The token reaches the timer only, not the pass.
-        if: env.MODE == 'live'
+        if: env.GO == 'yes' && env.MODE == 'live' && env.PACE == 'full'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,6 +142,7 @@ jobs:
           echo $! > "$RUNNER_TEMP/hourly-copies.pid"
           echo 'hourly copies: started (backup.yml now, then every 2 hours while the loop runs)'
       - name: Loop
+        if: env.GO == 'yes'
         working-directory: pinned
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
@@ -100,17 +153,30 @@ jobs:
           CMC_API_KEY: ${{ secrets.CMC_API_KEY }}   # optional: without it the token links use CoinGecko
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}   # optional: the D1 archive (lib/d1.mjs); without them it is skipped
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          NEXT_S: ${{ steps.pace.outputs.next_s }}
+          SCAN_EVERY_H: ${{ steps.pace.outputs.every_h }}   # economy: hours between scans (scripts/scan.mjs; empty at full pace)
+          POOLS_SKIP: ${{ steps.pace.outputs.list_skip }}   # economy: what a rebuild of the pool list leaves out (loop/pace.mjs)
         # a pass that rebuilds the pool list (no list, or one over 6 hours old: LIVE_PASS's own test) gets 90 minutes, the
         # others 50; a code pinned before --list-file ignores those three flags (scripts/loop.mjs)
         run: |
           if [ "$MODE" = rehearsal ]; then
             REHEARSAL_FAIL_PASS=2 node scripts/loop.mjs --mode rehearsal --by "$BY" --pass 'node scripts/loop.mjs rehearsal-pass' --spacing 30 --max-passes 3 --dry-run
-          else
+          elif [ "$PACE" = full ]; then
             node scripts/loop.mjs --mode live --by "$BY" --pass "$LIVE_PASS" --spacing 360 --deadline-min 320 --pass-timeout-min 50 \
               --list-file out/pools-ethereum.json --list-max-age-min 360 --list-timeout-min 90
+          else
+            # economy: one scan. --spacing only dates the next one (live.json next); the time limits hold a stuck scan to 75 minutes
+            one() {
+              timeout --signal=TERM --kill-after=30 80m node scripts/loop.mjs --mode live --by "$BY" --pass "$LIVE_PASS" --spacing "${NEXT_S:-28800}" --max-passes 1 --deadline-min 60 \
+                --pass-timeout-min 40 --list-file out/pools-ethereum.json --list-max-age-min 360 --list-timeout-min 75
+            }
+            if one; then exit 0; fi
+            # a short failure (a node's bad minute) gets one more try here: cheaper than another run; a wrong passphrase, none
+            if [ "$SECONDS" -gt 900 ] || [ "$(cat out/loop/alarm 2>/dev/null)" = mismatch ]; then echo 'economy scan: failed; no second try'; exit 1; fi
+            echo 'economy scan: failed; one more try in 2 minutes'; sleep "${RETRY_S:-120}"; one
           fi
       - name: Passphrase mismatch alarm (the readable flag and one issue; cleared on the first pass that opens)
-        if: always() && env.MODE == 'live'
+        if: always() && env.GO == 'yes' && env.MODE == 'live'
         continue-on-error: true
         working-directory: pinned
         env:
@@ -118,7 +184,7 @@ jobs:
         run: |
           if [ -f scripts/alarm.mjs ]; then node scripts/alarm.mjs; else echo 'alarm: not in this pinned code'; fi
       - name: Stop the hourly sealed copies
-        if: always() && env.MODE == 'live'
+        if: always() && env.GO == 'yes' && env.MODE == 'live' && env.PACE == 'full'
         continue-on-error: true
         run: |
           pid=$(cat "$RUNNER_TEMP/hourly-copies.pid" 2>/dev/null || true)
@@ -127,7 +193,7 @@ jobs:
           yes=$(grep -c '^yes ' "$log" 2>/dev/null || true); no=$(grep -c '^no ' "$log" 2>/dev/null || true)
           echo "hourly copies dispatched by this run: ${yes:-0} yes, ${no:-0} no; last: $(tail -n 1 "$log" 2>/dev/null || echo none)"
       - name: Publish the loop's own sealed log
-        if: always()
+        if: always() && env.GO == 'yes'
         working-directory: pinned
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
@@ -141,18 +207,53 @@ jobs:
           # the data branch as it now stands, mirrored to the Worker's /live (best-effort; pinned code without it skips)
           if [ "$MODE" = live ] && grep -q "'live-push'" scripts/loop.mjs; then node scripts/loop.mjs live-push || true; fi
       - name: Save the market-data caches for the next run
-        if: always() && hashFiles('pinned/out/cache/**') != ''
+        if: always() && env.GO == 'yes' && hashFiles('pinned/out/cache/**') != ''
         uses: actions/cache/save@v4
         with:
           path: pinned/out/cache
           key: loop-cache-${{ github.run_id }}
-      - name: Hand over to the next run
-        if: always()
+      - name: Seal the pool lists for the next run (economy pace; they carry the watch list, so never plain)
+        id: lists
+        if: always() && env.GO == 'yes' && env.PACE == 'economy' && env.MODE == 'live'
+        continue-on-error: true
+        working-directory: pinned
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+        run: |
+          rm -rf ../loop-keep-new
+          if [ "$(cat out/loop/standby 2>/dev/null)" = yes ]; then echo 'pool lists: not kept (the server is primary)'; exit 0; fi
+          if [ -f ../loop-keep/lists.json ]; then mkdir -p ../loop-keep-new && cp ../loop-keep/lists.json ../loop-keep-new/; fi
+          node loop/lists.mjs save --dir ../loop-keep-new
+          # only a sealed envelope may leave this machine
+          if [ -f ../loop-keep-new/lists.json ] && head -c 10 ../loop-keep-new/lists.json | grep -q '^{"lock":1'; then rm -rf ../loop-keep && mv ../loop-keep-new ../loop-keep && echo 'kept=yes' >> "$GITHUB_OUTPUT"; fi
+      - name: Keep them (GitHub's actions cache)
+        if: always() && env.GO == 'yes' && steps.lists.outputs.kept == 'yes'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: loop-keep
+          key: loop-lists-${{ github.run_id }}
+      - name: One sealed copy of this scan (economy pace; backup.yml, which starts the off-site one)
+        if: always() && env.GO == 'yes' && env.PACE == 'economy' && env.MODE == 'live'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(cat pinned/out/loop/standby 2>/dev/null)" = yes ]; then echo 'sealed copy started: no (the server is primary)'; exit 0; fi
+          if [ "$(cat pinned/out/loop/alarm 2>/dev/null)" != ok ]; then echo 'sealed copy started: no (nothing was scanned)'; exit 0; fi
+          for i in 1 2 3; do
+            if gh workflow run backup.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f by=loop >/dev/null 2>&1; then echo 'sealed copy started: yes'; exit 0; fi
+            sleep "${RETRY_S:-15}"
+          done
+          echo 'sealed copy started: no (the watchdog starts one when the last is 26 hours old)'
+      - name: Hand over to the next run (full pace only)
+        if: always() && env.GO == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           next=$(cat pinned/out/loop/successor 2>/dev/null || echo no)
           if [ "$MODE" != live ]; then echo 'successor dispatched: no (rehearsal)'; exit 0; fi
+          if [ "$PACE" != full ]; then echo 'successor dispatched: no (economy pace: one scan a run)'; exit 0; fi
           if [ "$(cat pinned/out/loop/standby 2>/dev/null)" = yes ]; then echo 'successor dispatched: no (the server is primary)'; exit 0; fi
           if [ "$next" != yes ]; then echo 'successor dispatched: no (the loop ran under 30 minutes or had nothing to run; the watchdog covers it)'; exit 0; fi
           if gh workflow run loop.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f mode=live -f by=self; then

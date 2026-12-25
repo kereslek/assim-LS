@@ -1,10 +1,16 @@
 name: test
+# The unit tests on every push of code, once per commit: a pass leaves a marker in the actions cache, named by the commit's full
+# SHA, and loop.yml (when loop/PIN names that commit) and backtest.yml don't run them again. A docs-only push starts nothing; a
+# newer push stops an older push's run.
 on:
   push:
-    paths: ['lib/**', 'test/**', 'scripts/**', 'worker/**', 'db/**', '.github/workflows/test.yml']
+    paths: ['lib/**', 'test/**', 'scripts/**', 'worker/**', 'db/**', 'loop/*.mjs', 'tools/server/**', '.github/workflows/test.yml', '.github/workflows/loop.yml', '.github/workflows/watchdog.yml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -15,3 +21,9 @@ jobs:
         with:
           node-version: 22
       - run: node --test test/*.test.mjs
+      - run: rm -rf tests-ok && mkdir tests-ok && echo "$GITHUB_SHA" > tests-ok/sha
+      - uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: tests-ok
+          key: tests-ok-${{ github.sha }}

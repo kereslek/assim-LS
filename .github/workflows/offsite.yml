@@ -6,24 +6,21 @@ name: offsite
 # archive/latest/ (a fresh sealed D1 export with its keys.json and lock), HANDOVER.md and, last, MANIFEST.json. Then every
 # object written is downloaded again and checked (SHA-256), the manifest read back byte for byte, every key's size compared,
 # and the bucket must stay under 5 GB. Every R2 call is guarded to that one bucket (the account holds another project's).
-# When: after every successful backup run (the loop dispatches one every 2 hours; GitHub's cron alone is unreliable). The
+# When: after every successful backup run (one after each scan: loop.yml; every 2 hours at full pace or from the server). The
 # loop's backups are started with the job token, for which GitHub fires no workflow_run, so backup.yml dispatches this itself. The first
 # such run of a UTC day makes the day's copy (all of the above); every later one the same day is a light data refresh:
 # data/latest replaced by the newer backup (byte for byte, old keys deleted first), then MANIFEST.json rewritten (data.stamp,
-# files; created_utc, code and archive unchanged) and checked the same way, so R2's data is at most about 2 hours behind the
-# backups. Quiet window: no run starts between 00:30 and 03:30 UTC (the owner's vault pulls at 03:00 Budapest: 01:00 or 02:00
+# files; created_utc, code and archive unchanged) and checked the same way, so R2's data is as new as the newest backup.
+# Quiet window: no run starts between 00:30 and 03:30 UTC (the owner's vault pulls at 03:00 Budapest: 01:00 or 02:00
 # UTC), so a nightly pull never sees a half-replaced data/latest; the day's copy then waits for the first run after 03:30.
-# Crons 00:23 and 03:41 UTC are fallbacks. Forced (dispatch, force): the day's copy again, at any hour. Until R2 credentials
-# work (docs/RESTORE.md "Off-site copy (R2)"), the runs after a backup skip green and the scheduled and dispatched ones end
-# red, saying so. Own concurrency group: never blocks the loop or the backups.
+# No cron (since 25 Dec 2026): watchdog.yml starts it when it has not run well for 26 hours. Forced (dispatch, force): the day's
+# copy again, at any hour. Until R2 credentials work (docs/RESTORE.md "Off-site copy (R2)"), the runs after a backup skip green
+# and the dispatched ones end red, saying so. Own concurrency group: never blocks the loop or the backups.
 # Public log: sizes, counts, dates, stamps, a public commit sha and yes/no; never the account, a key or the endpoint.
 on:
   workflow_run:
     workflows: [backup]
     types: [completed]
-  schedule:
-    - cron: '23 0 * * *'   # fallbacks (best-effort): before and after the quiet window 00:30-03:30 UTC
-    - cron: '41 3 * * *'
   workflow_dispatch:
     inputs:
       mode:

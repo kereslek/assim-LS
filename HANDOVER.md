@@ -5,7 +5,7 @@ restore it from backups alone, for example if the GitHub account were locked wit
 public) and is also copied off-site with every backup. It holds **no secrets and no personal data**: secrets are named,
 never shown. Where something is not recorded in the repo, it says **unknown — ask the owner**.
 
-Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026; the raw scraped facts in D1 and the market caches' sealed copy 20 Dec 2026; the server kit's shared mode for a home machine 25 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
+Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026; the raw scraped facts in D1 and the market caches' sealed copy 20 Dec 2026; the server kit's shared mode for a home machine, the economy pace on GitHub and its minutes budget 25 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
 services, secret names, how to restore, or the rules (CLAUDE.md, "Handover file").
 
 ## 1. What it is, status, date
@@ -17,7 +17,7 @@ the page decrypts in the browser after a passphrase. Read-only: it holds no wall
 
 | Part | State on 12 Dec 2026 |
 |---|---|
-| Scanner loop | Live, 24/7 as chained GitHub Actions jobs (`loop.yml`), code pinned by `loop/PIN` |
+| Scanner loop | Live on GitHub Actions (`loop.yml`), code pinned by `loop/PIN`; since 25 Dec 2026 three scans a day (`loop/PACE` = `economy`), until the home server takes over at full pace |
 | Scanner on a server (primary) | **Kit built, not deployed** (13 Dec 2026): `tools/server/` runs the same loop as a systemd service on an Oracle Cloud Always Free VM (Ampere A1, Ubuntu 24.04), holding the Worker's lease; GitHub's loop becomes the standby. Waits for the owner to create the VM (`tools/server/README.md`) and for a `loop/PIN` with server mode |
 | Dashboard | Live on GitHub Pages, page build `v0.8.9` (`site/app/index.html`: v0.8.8 reads GitHub and the Worker's `/live/` copy at once; v0.8.9 the "Should I LP here?" what-if card); candidate `v0.9.0` in `tools/candidate/index.html` (one price orientation per pair, decided on the page from the data it already reads; every pool chip a toggle, one pool alone re-fitted; nothing new published), not deployed |
 | Cloudflare Pages mirror | **Live** (13 Dec 2026, first run 49166610098): `mirror.yml` deploys the same site to the Pages project `assim-ls` (`assim-ls.pages.dev`) after every Pages deploy; needs "Cloudflare Pages: Edit" on `CF_API_TOKEN` (section 3) |
@@ -44,56 +44,85 @@ Playwright is installed only inside the browser-test jobs.
 | `backup` | Dated folders `YYYY-MM-DDTHHMMZ/` (UTC): the data branch's files, `lock/`, and weekly `d1/archive.json`; kept 48 h all, each day's first 90 days, each ISO week's first 1 year | `backup.yml`, `backup-trim.yml` |
 | tags `backup-pre-trim-YYYYMMDD` | The backup branch before each monthly trim (newest 2 kept) | `backup-trim.yml` |
 | tags `data-pre-restore-*` | The data branch before a restore (only after a restore) | `restore.yml` |
-| Actions artifacts `backup-<stamp>` | Every ~2-hourly sealed copy, 2 days | `backup.yml` |
+| Actions artifacts `backup-<stamp>` | The sealed copy after each scan, 2 days | `backup.yml` |
+| Actions caches `loop-lists-*`, `tests-ok-*` | The pool lists between economy runs, sealed (rebuilt when lost); the marker that a commit passed its unit tests | `loop.yml`; `test.yml` |
 | Actions caches `loop-cache-*`, `history-*` | `out/cache`: public market-data caches (prices, CoinGecko universe, API counts, v3 creation events). Evicted after 7 days unused: the slow facts are also in D1 (raw tables), and the loop's are sealed into every backup (`<stamp>/cache/market.json`, `scripts/cachecopy.mjs`) | `loop.yml`, `pools.yml` |
 
 There is **no `gh-pages` branch**: Pages is deployed from an Actions artifact. Never open data files (see section 7).
 
 ### 2.2 GitHub Actions workflows (`.github/workflows/`)
 
-All jobs use Node 22 and run their unit tests first. Cron times are UTC and best-effort (GitHub often skips them).
+All jobs use Node 22 and run their unit tests first. Cron times are UTC and best-effort (GitHub often skips them, or starts them hours
+late). **Minutes budget (the owner's order, 25 Dec 2026):** all workflows together stay under GitHub Free's 2,000 Actions minutes a month
+(each job bills whole minutes): the plan is about 1,600 without development. A test adds the crons up (`test/pace.test.mjs`); a new schedule
+must fit it. The heavy ones are started by hand and count too: `site.yml` 60-250 a full run, `pools.yml` 35, `live-audit.yml` 25 after
+every page deploy, `backtest.yml` 45, `diag.yml` 4-60.
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `loop.yml` | dispatch (`mode` rehearsal/live, `by` manual/self/watchdog/cf-watchdog); cron `23 */6 * * *` (fallback start) | The always-on scanner: passes every 6 min for ~5 h 20 min, then dispatches its successor. With the lease code pinned: stands down (green, no publish, no successor) while the server holds the Worker's lease (section 2.3) |
-| `watchdog.yml` | cron `7-59/20 * * * *`; dispatch (dry run by default) | Starts `loop` when no loop run is queued/running and `live.json` on `data` is > 20 min old; with the lease code pinned it peeks the Worker's lease first and does nothing while the server holds it |
-| `backup.yml` | dispatched by the loop at start and every 2 h; cron `17 */2 * * *`; dispatch | Sealed copy → artifact; day's first → `backup` branch; weekly sealed D1 copy; the loop's market caches (GitHub's actions cache, read-only) sealed into every copy as `cache/market.json` (the artifact and R2 only, never the branch) |
+| `loop.yml` | dispatch (`mode` rehearsal/live, `by` manual/self/watchdog/cf-watchdog/cf-schedule); no cron | The scanner, at the pace `loop/PACE` names (section 2.3 "Pace on GitHub"). `economy` (since 25 Dec 2026): one run = one scan, no successor. `full`: passes every 6 min for ~5 h 20 min, then dispatches its successor. Unit tests once per pinned commit (the marker `tests-ok-<sha>` in the actions cache). Stands down (green, no publish) while the server holds the Worker's lease |
+| `watchdog.yml` | cron `37 7,15 * * *`; dispatch (dry run by default) | The fallback for the Worker's cron: starts `loop` when no loop run is queued/running and `live.json` on `data` is > 10 h old (economy; 20 min at full pace: `loop/pace.mjs` `STALE_MIN`); peeks the Worker's lease first and does nothing while the server holds it. Also starts `backup.yml` (or `offsite.yml`) when its last good run is over 26 h old |
+| `backup.yml` | dispatched by the loop once after each scan (economy), or at start and every 2 h (full pace, the server); `watchdog.yml` when none for 26 h; dispatch | Sealed copy → artifact; day's first → `backup` branch; weekly sealed D1 copy; the loop's market caches (GitHub's actions cache, read-only) sealed into every copy as `cache/market.json` (the artifact and R2 only, never the branch) |
 | `backup-trim.yml` | cron `47 3 1 * *`; dispatch (dry run) | Monthly fold of the `backup` branch history (tag first) |
 | `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Then restores from R2 alone (every object against MANIFEST.json, the bundle cloned and verified, the data, market caches and D1 copies opened) and prints `r2 restore: PASS/FAIL` |
 | `restore.yml` | dispatch only (`stamp`, `confirm`, `dry_run`) | Replaces the `data` branch from one backup; real run needs `RESTORE <stamp>` |
-| `offsite.yml` | after every successful backup, about every 2 h (`workflow_run` for backups started by hand or cron; `backup.yml` dispatches it itself for the loop's backups, since GitHub fires no `workflow_run` for a run its job token started); cron fallbacks 00:23 and 03:41 UTC; dispatch (`mode` run/probe, `force`); no run starts 00:30–03:30 UTC (the vault's pull) | `scripts/offsite.mjs`: the day's first run uploads the code bundle (+ a weekly one on Sundays, 4 kept), the newest sealed data copy, a fresh sealed D1 copy (with its keys.json and lock), this file and a manifest to R2; later runs that day replace only `data/latest/` with a newer backup and rewrite the manifest (each checked: read back, sizes, SHA-256); rclone is the pinned official release (v1.68.2), since Ubuntu's 1.60 package cannot upload to R2 (501 NotImplemented) |
+| `offsite.yml` | after every successful backup, one run each (`workflow_run` for backups started by hand or by the server; `backup.yml` dispatches it itself for the loop's backups, since GitHub fires no `workflow_run` for a run its job token started); no cron (`watchdog.yml` starts it when it has not run well for 26 h); dispatch (`mode` run/probe, `force`); no run starts 00:30–03:30 UTC (the vault's pull) | `scripts/offsite.mjs`: the day's first run uploads the code bundle (+ a weekly one on Sundays, 4 kept), the newest sealed data copy, a fresh sealed D1 copy (with its keys.json and lock), this file and a manifest to R2; later runs that day replace only `data/latest/` with a newer backup and rewrite the manifest (each checked: read back, sizes, SHA-256); rclone is the pinned official release (v1.68.2), since Ubuntu's 1.60 package cannot upload to R2 (501 NotImplemented) |
 | `pages.yml` | push to `site/**` or itself; dispatch | Builds and deploys the dashboard to GitHub Pages |
 | `mirror.yml` | after every successful `pages` run (`workflow_run`); dispatch | `scripts/mirror.mjs`: the same site (blank root, `robots.txt`, `<SLUG>/index.html`, `<SLUG>/lock.json`) plus `_headers` (`X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`) by direct upload (wrangler 4.40.0, pinned, through `npx`) to the Cloudflare Pages project `assim-ls`, made if missing; then checks every file's bytes and both headers on `assim-ls.pages.dev`. Log: yes/no, counts, sizes only |
 | `site.yml` | dispatch (`page`, `only`, `repeat`, `probe`, `audit`) | Browser tests on made-up fixtures: WebKit iPhone 15 + Chromium Pixel 7, 3D and 2D looks |
-| `live-audit.yml` | after deploys, cron `43 4 * * *`, dispatch (`links`, `host` github/cloudflare) | Unlocks the live page and clicks every control (pass/fail only); `host=cloudflare` audits the Pages mirror |
+| `live-audit.yml` | after deploys, cron `43 6 8,22 * *` (twice a month), dispatch (`links`, `host` github/cloudflare) | Unlocks the live page and clicks every control (pass/fail only); `host=cloudflare` audits the Pages mirror |
 | `site-check.yml` | cron `41 6 * * 1`; dispatch | Live site headers and TLS, pass/fail |
 | `pools.yml` | dispatch only (since 21 Dec 2026; a code push no longer starts it) | One full scan outside the loop (pool list + scan + publish) |
 | `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits; `rpckeys`: the keyed RPC providers' measured limits and the exact-day reader before/after; `helius`: does `HELIUS_KEY` answer) |
-| `backtest.yml` | cron `41 4 * * *`; dispatch | Seals `backtest.json` (simulated LP positions on the top pools) |
+| `backtest.yml` | cron `41 6 1,15 * *` (twice a month); dispatch | Seals `backtest.json` (simulated LP positions on the top pools) |
 | `d1.yml` | dispatch (`mode`: check, setup, import, verify, audit, fix, restore-check, restore, raw-backfill) | D1 archive jobs; `raw-backfill`: the raw scraped facts from the data branch's `snapshots.json` and the loop's actions cache into D1 (idempotent, within 30,000 rows a day, resumable) |
 | `worker.yml` | dispatch (`mode`: deploy, test, sync, cleanup) | Deploys/tests the Worker `assim-ls-api`; `deploy` also makes the D1 `lease` row and the R2 bucket `assim-ls-live`, uploads the Worker secrets `LIVE_WRITE_KEY` (derived in the job from `LOCK_PASSPHRASE`) and `GH_DISPATCH_TOKEN` (from `ASSIM_GH_TOKEN`), and sets the watchdog cron after counting the account's cron triggers against the free plan |
-| `test.yml` | push to `lib/`, `test/`, `scripts/`, `worker/`, `db/`; dispatch | Unit tests |
+| `test.yml` | push to `lib/`, `test/`, `scripts/`, `worker/`, `db/`, `loop/*.mjs`, `tools/server/`, the loop and watchdog workflows; dispatch | Unit tests, once per commit: a pass leaves the marker `tests-ok-<sha>`, so `loop.yml` and `backtest.yml` don't run them again on it |
 | `lock.yml` | push to lock code; dispatch | Lock rehearsal with a dummy passphrase; yes/no that the real lock opens |
 | `lock-init.yml` | dispatch | Created the lock once; refuses to overwrite |
 | `leak.yml` | cron `37 4 * * 1`; dispatch | Scans every branch, file version, commit message and recent logs for private strings |
-| `prune.yml` | cron `47 2 * * *`; dispatch | Deletes finished runs older than 7 days |
+| `prune.yml` | cron `47 6 * * 1`; dispatch | Deletes finished runs older than 7 days (weekly, after the leak check: a log lives 7-14 days) |
 | `secrets.yml` | push to itself; dispatch | yes/no that `LOCK_PASSPHRASE`, `COINGECKO_KEY`, `ETHERSCAN_KEY` exist |
-| `probes.yml`, `probes-btceth.yml` | push / dispatch | One-off reachability and discovery probes (public data) |
+| `probes.yml`, `probes-btceth.yml` | dispatch | One-off reachability and discovery probes (public data) |
 
-### 2.3 The scanner (always-on loop)
+### 2.3 The scanner (the loop)
+
+**Pace on GitHub** (since 25 Dec 2026; `loop/pace.mjs`). One switch: the word in **`loop/PACE`**, `economy` or `full` (edit, commit, push:
+the next loop run and the Worker's next cron read it; nothing to deploy). The server's loop never reads it: always full.
+
+| | `economy` (now) | `full` (until 25 Dec 2026) |
+|---|---|---|
+| Scans | from 05:00, 13:00 and 21:00 UTC, one job each (about 10 min; about 20 when it rebuilds the pool list, every 48 h) | a pass every 6 min, job after job |
+| Started by | the Worker's cron (`by=cf-schedule`), at most one start a slot; `watchdog.yml` when a slot was missed | its own successor; the Worker's cron after an idle hour |
+| Actions minutes | about 1,600 a month, everything included | about 42,000 |
+
+- **Nothing brings the endless loop back:** `loop.yml`'s first step (`node loop/pace.mjs plan`) ends a run that is not due (this slot has its
+  scan, or the last one is under 3.5 h old, or an old successor started it), whoever started it; only a start by hand always scans. At
+  `economy` the hand-over step never dispatches.
+- **Budget guard:** the same step adds up every workflow's job minutes of the last 7 days (counted from 26 Dec 2026; the days before at the
+  plan's pace) and prints `github minutes: N in 7 days, about M a month, budget 2,000`. Projected over 2,000: only the 05:00 slot scans until it
+  is back under. Development counts too: a week of heavy testing slows the scans.
+- **The pool list between runs** (`loop/lists.mjs`): kept in the actions cache as `loop-lists-<run>`, **sealed** (it carries the owner's watch
+  list), rebuilt from 44 h of age or when the watch list changed. Before each scan every pool's state and balances, every price and the
+  aggregator's reserves are read again; only which pools and tokens there are can be up to 48 h old (a new pool shows up that late).
+  A rebuild leaves out the GeckoTerminal sample (a cross-check, 8 of its 19 minutes).
+- **At 8-hour gaps:** the scan reads the whole last 24 h of swaps, and its backfill fills every missed hourly and daily row from archive
+  nodes. With `SCAN_EVERY_H` set (needs a `loop/PIN` from 25 Dec 2026 on; older code ignores it) a missed read keeps the last scan's entry once
+  (10 h instead of 2), more transactions are read for the traders a week, and D1 gets the hours since the last scan.
 
 - **A pass** = `node scripts/pools.mjs` (the pool list, only when `out/pools-ethereum.json` is missing or > 6 h old; about 12 min with a warm cache, much longer cold)
   then `node scripts/scan.mjs` (maps, fees, windows, scores, sealed outputs, D1 writes). The loop publishes after each pass.
-- **The loop** = `scripts/loop.mjs --mode live`: a pass every 360 s until a 320-min deadline; 50-min pass limit, 90 min for a
+- **The loop at full pace** = `scripts/loop.mjs --mode live`: a pass every 360 s until a 320-min deadline; 50-min pass limit, 90 min for a
   pass that rebuilds the pool list. At start it restores state from the `data` branch; a failed pass never ends the loop.
 - **PIN:** `loop/PIN` holds one full commit SHA. `loop.yml` and `watchdog.yml` check out that commit into `pinned/`, so pushes
   don't change a running loop. Promoting new code = a commit that edits `loop/PIN` (after every audit passes).
-- **Successor:** after ≥ 30 min of running, the loop writes `out/loop/successor` = yes and the last step runs
+- **Successor (full pace only):** after ≥ 30 min of running, the loop writes `out/loop/successor` = yes and the last step runs
   `gh workflow run loop.yml -f mode=live -f by=self`.
-- **Watchdog:** every 20 min; starts the loop with `by=watchdog` when nothing is running and `live.json` is stale.
-- **Cloudflare watchdog:** the Worker's own cron (`*/10 * * * *`) dispatches `loop.yml` (`by=cf-watchdog`) when the lease has been
-  free or expired for over 60 min and no loop run is queued or running; at most once per 30 min; needs the Worker secret
-  `GH_DISPATCH_TOKEN` (else it records `no token`). Its last run is in the lease row (`peek` shows it).
+- **Watchdog:** `watchdog.yml`, twice a day; starts the loop with `by=watchdog` when nothing is running and `live.json` is stale.
+- **The scans' clock (Cloudflare):** the Worker's own cron (`*/10 * * * *`) dispatches `loop.yml` when the lease has been free or expired for
+  over 60 min, no loop run is queued or running and a scan is due: at `economy` one start a slot and never within 4 h of the last loop run
+  (`by=cf-schedule`), at `full` at once (`by=cf-watchdog`); at most one start per 30 min; it reads `loop/PACE` itself (unreadable: `economy`).
+  Needs the Worker secret `GH_DISPATCH_TOKEN` (else it records `no token`). Its last run is in the lease row (`peek` shows it).
 - **Primary lease, GitHub side** (`lib/lease.mjs`; docs/DATA.md "Primary lease and live data mirror"; live once a `loop/PIN`
   names this code): before the restore and before each pass the run takes/renews the Worker's lease as `github` (40 min, a
   background renew every 10 min). The server holding it ends the run green ("server is primary: yes"; `out/loop/standby` =
@@ -116,7 +145,8 @@ All jobs use Node 22 and run their unit tests first. Cron times are UTC and best
   counts only; never fails the pass.
 - **On a server** (section 4.1, `tools/server/`): the same loop, `scripts/loop.mjs --host server`, run by systemd
   (`assim-loop.service` → `run-loop.sh`). It holds the Worker's lease as `server` and publishes only while it does (fail
-  closed); GitHub's loop then stays quiet (standby) and takes over by itself when the lease runs out.
+  closed); GitHub's loop then stays quiet (standby) and takes over by itself, at
+  `loop/PACE`'s pace, when the lease runs out.
 
 ### 2.4 The page
 
@@ -210,7 +240,8 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 | Browser tests (local) | `npm i playwright@1.63.0` outside the repo, then `node tools/site-test.mjs --browser webkit --device "iPhone 15" --mode 3d [--page tools/candidate/index.html]`; after editing page script: `node tools/site-test.mjs --fix-csp` |
 | One scan on GitHub | `gh api -X POST repos/$R/actions/workflows/pools.yml/dispatches -f ref=$B` |
 | One scan locally | `export COINGECKO_KEY=… ETHERSCAN_KEY=… LOCK_PASSPHRASE=…; node scripts/publish-data.mjs --restore; node scripts/pools.mjs && node scripts/scan.mjs` (add `node scripts/publish-data.mjs` to publish) |
-| Start the loop | `gh api -X POST repos/$R/actions/workflows/loop.yml/dispatches -f ref=$B -f 'inputs[mode]=live' -f 'inputs[by]=manual'` |
+| Set the pace on GitHub | edit the word in `loop/PACE` (`economy` or `full`), commit, push (section 2.3) |
+| Scan now | `gh api -X POST repos/$R/actions/workflows/loop.yml/dispatches -f ref=$B -f 'inputs[mode]=live' -f 'inputs[by]=manual'` |
 | Rehearse the loop | the same with `inputs[mode]=rehearsal` |
 | Pause the loop | `gh api -X PUT repos/$R/actions/workflows/watchdog.yml/disable`, same for `loop.yml`, then cancel the running run: `gh api -X POST repos/$R/actions/runs/<id>/cancel` (the Worker's cron then finds `loop.yml` disabled: GitHub refuses its dispatch and it records `refused`, harmless; stop the server's service too if it runs) |
 | Promote loop code | edit `loop/PIN` to the full SHA of a tested commit, commit, push; the next loop run uses it |
@@ -416,7 +447,8 @@ encryption protects the data.
 
 | Problem | Detail |
 |---|---|
-| GitHub cron is best-effort | Schedules fire far less often than set; the loop chains itself and the watchdog covers gaps |
+| GitHub cron is best-effort | Schedules fire late or not at all; the Worker's own cron starts the scans and `watchdog.yml` covers for it |
+| Between scans at economy pace | The page's data is up to 8 h 20 min old and its badge reads STALE from one hour on; sealed requests in `inbox/` (a guest added or removed, a passphrase change, the watch list) wait for the next scan: for one now, start `loop.yml` by hand ("Scan now", section 4) |
 | Actions as the 24/7 host | The whole system depends on one GitHub account and on long Actions jobs; a lock or policy change stops scanning, page, backups and the off-site trigger at once (the server kit, section 4.1, moves the loop off it once deployed) |
 | Oracle idle reclaim | Oracle may reclaim an Always Free VM idle for 7 days (95th-percentile CPU, network and, on Ampere, memory all under 20%); the lease then runs out and GitHub's standby takes over; rebuild with `tools/server/README.md` |
 | Pool-list rebuild time | Was 35–55 min and was killed by the 50-min pass limit (4–7 Dec 2026). Since 12 Dec 2026: 90 min for list passes, and the v3 creation events are cached in `out/cache` (`lib/evcache.mjs`) and read within a 25-min cap (about 12 min warm). Losing the cache (a new host, an expired Actions cache) means one slow read again |

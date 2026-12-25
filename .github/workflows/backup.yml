@@ -2,9 +2,9 @@ name: backup
 # Sealed, dated copies of the published data, kept apart from the `data` branch that every pass overwrites
 # (docs/RESTORE.md). Each run copies the data branch's *.json and the repo's lock/*.json into <stamp>/ and
 # <stamp>/lock/, refusing if any data file other than lock.json and inbox.json is not a sealed envelope, then:
-#   - uploads it as the artifact backup-<stamp>, kept 2 days: the hourly tier. The live loop dispatches this
-#     workflow when it starts and every 2 hours (loop.yml), so the newest copy is under about 2 hours old while
-#     the loop runs; the 2-hourly cron below is only a fallback (GitHub fires it a few times a day);
+#   - uploads it as the artifact backup-<stamp>, kept 2 days: the hourly tier. loop.yml dispatches this workflow once after
+#     each scan (economy pace, three a day, since 25 Dec 2026: the copy holds the scan just published), or when it starts and
+#     every 2 hours (full pace; the home server does too). No cron: watchdog.yml starts a copy when the last is 26 hours old;
 #   - when the backup branch holds no folder of this UTC day yet, puts the copy there too (the day's first), in
 #     a normal commit that also drops what scripts/backup.mjs planRetention lets go (48 hours, the day's first
 #     for 90 days, the week's first for a year, the newest). Only the branch's trees are fetched, never its files.
@@ -21,8 +21,6 @@ name: backup
 # Then a structural rehearsal of the copy (no decryption; the weekly restore-drill.yml decrypts).
 # Public log: dates, counts, sizes and pass/fail only.
 on:
-  schedule:
-    - cron: '17 */2 * * *'   # 2-hourly fallback (best-effort)
   workflow_dispatch:
     inputs:
       by:
@@ -60,7 +58,7 @@ jobs:
       - name: Copy and check the seals
         id: stage
         env:
-          BY: ${{ inputs.by || 'schedule' }}
+          BY: ${{ inputs.by || 'manual' }}
         run: |
           set -euo pipefail
           stamp=$(date -u +%Y-%m-%dT%H%MZ)
@@ -79,7 +77,7 @@ jobs:
       - name: The D1 archive's sealed copy (when due; read-only on D1)
         id: d1
         env:
-          BY: ${{ inputs.by || 'schedule' }}
+          BY: ${{ inputs.by || 'manual' }}
           STAMP: ${{ steps.stage.outputs.stamp }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -130,7 +128,7 @@ jobs:
           exit 1
       - name: Start the off-site copy (R2) for a run the loop started
         # offsite.yml listens for workflow_run, but GitHub suppresses that event when this run was started with the job
-        # token (the loop's 2-hourly dispatch), so start it here. A workflow_dispatch is allowed from the job token. offsite
+        # token (the loop's dispatch after a scan), so start it here. A workflow_dispatch is allowed from the job token. offsite
         # keeps its own rules: the quiet window 00:30-03:30 UTC, a skip when R2 already holds this copy.
         if: success() && github.actor == 'github-actions[bot]'
         env:

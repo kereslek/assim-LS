@@ -1,0 +1,5 @@
+# How often GitHub scans: the one switch (loop/pace.mjs, HANDOVER.md 2.3). Read at the start of every loop run and by the Worker's cron.
+#   economy   one scan at 05:00, 13:00 and 21:00 UTC, each its own short job (about 1,600 Actions minutes a month in all)
+#   full      a pass every 6 minutes, 24/7, job after job (about 42,000 Actions minutes a month)
+# The home server's scanner ignores this file: it always runs at full pace.
+economy

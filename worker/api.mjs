@@ -10,7 +10,8 @@
 //   POST /lease                                   take | renew | release | ready | peek, one D1 row (lease)
 //   PUT|DELETE /live/<name>   GET /live/<name>    a sealed data file in R2 (LIVE); GET needs no auth
 //   GET /live/index.json                          name, size, readable t of each
-//   scheduled (cron */10)                         the watchdog: the lease idle over 60 min and no loop run → dispatch loop.yml
+//   scheduled (cron */10)                         the scans' clock on GitHub: the lease idle over 60 min, no loop run and a scan
+//                                                 due at loop/PACE's pace (economy: 05:00, 13:00, 21:00 UTC) → dispatch loop.yml
 // - Auth: Authorization: Bearer lps1.<43> (lib/apitoken.mjs). KV AUTH holds 't:' + SHA-256(token) → { r: role, e: end ms|null };
 //   nothing else about a token is ever kept or logged. An end in the past, a missing hash or a bad shape: 401.
 // - CORS: only the dashboard's origins (GitHub Pages, its Cloudflare Pages mirror). A request with another Origin is refused
@@ -274,6 +275,23 @@ export const LIVE = Object.freeze({
 });
 // the loop the watchdog starts (loop.yml's inputs: mode, by)
 export const GH = Object.freeze({ api: 'https://api.github.com', repo: 'kereslek/assim-LS', branch: 'claude/ecstatic-dirac-wkrqja', workflow: 'loop.yml', by: 'cf-watchdog' });
+// The pace of the scans on GitHub (HANDOVER.md 2.3 "Pace on GitHub"): loop/PACE on the code branch, the one switch, read each time a start
+// could be due. economy (also when it can't be read: the cheap side): one start a slot, from 05:00, 13:00 and 21:00 UTC, and
+// never within 4 hours of the last loop run's start, whoever started it. full: as soon as the loop has been idle for an hour. The
+// same rules as loop/pace.mjs (test/pace.test.mjs compares them), written again here because this file imports nothing.
+export const PACE = Object.freeze({
+  url: `https://raw.githubusercontent.com/${GH.repo}/${GH.branch}/loop/PACE`, slots: Object.freeze([5, 13, 21]), gapMs: 4 * H, by: 'cf-schedule',
+});
+export function readPace(text) {
+  const words = String(text ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  return words.length === 1 && words[0] === 'full' ? 'full' : 'economy';
+}
+export function slotStart(t, hours = PACE.slots) {
+  const day = Math.floor(t / D) * D;
+  return Math.max(...[day - D, day].flatMap((d) => hours.map((h) => d + h * H)).filter((s) => s <= t));
+}
+// Is a start due at economy pace? last: the newest loop run's start (ms), or -Infinity when GitHub lists none
+export const slotDue = (t, last) => !(last >= slotStart(t)) && !(t - last < PACE.gapMs);
 export const HOLDERS = Object.freeze(['server', 'github']);
 export const OPS = Object.freeze(['take', 'renew', 'release', 'ready', 'peek']);
 export const LIVE_NAME_RE = /^(?:live|history|backtest|log|snapshots|owner|guests|keys|lock|status)\.json$/;
@@ -550,20 +568,28 @@ export function makeHandler({ now = () => Date.now(), sql = SQL, rate = LIMITS.r
 
   // ---- the watchdog (the Worker's cron): never throws; the outcome word is kept in the lease row ----
   const ghHeaders = (token) => ({ authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'assim-ls-watchdog' });
-  async function ghActive(token) {
+  // loop.yml's newest runs: { active (queued or running), last (the newest one's start, ms) } or null (unread)
+  async function ghRuns(token) {
     try {
       const r = await fetchImpl(`${GH.api}/repos/${GH.repo}/actions/workflows/${GH.workflow}/runs?per_page=20`, { headers: ghHeaders(token), signal: AbortSignal.timeout(10_000) });
       if (r.status !== 200) return null;
       const j = await r.json();
       if (!Array.isArray(j?.workflow_runs)) return null;
-      return j.workflow_runs.filter((x) => RUN_ACTIVE.includes(x?.status)).length;
+      const starts = j.workflow_runs.map((x) => Date.parse(x?.run_started_at || x?.created_at || '')).filter(isNum);
+      return { active: j.workflow_runs.filter((x) => RUN_ACTIVE.includes(x?.status)).length, last: starts.length ? Math.max(...starts) : -Infinity };
     } catch { return null; }
   }
-  async function ghDispatch(token) {
+  async function ghPace() {
+    try {
+      const r = await fetchImpl(PACE.url, { headers: { 'user-agent': 'assim-ls-watchdog' }, signal: AbortSignal.timeout(10_000) });
+      return r.status === 200 ? readPace((await r.text()).slice(0, 4000)) : 'economy';
+    } catch { return 'economy'; }
+  }
+  async function ghDispatch(token, by) {
     try {
       const r = await fetchImpl(`${GH.api}/repos/${GH.repo}/actions/workflows/${GH.workflow}/dispatches`, {
         method: 'POST', headers: { ...ghHeaders(token), 'content-type': 'application/json' },
-        body: JSON.stringify({ ref: GH.branch, inputs: { mode: 'live', by: GH.by } }), signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ ref: GH.branch, inputs: { mode: 'live', by } }), signal: AbortSignal.timeout(10_000),
       });
       return r.status === 204 ? 'dispatched' : 'refused';
     } catch { return 'github'; }
@@ -579,11 +605,12 @@ export function makeHandler({ now = () => Date.now(), sql = SQL, rate = LIMITS.r
       else if (typeof env.GH_DISPATCH_TOKEN !== 'string' || !env.GH_DISPATCH_TOKEN) word = 'no token';
       else if (isNum(row?.dispatched_ms) && row.dispatched_ms > t - LIVE.rateMs) word = 'rate';
       else {
-        const active = await ghActive(env.GH_DISPATCH_TOKEN);
-        if (active === null) word = 'github';
-        else if (active > 0) word = 'running';
+        const runs = await ghRuns(env.GH_DISPATCH_TOKEN), pace = runs && !runs.active ? await ghPace() : null;
+        if (runs === null) word = 'github';
+        else if (runs.active > 0) word = 'running';
+        else if (pace !== 'full' && !slotDue(t, runs.last)) word = 'paced'; // economy: this slot has had its run, or the last is under 4 hours old
         else if (!(await all(env.DB, leaseSql.claim, [t, t - LIVE.rateMs])).length) word = 'rate'; // another run of the cron took it
-        else word = await ghDispatch(env.GH_DISPATCH_TOKEN);
+        else word = await ghDispatch(env.GH_DISPATCH_TOKEN, pace === 'full' ? GH.by : PACE.by);
       }
     } catch { word = 'error'; }
     try { await all(env.DB, leaseSql.cron, [t, word]); } catch { /* the word is only a record */ }

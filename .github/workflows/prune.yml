@@ -1,10 +1,10 @@
 name: prune
 # Delete finished workflow runs older than 7 days (owner pre-approved: a public repo's run logs are
-# public). Pages through every run first; never deletes a run that is still going. Counts only.
+# public). Weekly: a run's log is gone after 7 to 14 days. Pages through every run first; never deletes a run that is still going. Counts only.
 on:
   workflow_dispatch:
   schedule:
-    - cron: '47 2 * * *'   # daily 02:47 UTC
+    - cron: '47 6 * * 1'   # Mondays 06:47 UTC, after the weekly leak check read the logs (daily until 25 Dec 2026)
 permissions:
   contents: read
   actions: write

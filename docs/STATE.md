@@ -1,5 +1,7 @@
 # assim-LS: where things stand (handover, 1 Nov 2026)
 
+> The schedules named below changed on 25 Dec 2026 (GitHub at economy pace, three scans a day): HANDOVER.md 2.2 and 2.3 are current.
+
 This file is public, like the repo: it holds no private data. The owner's brief, decisions,
 parameters and results log live in their private strategy doc.
 

@@ -4,7 +4,7 @@ name: backtest
 # branch, keeping every other job's newest file. The log prints counts, ratios and dates only.
 on:
   schedule:
-    - cron: '41 4 * * *'
+    - cron: '41 6 1,15 * *'   # the 1st and 15th (daily until 25 Dec 2026: about 45 Actions minutes each)
   workflow_dispatch:
 permissions:
   contents: write   # publish the sealed backtest.json to the data branch
@@ -20,8 +20,15 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - name: Did this very commit pass its unit tests before? (test.yml's and loop.yml's marker, named by the full SHA)
+        uses: actions/cache/restore@v4
+        with:
+          path: tests-ok
+          key: tests-ok-${{ github.sha }}
       - name: Unit tests first (a broken check never reads real data)
-        run: node --test test/*.test.mjs
+        run: |
+          if [ -n "$GITHUB_SHA" ] && [ "$(cat tests-ok/sha 2>/dev/null)" = "$GITHUB_SHA" ]; then echo 'unit tests: this commit passed them before; not run again'; exit 0; fi
+          node --test test/*.test.mjs
       - name: Restore the sealed data (the scanner's latest live.json)
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
