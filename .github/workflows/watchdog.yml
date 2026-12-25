@@ -1,6 +1,6 @@
 name: watchdog
-# The fallback for the scans' clock (the Worker's own cron, worker/api.mjs), twice a day: if no loop run is queued or in
-# progress and the readable t of live.json on the data branch is over 10 hours old (economy pace; 20 minutes at full pace:
+# The fallback for the scans' clock (the Worker's own cron, worker/api.mjs), half an hour after each scan's time: if no loop run is queued or in
+# progress and the readable t of live.json on the data branch is over 5 hours old (economy pace: this slot's scan did not come; 20 minutes at full pace:
 # loop/PACE, loop/pace.mjs STALE_MIN) or the file is missing, start the loop in live mode on BRANCH (the default branch), with
 # by=watchdog: the loop then records that start as health.loop.watchdogLast in the sealed live.json (scripts/loop.mjs).
 # Scheduled runs act for real; a manual dispatch is a dry run unless dry_run is unticked.
@@ -11,7 +11,7 @@ name: watchdog
 # Public log: counts, minutes and yes/no only.
 on:
   schedule:
-    - cron: '37 7,15 * * *'   # twice a day, between the scans (every 20 min until 25 Dec 2026: each run bills a whole minute)
+    - cron: '29 5,13,21 * * *'   # after each slot (07:37 and 15:37 for a day; every 20 min until 25 Dec 2026: each run bills a whole minute)
   workflow_dispatch:
     inputs:
       dry_run:

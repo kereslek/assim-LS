@@ -61,7 +61,7 @@ every page deploy, `backtest.yml` 45, `diag.yml` 4-60.
 | Workflow | Trigger | Purpose |
 |---|---|---|
 | `loop.yml` | dispatch (`mode` rehearsal/live, `by` manual/self/watchdog/cf-watchdog/cf-schedule); no cron | The scanner, at the pace `loop/PACE` names (section 2.3 "Pace on GitHub"). `economy` (since 25 Dec 2026): one run = one scan, no successor. `full`: passes every 6 min for ~5 h 20 min, then dispatches its successor. Unit tests once per pinned commit (the marker `tests-ok-<sha>` in the actions cache). Stands down (green, no publish) while the server holds the Worker's lease |
-| `watchdog.yml` | cron `37 7,15 * * *`; dispatch (dry run by default) | The fallback for the Worker's cron: starts `loop` when no loop run is queued/running and `live.json` on `data` is > 10 h old (economy; 20 min at full pace: `loop/pace.mjs` `STALE_MIN`); peeks the Worker's lease first and does nothing while the server holds it. Also starts `backup.yml` (or `offsite.yml`) when its last good run is over 26 h old |
+| `watchdog.yml` | cron `29 5,13,21 * * *` (half an hour after each scan's time); dispatch (dry run by default) | The fallback for the Worker's cron: starts `loop` when no loop run is queued/running and `live.json` on `data` is > 5 h old (economy; 20 min at full pace: `loop/pace.mjs` `STALE_MIN`); peeks the Worker's lease first and does nothing while the server holds it. Also starts `backup.yml` (or `offsite.yml`) when its last good run is over 26 h old |
 | `backup.yml` | dispatched by the loop once after each scan (economy), or at start and every 2 h (full pace, the server); `watchdog.yml` when none for 26 h; dispatch | Sealed copy → artifact; day's first → `backup` branch; weekly sealed D1 copy; the loop's market caches (GitHub's actions cache, read-only) sealed into every copy as `cache/market.json` (the artifact and R2 only, never the branch) |
 | `backup-trim.yml` | cron `47 3 1 * *`; dispatch (dry run) | Monthly fold of the `backup` branch history (tag first) |
 | `restore-drill.yml` | cron `29 5 * * 0` (Sundays); dispatch | Decrypts newest hourly + daily copy, rebuilds the data branch in a temp dir, dry-run pass; checks newest D1 copy (≤ 8 days). Then restores from R2 alone (every object against MANIFEST.json, the bundle cloned and verified, the data, market caches and D1 copies opened) and prints `r2 restore: PASS/FAIL` |
@@ -94,7 +94,7 @@ the next loop run and the Worker's next cron read it; nothing to deploy). The se
 |---|---|---|
 | Scans | from 05:00, 13:00 and 21:00 UTC, one job each (measured 25 Dec 2026: 10 billed min; 25 when it rebuilds the pool list, every 48 h; about 4 more once per new pinned commit) | a pass every 6 min, job after job |
 | Started by | the Worker's cron (`by=cf-schedule`), at most one start a slot; `watchdog.yml` when a slot was missed | its own successor; the Worker's cron after an idle hour |
-| Actions minutes a month | about 1,700 in all: scans 1,200, sealed copies 90, off-site copies 150, backtest 95, watchdog 60, live audit 55, the weekly checks 30 | about 42,000 for the loop alone |
+| Actions minutes a month | about 1,730 in all: scans 1,200, sealed copies 90, off-site copies 150, backtest 95, watchdog 90, live audit 55, the weekly checks 30 | about 42,000 for the loop alone |
 
 - **Nothing brings the endless loop back:** `loop.yml`'s first step (`node loop/pace.mjs plan`) ends a run that is not due (this slot has its
   scan, or the last one is under 3.5 h old, or an old successor started it), whoever started it; only a start by hand always scans. At
@@ -118,11 +118,12 @@ the next loop run and the Worker's next cron read it; nothing to deploy). The se
   don't change a running loop. Promoting new code = a commit that edits `loop/PIN` (after every audit passes).
 - **Successor (full pace only):** after ≥ 30 min of running, the loop writes `out/loop/successor` = yes and the last step runs
   `gh workflow run loop.yml -f mode=live -f by=self`.
-- **Watchdog:** `watchdog.yml`, twice a day; starts the loop with `by=watchdog` when nothing is running and `live.json` is stale.
+- **Watchdog:** `watchdog.yml`, half an hour after each slot; starts the loop with `by=watchdog` when nothing is running and `live.json` is stale.
 - **The scans' clock (Cloudflare):** the Worker's own cron (`*/10 * * * *`) dispatches `loop.yml` when the lease has been free or expired for
   over 60 min, no loop run is queued or running and a scan is due: at `economy` one start a slot and never within 4 h of the last loop run
   (`by=cf-schedule`), at `full` at once (`by=cf-watchdog`); at most one start per 30 min; it reads `loop/PACE` itself (unreadable: `economy`).
-  Needs the Worker secret `GH_DISPATCH_TOKEN` (else it records `no token`). Its last run is in the lease row (`peek` shows it).
+  Needs the Worker secret `GH_DISPATCH_TOKEN` (else it records `no token`; `refused` = GitHub turned the token down: not Actions read and write on this
+  repository, or expired). Its last outcome is in the lease row: `d1.yml` mode `check` prints it.
 - **Primary lease, GitHub side** (`lib/lease.mjs`; docs/DATA.md "Primary lease and live data mirror"; live once a `loop/PIN`
   names this code): before the restore and before each pass the run takes/renews the Worker's lease as `github` (40 min, a
   background renew every 10 min). The server holding it ends the run green ("server is primary: yes"; `out/loop/standby` =

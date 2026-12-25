@@ -31,7 +31,7 @@ export const ECONOMY = Object.freeze({
   listMaxAgeMs: 44 * H,               // the pool list is rebuilt from this age (every 6th scan: 48 hours; loop/lists.mjs)
   listSkip: 'gecko',                  // a rebuild leaves out the pool list's GeckoTerminal sample (8 of its 19 minutes, a cross-check)
 });
-export const STALE_MIN = Object.freeze({ economy: 600, full: 20 });
+export const STALE_MIN = Object.freeze({ economy: 300, full: 20 });
 export const BUDGET = Object.freeze({
   month: 2000,                        // GitHub Free's Actions minutes a month
   perDay: 55,                         // the plan's pace (1,650 a month), for the days before `from`

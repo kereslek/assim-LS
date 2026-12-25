@@ -135,7 +135,7 @@ test('the Worker keeps the same switch and slots as loop/pace.mjs, with a longer
 });
 
 // ---- every way a loop run starts, over a week of made-up time ------------------------------------------------------------------
-// The Worker every 10 minutes (its lease rule and slotDue), watchdog.yml at 07:37 and 15:37 (watchdogDecision with STALE_MIN), and
+// The Worker every 10 minutes (its lease rule and slotDue), watchdog.yml at 05:29, 13:29 and 21:29 (watchdogDecision with STALE_MIN), and
 // a successor where loop.yml would dispatch one. Each run bills ceil(minutes): 1 when it stands down, 11 for a scan, 25 when the
 // scan rebuilds the list (every 6th). server(t): the home server holds the lease (and publishes). rules: planted faults.
 function week({ pace = 'economy', server = () => false, days = 7, starts = [], over = false, scanMin = 11, rules = {} } = {}) {
@@ -158,7 +158,7 @@ function week({ pace = 'economy', server = () => false, days = 7, starts = [], o
       if (pace === 'full' || R.slotDue(t, last)) { sent = t; start(t, 'cf-schedule'); continue; }
     }
     const day = (t - t0) % D;
-    if ((day === 7 * H + 37 * MIN || day === 15 * H + 37 * MIN) && !server(t) && watchdogDecision({ active: 0, live: 'present', t: live, now: t, staleMin: R.staleMin }).dispatch) start(t, 'watchdog');
+    if ([5, 13, 21].some((h) => day === h * H + 29 * MIN) && !server(t) && watchdogDecision({ active: 0, live: 'present', t: live, now: t, staleMin: R.staleMin }).dispatch) start(t, 'watchdog');
   }
   const scans = runs.filter((r) => r.go), month = (runs.reduce((a, r) => a + r.min, 0) / days) * 30;
   let gap = 0;
@@ -177,12 +177,13 @@ test('a week of starters: three evenly spaced scans a day, no wasted run; a succ
   // check keeps the scans at three a day; each start it did not need costs its one minute
   const old = week({ rules: { slotDue: () => true } });
   assert.ok(old.scans <= 3.2 && old.runs.filter((r) => !r.go).every((r) => r.min === 1) && old.month < 2600, `${old.scans} scans, ${old.month} min`);
-  // the Worker's cron gone: watchdog.yml scans within the day
+  // the Worker's cron gone (its GitHub token refused, 25 Dec 2026): watchdog.yml makes every scan
   const lost = week({ rules: { idleMs: Infinity } });
-  assert.ok(lost.scans >= 1 && lost.scans <= 3, String(lost.scans)); assert.ok(lost.gap <= 24.1);
+  assert.ok(lost.scans >= 2.8 && lost.scans <= 3, String(lost.scans)); assert.ok(lost.gap <= 8.2, String(lost.gap)); // all three, half an hour late
+  assert.ok(week({ rules: { idleMs: Infinity, staleMin: 600 } }).gap > 8.2, 'planted: the limit of 10 hours skipped slots');
   // over the budget: one scan a day
   const slow = week({ over: true });
-  assert.ok(slow.scans <= 1.2 && slow.month < 500, `${slow.scans}, ${slow.month}`);
+  assert.ok(slow.scans <= 1.2 && slow.month < 560, /* the looks after the two skipped slots bill a minute each */ `${slow.scans}, ${slow.month}`);
 });
 
 test('a server holding the lease: GitHub stands by; when it disappears GitHub scans within two hours of the next due moment, at economy pace', () => {
@@ -322,16 +323,16 @@ function monthly(files) {
   for (const [f, y] of Object.entries(files)) for (const c of crons(y)) { assert.ok(RUN_MIN[f], `${f}: a schedule with no measured minutes`); sum += cronRuns(c) * RUN_MIN[f]; }
   return sum;
 }
-test('the schedules together: at most about 1,700 minutes a month; the loop, the copies and the probes have no cron; a quicker cron is caught', () => {
+test('the schedules together: at most about 1,750 minutes a month; the loop, the copies and the probes have no cron; a quicker cron is caught', () => {
   const dir = path.join(ROOT, '.github', 'workflows'), files = Object.fromEntries(fs.readdirSync(dir).map((f) => [f, read(`.github/workflows/${f}`)]));
   const m = monthly(files);
-  assert.ok(m > 1000 && m <= 1700, `${Math.round(m)} minutes a month`);
+  assert.ok(m > 1000 && m <= 1750, `${Math.round(m)} minutes a month`);
   for (const f of ['loop.yml', 'backup.yml', 'offsite.yml', 'probes.yml', 'pools.yml', 'site.yml']) assert.deepEqual(crons(files[f]), [], f);
   assert.ok(!/^ {2}push:/m.test(files['probes.yml']) && !/^ {2}push:/m.test(files['pools.yml']));
-  assert.equal(cronRuns('37 7,15 * * *'), 60); assert.equal(cronRuns('7-59/20 * * * *'), 2160); assert.equal(cronRuns('41 6 1,15 * *'), 2);
+  assert.equal(cronRuns('29 5,13,21 * * *'), 90); assert.equal(cronRuns('7-59/20 * * * *'), 2160); assert.equal(cronRuns('41 6 1,15 * *'), 2);
   // planted faults: the daily live audit back, the watchdog every 20 minutes
-  assert.ok(monthly({ ...files, 'live-audit.yml': files['live-audit.yml'].replace('43 6 8,22 * *', '43 6 * * *') }) > 1700);
-  assert.ok(monthly({ ...files, 'watchdog.yml': files['watchdog.yml'].replace('37 7,15 * * *', '7-59/20 * * * *') }) > 1700);
+  assert.ok(monthly({ ...files, 'live-audit.yml': files['live-audit.yml'].replace('43 6 8,22 * *', '43 6 * * *') }) > 1750);
+  assert.ok(monthly({ ...files, 'watchdog.yml': files['watchdog.yml'].replace('29 5,13,21 * * *', '7-59/20 * * * *') }) > 1750);
 });
 
 test('the workflow files stay readable YAML: no plain one-line value with a colon and a space in it (GitHub would refuse the whole file)', () => {
@@ -348,14 +349,18 @@ test('the workflow files stay readable YAML: no plain one-line value with a colo
   assert.equal(bad(LOOP.replace('(full pace, backup.yml now', '(full pace: backup.yml now')).length, 1);
 });
 
-test('watchdog.yml: twice a day, its stale limit from the pace, the copies\' fallback; the limit fits the slots', () => {
+test('watchdog.yml: after each slot, its stale limit from the pace, the copies\' fallback; the limit fits the slots', () => {
   const y = read('.github/workflows/watchdog.yml'), steps = parseJob(y).steps;
-  assert.ok(crons(y).length === 1 && cronRuns(crons(y)[0]) <= 60);
+  assert.ok(crons(y).length === 1 && cronRuns(crons(y)[0]) <= 90);
+  const [cm, ch] = crons(y)[0].split(' ');
+  assert.deepEqual(ch.split(',').map(Number), [...P.ECONOMY.slots], 'one look after each slot'); assert.ok(Number(cm) >= 20 && Number(cm) <= 45, 'after the Worker had its chance');
   assert.match(y, /stale=\$\(node loop\/pace\.mjs stale-min\)/); assert.match(y, /STALE_MIN: \$\{\{ steps\.pin\.outputs\.stale \}\}/);
   assert.ok(steps.some((s) => /pace\.mjs copies --dry-run/.test(s.run || '')));
-  const longest = 24 / P.ECONOMY.slots.length * 60 + 30; // a slot, the Worker's 10 minutes, a late cron
-  assert.ok(P.STALE_MIN.economy > longest && P.STALE_MIN.economy < 2 * longest, 'a normal gap never starts a run, a missed slot does');
-  assert.equal(20 > longest, false, 'planted: the full pace\'s 20 minutes at economy pace would');
+  // the look comes half an hour after a slot: that slot's own scan is young then, also when GitHub runs the look 4 hours late; the one
+  // before it is about 8 hours old, 7 with a scan that came an hour late
+  const fits = (min) => min > 4.5 * 60 && min < 24 / P.ECONOMY.slots.length * 60 - 60;
+  assert.ok(fits(P.STALE_MIN.economy), 'a slot that had its scan never starts a run, a missed slot does');
+  assert.equal(fits(600), false, 'planted: 10 hours would skip a missed slot'); assert.equal(fits(20), false, 'planted: the full pace\'s 20 minutes');
 });
 
 // ---- the server, and the scan at 8-hour gaps ---------------------------------------------------------------------------------
