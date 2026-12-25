@@ -4,7 +4,10 @@ name: d1
 #   setup   create assim-ls-archive if missing; apply db/schema.sql's migrations (idempotent)
 #   import  the history the loop keeps (the sealed history.json, opened here only) into D1: the rows D1 lacks or holds
 #           from a worse source, within the day's write budget; run it again to resume (idempotent)
-#   verify  row counts and date ranges; random pool-days of history.json against D1 (pass/fail counts)
+#   verify  row counts and date ranges; random pool-days of history.json against D1; the daily scores against the newest
+#           live.json (pass/fail counts)
+#   score-check  were a past day's shown APRs and scores right (lib/d1score.mjs, migration 4): the day's saved figures against the
+#           fees ÷ TVL of the 7 days after it; medians and shares over all pools, never a pool; read-only
 #   audit   the history's sanity gates on the archive (lib/sanity.mjs): rows holding a figure they refuse; read-only
 #   fix     null those fields (figure, source, rank) within the day's write budget: only on the owner's yes, once a pass of
 #           the gated scanner has rewritten history.json
@@ -24,13 +27,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'check, setup, import, verify, audit, fix, restore-check, restore or raw-backfill'
+        description: 'check, setup, import, verify, score-check, audit, fix, restore-check, restore or raw-backfill'
         type: choice
-        options: [check, setup, import, verify, audit, fix, restore-check, restore, raw-backfill]
+        options: [check, setup, import, verify, score-check, audit, fix, restore-check, restore, raw-backfill]
         default: check
       sample:
         description: 'verify: how many random pool-days to cross-check (up to 2000)'
         default: '1000'
+      day:
+        description: 'score-check: the past UTC day (YYYY-MM-DD); empty = 9 days ago'
+        default: ''
       stamp:
         description: 'restore-check, restore: the backup (YYYY-MM-DDTHHMMZ); empty = the newest archive copy on the backup branch'
         default: ''
@@ -55,8 +61,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: D1 tests first (the SQL rules on SQLite, planted faults; the archive's copy; the raw facts)
-        run: node --test test/d1.test.mjs test/d1backup.test.mjs test/d1raw.test.mjs
+      - name: D1 tests first (the SQL rules on SQLite, planted faults; the archive's copy; the raw facts; the daily scores)
+        run: node --test test/d1.test.mjs test/d1backup.test.mjs test/d1raw.test.mjs test/d1score.test.mjs
       - name: Restore the sealed data (import and verify only; opened inside this job, never printed)
         if: inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix' || inputs.mode == 'raw-backfill'
         env:
@@ -117,6 +123,7 @@ jobs:
           D1_SAMPLE: ${{ inputs.sample }}
           DIR: ${{ steps.copy.outputs.dir }}
           DB: ${{ inputs.db }}
+          DAY: ${{ inputs.day }}
           CONFIRM: ${{ inputs.confirm }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -127,6 +134,7 @@ jobs:
           case "$MODE" in
             restore-check) node scripts/d1.mjs restore-check --backup "$DIR" --db "$DB" ;;
             raw-backfill) node scripts/d1.mjs raw-backfill --cache pinned/out/cache ;;
+            score-check) node scripts/d1.mjs score-check ${DAY:+--day "$DAY"} ;;
             restore)
               if [ -n "$CONFIRM" ]; then node scripts/d1.mjs restore --backup "$DIR" --db "$DB" --apply --confirm "$CONFIRM"
               else node scripts/d1.mjs restore --backup "$DIR" --db "$DB"; fi ;;

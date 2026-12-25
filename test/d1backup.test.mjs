@@ -119,7 +119,7 @@ test('export → seal → unseal: every table\'s rows are the database\'s, in ke
     total += y.n;
   }
   assert.equal(archive.tables.find((t) => t.name === 'pool_hour').n, 180);
-  assert.equal(archive.schemaVersion, parseMigrations(fs.readFileSync(SCHEMA_FILE, 'utf8')).at(-1).version); // the newest migration (3: the raw tables, empty here)
+  assert.equal(archive.schemaVersion, parseMigrations(fs.readFileSync(SCHEMA_FILE, 'utf8')).at(-1).version); // the newest migration (3: the raw tables, 4: the daily scores; empty here)
   assert.ok(archive.schema.some((s) => s[0] === 'table' && s[1] === 'pool_day' && /WITHOUT ROWID/.test(s[3])), 'the schema is in the copy');
   assert.ok(stats.estimate >= total, 'the estimate is an upper bound');
   // each row read once: the pages read exactly the rows (plus the estimate's and the schema's few)
@@ -330,7 +330,7 @@ test('restore: a dry run writes nothing; writing needs the exact confirmation; o
   // a statement goes only when it fits what is left: the days (54 rows) fit in 60, the hours (90) wait for the next run
   const one = await restoreArchive(g.client(), DBID, archive, { apply: true, budget: 60, now: NOW, page: 11 });
   assert.equal(one.cut, 'budget');
-  assert.deepEqual(one.tables.filter((t) => !t.name.startsWith('raw_')).map((t) => [t.name, t.missing, t.written]), [['pools', 0, 0], ['pool_day', 54, 54], ['pool_hour', 90, 0], ['meta', 0, 0], ['schema_migrations', 0, 0]]);
+  assert.deepEqual(one.tables.filter((t) => !t.name.startsWith('raw_')).map((t) => [t.name, t.missing, t.written]), [['pools', 0, 0], ['pool_day', 54, 54], ['pool_hour', 90, 0], ['pool_score_day', 0, 0], ['meta', 0, 0], ['schema_migrations', 0, 0]]);
   assert.ok(one.tables.filter((t) => t.name.startsWith('raw_')).every((t) => t.missing === 0 && t.written === 0)); // the raw tables, empty in this copy
   const two = await restoreArchive(g.client(), DBID, archive, { apply: true, now: NOW });
   assert.equal(two.cut, null);

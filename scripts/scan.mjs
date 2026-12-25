@@ -59,6 +59,7 @@ import { makeBudget, capRpc, capGetJson, UNLIMITED } from '../lib/budget.mjs';
 import { makeLinksCache, resolveLinks } from '../lib/links.mjs';
 import { d1Pass } from '../lib/d1.mjs';
 import { makeRawSession } from '../lib/d1raw.mjs';
+import { scorePass } from '../lib/d1score.mjs';
 import { readWatchList, watchSets, isWatched, choosePools, watchLine, WATCH_WORDS_SHARE } from '../lib/watch.mjs';
 
 const FLOOR = 300_000, V4_PREFILTER = 100_000, GROUP = 40;
@@ -1438,6 +1439,11 @@ async function writeOutputs() {
     try { d1 = await timed('d1', () => d1Pass({ history: histPools, live: out, gt: gtCache, now: passT, exclude: config.leakSensitive || [], everyH: EVERY_H })); } catch { d1 = { line: 'd1: error internal' }; }
     pub(d1.line);
   } else pub('d1: idle (history.json unchanged this pass)');
+  // what the page shows, one row a pool a UTC day (lib/d1score.mjs, docs/DATA.md "D1 scores"): the day's last scan. One public line.
+  // Never fails the pass.
+  let sl = null;
+  try { sl = await timed('d1 scores', () => scorePass({ env: SEALED ? process.env : {}, live: out, now: passT, exclude: config.leakSensitive || [], everyH: EVERY_H })); } catch { sl = { line: 'd1 scores: error internal' }; }
+  pub(sl.line);
   // the raw facts (lib/d1raw.mjs): what this pass added to the caches, then once a UTC day from 02:00 the sweep of the rest; one
   // public line of counts (rows written by table, rows restored, the day's budget). Never fails the pass.
   if (raw.skipped) pub('d1 raw: skipped');

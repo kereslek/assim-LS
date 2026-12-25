@@ -498,7 +498,7 @@ test('the archive\'s sealed copy carries the raw tables; a copy from before migr
   await migrate(old.client(), DBID, { nowS });
   await session(old).pass({ src: w, sweep: true });
   const c2 = await compareLive(old.client(), DBID, before);
-  assert.ok(c2.ok && c2.tables.filter((t) => t.notInCopy).length === 5);
+  assert.ok(c2.ok && c2.tables.filter((t) => t.notInCopy && t.name.startsWith('raw_')).length === 5);
   // a lost raw table (in the copy's schema, not among its tables) is caught
   const lost = JSON.parse(JSON.stringify(archive)); lost.tables = lost.tables.filter((t) => t.name !== 'raw_tvl_day');
   assert.deepEqual(checkArchive(lost).problems, ['raw_tvl_day: missing']);

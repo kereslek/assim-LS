@@ -151,3 +151,29 @@ CREATE TABLE IF NOT EXISTS raw_day_block (
   written_at INTEGER NOT NULL,
   PRIMARY KEY (chain, day_utc)
 ) WITHOUT ROWID;
+
+-- migration: 4
+-- What the page showed for each pool (docs/DATA.md "D1 scores: what the page showed"; lib/d1score.mjs; the owner's yes to "a small
+-- table that saves each pool's score and APR once a day", 25 Dec 2026): one row a pool a UTC day, the figures of that day's last scan
+-- (live.json's Pool and Window). A later scan of the same day replaces the whole row (revisions counts it); a finished day never
+-- changes. Null: not read that scan (a dash on the page), never 0. Public market figures only: never a watch flag or anything of the
+-- owner's; a pool or token that is one of the owner's leak-sensitive strings is never written.
+CREATE TABLE IF NOT EXISTS pool_score_day (
+  pool_key INTEGER NOT NULL,      -- pools.pool_key
+  day_utc TEXT NOT NULL,          -- the scan's UTC day, 'YYYY-MM-DD'
+  scan_at INTEGER NOT NULL,       -- the scan's time (live.json t), unix seconds
+  code TEXT,                      -- the commit of the scanner that made the figures, 7 characters (null: not known)
+  stale_at INTEGER,               -- a pool the scan could not read, shown with an earlier scan's figures: that scan's time; else null
+  tvl_usd REAL,
+  checks_failed INTEGER, checks_unrun INTEGER, warnings INTEGER,  -- counts: a failed check means no score
+  gem_24h INTEGER,                -- the score, 0..100 (null: no score)
+  fee_apr_24h REAL, net_apr_24h REAL,     -- fractions a year at the suggested range (1 = 100%): fees, and fees less LVR, swaps and gas
+  agg_apr_24h REAL,               -- fees / the whole pool's TVL (what trackers show)
+  days_24h REAL,                  -- the days the window really covered
+  flags_24h INTEGER,              -- added together: 1 short, 2 fees unproven and held back, 4 one-off, 8 unconfirmed, 16 unchecked; null: no window
+  gem_7d INTEGER, fee_apr_7d REAL, net_apr_7d REAL, agg_apr_7d REAL, days_7d REAL, flags_7d INTEGER,
+  gem_30d INTEGER, fee_apr_30d REAL, net_apr_30d REAL, agg_apr_30d REAL, days_30d REAL, flags_30d INTEGER,
+  revisions INTEGER NOT NULL DEFAULT 0,   -- times a later scan of the day replaced the row
+  written_at INTEGER NOT NULL,
+  PRIMARY KEY (pool_key, day_utc)
+) WITHOUT ROWID;

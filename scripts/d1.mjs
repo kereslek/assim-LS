@@ -3,7 +3,9 @@
 //   node scripts/d1.mjs setup    create assim-ls-archive if missing; apply db/schema.sql's migrations not applied yet
 //   node scripts/d1.mjs import   the sweep over the restored history.json (publish-data --restore first): every pool's days
 //                                and settled hours D1 lacks or holds from a worse source, within the day's write budget
-//   node scripts/d1.mjs verify   row counts and date ranges per table; N random pool-days of history.json against D1
+//   node scripts/d1.mjs verify   row counts and date ranges per table; N random pool-days of history.json against D1; the daily
+//                                scores (lib/d1score.mjs, migration 4): each row's scan in its own day, and the rows of the newest
+//                                live.json's scan against that file
 //   node scripts/d1.mjs audit    the history's sanity gates (lib/sanity.mjs) on the archive: how many rows hold a figure the
 //                                gates refuse (above $50B, fees above 10× the TVL, and with the restored history.json the
 //                                days it refused a figure on: a pool price off market, the counters far above the volume); read-only
@@ -15,6 +17,10 @@
 //                                only what D1 lacks or holds at a lower rank, within the day's raw write budget (30,000 rows);
 //                                idempotent and resumable (run it again; the next UTC day for the budget). Then D1's rows per table.
 //                                A cached pool the newest live.json no longer lists takes its chain and tokens from D1's pools table
+//   node scripts/d1.mjs score-check [--day YYYY-MM-DD] [--ahead 7]
+//                                were a past day's shown APRs and scores right: that day's rows of pool_score_day against the fees ÷
+//                                TVL the archive holds for the days after it (default: 9 days ago, whose 7 days are settled and
+//                                swept); read-only; medians, shares and a rank correlation over all pools, never a pool
 // The archive's sealed copy (lib/d1backup.mjs, docs/RESTORE.md "The D1 archive"):
 //   node scripts/d1.mjs backup --out <staged backup folder> [--lock lock]
 //                                every table (schema and rows) read in key order within the read cap, sealed with the lock
@@ -36,6 +42,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines } from '../lib/d1.mjs';
 import { RAW, RAW_TABLES, KINDS, makeRawSession } from '../lib/d1raw.mjs';
+import { SCORE_SCHEMA, SCORE_TABLE, accuracy, accuracyLines, accuracySql, verifyScores } from '../lib/d1score.mjs';
 import { BACKUP, D1_DIR, D1_FILE, checkArchive, compareLive, exportArchive, openArchive, restoreArchive, sealArchive } from '../lib/d1backup.mjs';
 import { isEnvelope, passphraseFrom, readLock } from '../lib/lock.mjs';
 import { openVault, readKeysFile, ringOf } from '../lib/keyring.mjs';
@@ -56,7 +63,7 @@ async function market() {
   if (!h?.pools) throw new D1Error('nohistory');
   let gt = null;
   try { gt = unpackGt(store.get('snapshots.json')?.gt); } catch { gt = null; } // the candle cache: how each day was valued
-  return { history: h.pools, live: l?.pools || [], exclude: loadConfig({ keys }).config.leakSensitive || [], gt, t: h.t };
+  return { history: h.pools, live: l?.pools || [], exclude: loadConfig({ keys }).config.leakSensitive || [], gt, t: h.t, liveT: l?.t ?? null };
 }
 
 // The raw facts' sources for the backfill: the restored snapshots.json's caches (sx, tv, gt), live.json's pools (chain and tokens:
@@ -236,7 +243,7 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     else { db = await c.createDb(DB_NAME); say(`database ${DB_NAME}: created`); }
     const m = await migrate(c, db);
     say(`schema: ${m.applied} migration${m.applied === 1 ? '' : 's'} applied now, version ${m.version} of ${m.known} known`);
-    const want = ['pools', 'pool_day', 'pool_hour', 'meta', 'schema_migrations', ...KINDS.map((k) => RAW_TABLES[k].name)];
+    const want = ['pools', 'pool_day', 'pool_hour', 'meta', 'schema_migrations', ...KINDS.map((k) => RAW_TABLES[k].name), SCORE_TABLE];
     const t = (await c.raw(db, `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${want.map((n) => `'${n}'`).join(', ')})`)).rows.length;
     say(`tables present: ${t} of ${want.length}`);
     return t === want.length ? 0 : 1;
@@ -263,6 +270,8 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     // the cross-check: random pool-days over 4 days old (a newer day may still gain its candle's prices), D1 against history.json
     // over the pools D1 holds days of (an import a budget cut leaves the rest to its next run; coverage says how far it is)
     const m = await load();
+    const sc = await verifyScores(c, db, { live: m.liveT != null ? m.live : null, t: m.liveT, exclude: m.exclude });
+    for (const l of sc.lines) say(l);
     const cutoff = Math.floor(now / DAY) * DAY - 4 * DAY;
     const held = new Set((await c.raw(db, 'SELECT pool_id FROM pool_day GROUP BY pool_id')).rows.map((x) => x[0]));
     const ps = archivePools(m.history, m.live, m.exclude, m.gt);
@@ -281,9 +290,21 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     const { match, revalued, behind, differ, missing } = st;
     say(`cross-check: ${pick.length} random pool-days of those pools (of ${fmt(cand.length)} over 4 days old): ${match} match, ${revalued} revalued consistently (D1 keeps the first figure at a pass's prices), `
       + `${behind} behind (a better source or the day's close since: the next sweep), ${differ} differ, ${missing} missing${m.gt ? '' : ' (no candle cache: every day counted as valued at a pass\'s prices)'}`);
-    const ok = pick.length > 0 && differ === 0 && missing === 0;
+    const ok = pick.length > 0 && differ === 0 && missing === 0 && sc.ok;
     say(ok ? 'PASS' : 'FAIL');
     return ok ? 0 : 1;
+  }
+  if (mode === 'score-check') {
+    const day = args.day || dayOf(now - 9 * DAY), ahead = args.ahead ?? 7;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !(Date.parse(day) < now - DAY)) { say('day: not a past UTC day (YYYY-MM-DD)'); return 1; }
+    const db = await dbOf(c, say);
+    if (!db) return 1;
+    const v = Number((await c.raw(db, 'SELECT MAX(version) FROM schema_migrations')).rows[0]?.[0]) || 0;
+    if (v < SCORE_SCHEMA) { say(`schema version ${v}: ${SCORE_TABLE} comes with migration ${SCORE_SCHEMA}; run d1 setup first`); return 1; }
+    const got = await c.raw(db, accuracySql(day, ahead));
+    if (!got.rows.length) { say(`${day}: no rows saved that day`); return 1; }
+    for (const l of accuracyLines(accuracy(got.rows, { ahead }), day, ahead)) say(l);
+    return 0;
   }
   if (mode === 'raw-backfill') {
     const db = await dbOf(c, say);
@@ -324,15 +345,16 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     for (const l of sanityLines(r, { write })) say(l);
     return write && r.cut ? 1 : 0;
   }
-  say('mode is check, setup, import, verify, audit, fix, raw-backfill, backup, restore-check or restore: no');
+  say('mode is check, setup, import, verify, score-check, audit, fix, raw-backfill, backup, restore-check or restore: no');
   return 1;
 }
 
-// --out, --backup, --lock, --db, --confirm, --cache take a value; --offline and --apply are flags; --max-age-d a number of days
+// --out, --backup, --lock, --db, --confirm, --cache, --day take a value; --offline and --apply are flags; --max-age-d, --ahead a number of days
 export function parseArgs(argv) {
   const a = {}, val = (k) => { const i = argv.indexOf(k); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined; };
-  for (const [k, f] of [['--out', 'out'], ['--backup', 'backup'], ['--lock', 'lock'], ['--db', 'db'], ['--confirm', 'confirm'], ['--cache', 'cache']]) if (val(k) !== undefined) a[f] = val(k);
+  for (const [k, f] of [['--out', 'out'], ['--backup', 'backup'], ['--lock', 'lock'], ['--db', 'db'], ['--confirm', 'confirm'], ['--cache', 'cache'], ['--day', 'day']]) if (val(k) !== undefined) a[f] = val(k);
   if (val('--max-age-d') !== undefined) a.maxAgeD = Number(val('--max-age-d'));
+  if (val('--ahead') !== undefined) a.ahead = Number(val('--ahead'));
   a.offline = argv.includes('--offline');
   a.apply = argv.includes('--apply');
   return a;
