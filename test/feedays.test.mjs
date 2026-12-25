@@ -110,6 +110,11 @@ test('1: the part-day at the window\'s start takes the held day\'s share when th
   const s = sim({ ...deep, rowH: 1 }), w = run(s, '7d', { exact: s.exact, exactVol: s.exactVol, replay: s.replay }), old = run(s, '7d', { exact: s.exact, replay: s.replay }, OLD);
   assert.ok(near(w.lpFeesUsd / w.days, truthDay, 0.01) && near(w.feeSrc.s, w.days, 0.01), JSON.stringify([w.feeSrc, w.days]));
   assert.ok(old.lpFeesUsd > 2 * w.lpFeesUsd, `${old.lpFeesUsd} against ${w.lpFeesUsd}`);
+  // the hour before the last 24 hours' swaps had none (all trade between 12:00 and 18:00): it adds nothing, however busy
+  // its day was (planted fault: the day's figure spread over its hours)
+  const noon = sim({ ...deep, rowH: 1, vol: (t) => (t % DAY >= 12 * HOUR && t % DAY < 18 * HOUR ? 96e6 : 0) }), p24 = { exact: noon.exact, exactVol: noon.exactVol, replay: noon.replay };
+  const sum = noon.replay.swaps.reduce((a, x) => a + x.raw[1] / 1e6, 0), w24 = run(noon, '24h', p24);
+  assert.ok(w24.days > 1.02 && near(w24.lpFeesUsd, sum, 1e-9) && near(w24.volUsd, 24e6, 1e-9), JSON.stringify([w24.days, w24.lpFeesUsd, sum]));
 });
 
 test('2: a day held as a token1 total counts against the tokens\' own market prices where no candle has the token as its base; off market it does not', () => {
