@@ -1249,6 +1249,9 @@ async function writeOutputs() {
   const tokP = ctxs.flatMap((X) => [...(X.usdPaths?.values() || [])]);
   const dayPx = (wk) => { const ps = out.map((x) => x.w[wk]?.priceSrc).filter(Boolean); return `${wk} ${ps.filter((x) => !(x.t > 0)).length} of ${ps.length}`; };
   pub(`day prices: pools whose window fees all stood at their own days' market prices ${windows.map(dayPx).join(', ')} (the rest: some days at today's price, no market price within 3 days); token USD paths ${tokP.filter((x) => x.path).length} of ${tokP.length} (set aside, not today's market: ${tokP.filter((x) => x.had && !x.path).length}; none: ${tokP.filter((x) => !x.had).length})`);
+  // what the windows' fee days rest on (lib/windows.mjs PROOF), counts only
+  const feeDays = (wk) => { const ws = out.map((x) => x.w[wk]).filter(Boolean), n = (f) => ws.filter(f).length; return `${wk} ${n((x) => x.feeSrc && !(x.feeSrc.x > 0.15 * x.days))} of ${ws.length} windows with at most 15% of their days from the counters, ${n((x) => x.feeSrc?.g > 0)} with a day at the proven volume, ${n((x) => x.unproven != null)} held back (too much nothing proves)`; };
+  pub(`fee days: ${windows.map(feeDays).join('; ')}`);
   // flow quality, the exchange screen and the discovery lanes (docs/DATA.md): counts only in the public log
   const dw = (x) => x.w[defaultWindow];
   const fq = (k) => out.filter((x) => dw(x)?.flow?.[k] != null).length;

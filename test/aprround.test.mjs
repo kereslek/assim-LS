@@ -132,6 +132,31 @@ test('causes: the clock, a wrong aggregator, a wrong window, flash loans', async
   const R = runChecks(p, X); assert.equal(R['llama-apr'].ok, false); assert.equal(R['days-7d'].ok, null); assert.ok(causesOf(p, X, R).some((q) => q.id === 'llama-apr'));
 });
 
+test('section F (round 2): the windows made again beside the published ones; a window 29 times too high comes back, a pool not named shows ratios only', async () => {
+  const { merge, emptySeries } = await import('../lib/snapshots.mjs'), { emptyCache } = await import('../lib/exactfees.mjs'), { DEFAULTS } = await import('../lib/config.mjs');
+  const D0 = Math.floor(T / DAY) * DAY, build = (n, sym) => {
+    const x = make(n, { sym, vol: 1e6 }), usd = x.vol * 0.00225, rows = []; let fg = 0n; // the rows meet 29 times the liquidity the swaps do
+    for (let t = D0 - 33 * DAY; t < T; t += H) { if ((t - D0) % DAY === 0) rows.push({ t: t + 300e3, block: 1 + (t - D0 + 40 * DAY) / 12e3, sqrtPriceX96: 2n ** 96n, tick: 0, L: 29n * 10n ** 21n, fg0: 0n, fg1: fg, parked: 0.1 }); fg += (BigInt(Math.round((usd / 24) * 1e6)) * 10n ** 12n << 128n) / 10n ** 21n; }
+    rows.push({ t: T, block: 9e6, sqrtPriceX96: 2n ** 96n, tick: 0, L: 29n * 10n ** 21n, fg0: 0n, fg1: fg, parked: 0.1 });
+    for (const t of [x.p.t0, x.p.t1]) t.usd = 1;
+    // held without the two amounts before the last 14 days, as read before 11 Dec 2026: the published window left them to the counters
+    const d = new Map(); for (let k = 33; k >= 1; k--) { const q = usd * 1e18, v = x.vol * 1e18; d.set(D0 - k * DAY, k > 14 ? [q, 1, v] : [q, 1, v, 0, q, 0, v]); }
+    const w = x.p.w['30d']; for (const k of ['lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'feeApr', 'aggApr']) w[k] *= 15; w.feeSrc = { s: 14.38, x: 15.62 };
+    return { ...x, series: merge(emptySeries(), rows, { now: T }), d };
+  };
+  const all = [build(1, 'AAA1'), build(2, 'SECRETA')]; all[1].p.watch = 1;
+  const sx = emptyCache(); for (const x of all) sx.p.set(x.p.id, { c: 'ethereum', t: T, d: x.d, s0: null });
+  const lines = [], path = Array.from({ length: 60 }, (_, k) => ({ t: D0 - (50 - k) * DAY, px: 1 })), go = (o = {}) => { lines.length = 0; return main({ env: { APR_PART: 'after' }, now: T + H, getJson: net(all), pause: async () => {}, out: (l) => lines.push(l), gtMs: 0,
+    data: { live: { v: 1, t: T, ticket: TICKET, chains: [{ id: 'ethereum', gasUsd: GAS }], pools: all.map((x) => x.p) }, hist: { t: T, pools: Object.fromEntries(all.map((x) => [x.p.id, x.h])) }, gt: new Map(all.map((x) => [x.p.id, { ...x.g, b: null }])), sx, snaps: new Map(all.map((x) => [x.p.id, x.series])), config: DEFAULTS, usdHist: () => [path, path], watchRead: true, watch: [], configSealed: true, sensitive: [], ...o } }); };
+  assert.equal((await go()).code, 0); let text = lines.join('\n');
+  assert.match(text, /30 pool-days in 2 pools \(2\+ days: 2\) refused for want of a market price/);
+  assert.match(text, /AAA1\/WETH 0\.3% ethereum v3: 30d fees a day \$33\.8K -> \$\d+\.\dK -> \$2\.3K; .*candles: x\S+ x\S+ -> x\S+ x\S+ -> ok ok; swap days used 14, held 29 \(refused 15, read late 0\)/, text);
+  assert.match(text, /days-30d: 0 \/ 2 \/ 0 {2}-> {2}0 \/ 2 \/ 0 {2}-> {2}2 \/ 0 \/ 0/);
+  assert.doesNotMatch(text, /SECRET|0x[0-9a-f]{8}/i); assert.match(text, /^ {2}a pool: 30d fees a day x1 -> x\d/m); assert.doesNotMatch(text, /^ {2}a pool: [^\n]*\$/m);
+  // planted: no market price anywhere, so the days stay unused; the candles then prove the window instead
+  await go({ usdHist: () => [null, null] }); text = lines.join('\n'); assert.match(text, /with a day at the proven volume 2/); assert.match(text, /days-30d: .*2 \/ 0 \/ 0 \(/);
+});
+
 test('hours24 and llamaMatch: whole answers only, one to one only', () => {
   const l = Array.from({ length: 48 }, (_, k) => [(T / H - k) * 3600, 1, 1, 1, 1, 10]);
   assert.ok(Math.abs(hours24(l, T + H / 2).gt24 - 240) < 1e-9); assert.equal(hours24(l.slice(0, 10), T), null); assert.equal(hours24([], T), null);

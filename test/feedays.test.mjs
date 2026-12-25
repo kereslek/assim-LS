@@ -96,10 +96,11 @@ const jump0 = (t) => (Math.floor(t / DAY) % 2 ? 10n ** 15n : 10n ** 16n);
 
 test('1: the outside volume counts only once proven on the pool\'s own swap days: absurd, unproven or a dynamic fee never', () => {
   const s = sim(deep), half = only(s.exact, (k) => k >= -14), times = (m, k) => new Map([...m].map(([d, v]) => [d, v * k]));
-  for (const [label, v, ex, pool] of [['1,000 times too high', times(s.volumes, 1000), half, {}], ['20% too low', times(s.volumes, 0.8), half, {}], ['4 days to compare', s.volumes, only(s.exact, (k) => k >= -4), {}], ['no fixed fee', s.volumes, half, { feeTier: null }]])
+  for (const [label, v, ex, pool] of [['1,000 times too high', times(s.volumes, 1000), half, {}], ['20% too low', times(s.volumes, 0.8), half, {}], ['one day to compare', s.volumes, only(s.exact, (k) => k >= -1), {}], ['3 days, one of them 30% off', new Map([...s.volumes].map(([d, v], i, a) => [d, i === a.length - 2 ? v * 1.3 : v])), only(s.exact, (k) => k >= -3), {}], ['no fixed fee', s.volumes, half, { feeTier: null }]])
     assert.ok(!run(s, '30d', { exact: ex, volumes: v, replay: s.replay, ...pool }).feeSrc?.g, label);
   assert.equal(W.provenVolumes(s.volumes, new Map([...half].map(([d, a]) => [d, (a[0] + a[1]) / 1e6])), null), null);
   assert.equal(W.provenVolumes(s.volumes, new Map([...half].map(([d, a]) => [d, (a[0] + a[1]) / 1e6])), RATE).size, s.volumes.size);
+  assert.ok(run(s, '30d', { exact: only(s.exact, (k) => k >= -3), volumes: s.volumes, replay: s.replay }).feeSrc.g > 25, 'a pool just met: 3 days, all of them right');
   // a day the source has no figure for is not a 0: it stays unproven
   const holes = only(s.volumes, (k) => k >= -14);
   assert.ok(run(s, '30d', { exact: half, volumes: holes }).unproven >= 15);
