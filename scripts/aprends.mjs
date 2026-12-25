@@ -123,14 +123,18 @@ export const valueOk = (v) => memo(v, 't', () => {
   const { p, R } = v, t = tvlOf(p), l = [R['tvl-ds'], R['tvl-llama'], cmp(t, p.aggUsd > 0 ? p.aggUsd : null, 0.15)].filter((x) => x?.ok != null), yes = l.filter((x) => x.ok).length;
   if (!isNum(t)) return nil('pool value unread');
   if (p.stale) return nil('carried from an older pass');
-  if (yes) return ok('outside');
+  if (yes && yes * 2 >= l.length) return ok('outside'); // one that agrees against two that do not is no confirmation
   // nothing on the map: an empty pool when the active liquidity is 0 too and nobody counts more; else a hook holds the capital
   if (t < 1 && l.length) return bad(`nothing on the map while an outside source counts a value${p.hooks ? ' (a hook keeps the capital elsewhere)' : ''}`);
-  if (t < 1 && v.r?.cur?.L != null) return Number(v.r.cur.L) === 0 ? ok('chain') : nil('next to nothing on the map, yet liquidity at the price');
+  // the liquidity at the price, a read of its own, spread over 10% either side: dust too, so the pool is empty
+  if (t < 1 && v.r?.cur?.L != null) {
+    const { cur } = v.r, d = Number(cur.L) === 0 ? 0 : cur.sqrtPriceX96 != null && Number.isInteger(cur.tick) && Number.isInteger(p.t1?.dec) && p.t1.usd > 0 ? Number(valueInRange(cur.L, cur.tick - 1000, cur.tick + 1000, Number(cur.sqrtPriceX96) / 2 ** 96, p.t1.dec)) * p.t1.usd : null;
+    return p.hooks ? nil('nothing on the map; a hook may keep the capital elsewhere') : d != null && d < 10 ? ok('chain') : nil('next to nothing on the map, yet liquidity at the price');
+  }
   const twice = p.v === 3 && R['tvl-map']?.ok === true && isNum(p.marketRatio) && Math.abs(p.marketRatio - 1) <= 0.1;
-  if (l.length > 1 && !twice) return bad(`the outside sources give another pool value${x1(l[0].ratio)}`);
-  if (twice) return ok('chain'); // the balances and the positions' map, two reads of the chain, at a price the pool itself trades at
-  return l.length ? nil('the one outside source gives another pool value') : nil('pool value: no second source');
+  if (l.length > 1 && !yes && !twice) return bad(`the outside sources give another pool value${x1(l[0].ratio)}`);
+  if (twice && !yes) return ok('chain'); // the balances and the positions' map, two reads of the chain, at a price the pool itself trades at
+  return l.length ? nil(yes ? 'the outside sources disagree on the pool value' : 'the one outside source gives another pool value') : nil('pool value: no second source');
 });
 export const rangeOk = (v, k) => memo(v, `v${k}`, () => {
   const w = v.w[k], V = w?.inRangeUsd, T = valueOk(v), c = counters(v, k);
@@ -307,8 +311,10 @@ export function reportEnds(views, { say, name, each = 5 } = {}) {
 
 // ---- the run -----------------------------------------------------------------------------------------------------------------
 // D, L: as aprround's section F; ctx: (p) → its X. The 24 h figures at the ends that no outside source has judged over the pass's
-// own hours are asked of GeckoTerminal, those at most ends first, within hourMs.
-export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gtMs = 6500, gtMax = 60, hourMs = 285e3, clock = Date.now }) {
+// own hours are asked of GeckoTerminal, those at most ends first, within hourMs. On 25 Dec 2026 it refused two in three calls from
+// GitHub's runners (3 answers in 285 s): two refusals end it. Run soon after a scan (under 2.5 hours), DexScreener's own 24 hours
+// settle them instead, at no cost.
+export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gtMs = 6500, gtMax = 60, hourMs = 90e3, clock = Date.now }) {
   const { out } = remake(D, L), lo = (a) => String(a || '').toLowerCase();
   const weth = (c) => lo(L.chains[c]?.c?.quotes?.find((q) => q.symbol === 'WETH')?.address), key = (p) => `${p.chain}|${[p.t0, p.t1].map((t) => (/^0x0{40}$/.test(lo(t?.addr)) ? weth(p.chain) : lo(t?.addr))).sort().join('-')}`;
   const build = () => {
@@ -320,7 +326,7 @@ export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gt
   const n = new Map(); for (const J of judgeAll(build())) if (J.k === '24h') for (const i of [...J.top, ...J.bottom, ...J.zeros]) if (!outside(i.v, '24h', 'fees').yes.length && lpRate(i.v.p) != null && gecko(i.v.p)) n.set(i.v.p.id, { p: i.v.p, c: (n.get(i.v.p.id)?.c ?? 0) + (i.x === 0 ? 0.1 : 1) });
   const ask = [...n.values()].sort((a, b) => b.c - a.c || (b.p.w?.['24h']?.volUsd ?? 0) - (a.p.w?.['24h']?.volUsd ?? 0)).slice(0, gtMax), t0 = clock(); let asked = 0, got = 0, refused = 0;
   for (const { p } of ask) {
-    if (clock() - t0 > hourMs || refused >= 6) break;
+    if (clock() - t0 > hourMs || refused >= 2) break;
     asked++; let j = null;
     try { j = await getJson(`https://api.geckoterminal.com/api/v2/networks/${gecko(p)}/pools/${String(p.id).toLowerCase()}/ohlcv/hour?aggregate=1&limit=72&currency=usd`, { headers: { accept: 'application/json' } }, 15000); } catch (e) { if (/429/.test(String(e?.message))) { refused++; await pause(gtMs * 4); } }
     const h = hours24(j?.data?.attributes?.ohlcv_list, D.live.t); if (h) { got++; ctx(p).hour = h; }

@@ -59,10 +59,10 @@ test('the ends: 10% each, a fixed least, ties whole, zeros a group of their own,
 });
 
 test('pools that agree everywhere: every end confirmed; the remade 24 hours are the published ones', async () => {
-  const r = await run(many()); assert.equal(r.code, 0, r.text);
+  const all = many(), r = await run(all); assert.equal(r.code, 0, r.text);
   for (const L of r.J) for (const s of ['top', 'bottom', 'zeros', 'middle']) for (const i of L[s]) assert.equal(i.verdict, 'confirmed', `${L.fig} ${L.k} ${s}: ${i.verdict} ${i.why}`);
   assert.equal(at(r, 'feeApr', '30d').top.length, 10); assert.match(r.text, /feeApr 30d: 40 pools ranked; top 10: 10 \/ 0 \/ 0 \/ 0; bottom 10: 10 \/ 0 \/ 0 \/ 0/);
-  for (const v of r.views) assert.ok(Math.abs(v.w['24h'].lpFeesUsd / v.p.w['24h'].lpFeesUsd - 1) < 0.02 && Math.abs(v.w['24h'].lpFeesUsd / v.vol0 - 1 || 0) < 0.02);
+  for (const v of r.views) { const a = v.w['24h'], b = all.find((x) => x.p.id === v.p.id).p.w['24h']; assert.ok(Math.abs(a.lpFeesUsd / a.days / (b.lpFeesUsd / b.days) - 1) < 0.01, `${a.lpFeesUsd / a.days / b.lpFeesUsd}`); }
   // the same when the hourly row before the window holds a burst: the published figure has that hour once, and so has the remake
   const x = make(1), usd = x.vol * 0.00225, h = x.series.h, i = h.findIndex((q) => q.t >= T - DAY - H); for (let j = i + 1; j < h.length; j++) h[j] = { ...h[j], fg1: h[j].fg1 + (BigInt(Math.round(usd)) * 10n ** 18n << 128n) / L0 };
   x.d.set(D0 - DAY, x.d.get(D0 - DAY).map((q, j) => (j === 0 || j === 2 || j === 4 || j === 6 ? q * 2 : q)));
@@ -125,6 +125,9 @@ test('drivers and inputs: capital that left, the volatility input, points lost t
   // pool value: a map with nothing on it is an empty pool only when nobody outside counts more
   const o = v[7]; Object.assign(o.p, { v: 4, tvlUsd: null, mapUsd: 0 }); o.memo = {}; o.R['tvl-ds'] = { ok: false, ratio: 0 }; assert.equal(judge(o, 'tvl', 'now', 'bottom').verdict, 'wrong');
   o.memo = {}; o.R['tvl-ds'] = { ok: null }; o.R['tvl-llama'] = { ok: null }; assert.equal(judge(o, 'tvl', 'now', 'bottom').verdict, 'unconfirmed'); o.memo = {}; o.r = { ...o.r, cur: { ...o.r.cur, L: 0n } }; assert.deepEqual([judge(o, 'tvl', 'now', 'bottom').verdict, judge(o, 'tvl', 'now', 'bottom').why], ['explained', 'an empty pool']);
+  o.memo = {}; o.p.hooks = addr(77); assert.equal(judge(o, 'tvl', 'now', 'bottom').verdict, 'unconfirmed');
+  // one outside source that agrees against two that do not confirms nothing
+  const u = v[8]; u.memo = {}; u.p.v = 4; u.p.aggUsd = u.p.tvlUsd; u.R['tvl-ds'] = { ok: false, ratio: 2 }; u.R['tvl-llama'] = { ok: false, ratio: 2 }; assert.equal(judge(u, 'tvl', 'now', 'top').verdict, 'unconfirmed');
   const t = v[38]; t.w['7d'].inRangeUsd = 5000; assert.ok(judge(t, 'feeApr', '7d', 'top').drivers.includes('tiny capital in range'));
   assert.ok(reportEnds(v, { say: () => {}, name: () => 'a pool' }).length === 17);
 });
