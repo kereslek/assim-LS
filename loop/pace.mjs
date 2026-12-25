@@ -34,7 +34,7 @@ export const ECONOMY = Object.freeze({
 export const STALE_MIN = Object.freeze({ economy: 600, full: 20 });
 export const BUDGET = Object.freeze({
   month: 2000,                        // GitHub Free's Actions minutes a month
-  perDay: 55,                         // the plan's pace (about 1,650 a month), for the days before `from`
+  perDay: 55,                         // the plan's pace (1,650 a month), for the days before `from`
   from: Date.UTC(2026, 11, 26),       // counted from here: 26 Dec 2026 00:00 UTC
   days: 7,
 });

@@ -206,7 +206,8 @@ line `dry run: nothing taken, published or started`.
 sudo systemctl restart assim-loop.service assim-backup.timer
 ```
 
-GitHub's loop hands over after its current pass, usually within 10 minutes. The first pass here takes up to 1.5 hours,
+GitHub scans three times a day (`loop/PACE`), so it is usually idle and this server starts at once; right after one of its scans it
+takes up to 40 minutes. The first pass here takes up to 1.5 hours,
 because the caches start empty; after that there is one every 6 minutes.
 
 **7. See how it is doing**, any time. The first line is the summary (the words are explained under "Day to day"). The second
@@ -318,9 +319,9 @@ Oracle can reclaim an Always Free server that looks idle over 7 days: CPU use at
 under 20%, and for Ampere servers memory under 20%. The scanner's passes may or may not keep it above that. Nothing breaks
 if Oracle does reclaim it:
 
-- **Cover:** the lease runs out about 15 minutes after the server goes. The Cloudflare watchdog starts GitHub's loop once the
-  lease has been free for an hour, and GitHub's own watchdog starts it once the data is over 20 minutes old. Scanning goes
-  on from GitHub, as before the server existed.
+- **Cover:** the lease runs out about 15 minutes after the server goes. Once it has been free for an hour, the Cloudflare Worker
+  starts GitHub's scans again at GitHub's own pace: three a day (05:00, 13:00, 21:00 UTC; `loop/PACE`, HANDOVER.md 2.3), to stay
+  inside GitHub's monthly minutes. So the data is at most about 8 hours old while the server is away.
 - **Rebuild:** create a new server and follow the checklist again from step 3 (about 30 minutes; your token and secrets are
   the same). Nothing needs restoring on the server. The first pass is slower because the caches start empty.
 - Upgrading the account to Pay As You Go stops the reclaiming, but it is a billing account. Ask before doing it.

@@ -136,14 +136,14 @@ test('the Worker keeps the same switch and slots as loop/pace.mjs, with a longer
 
 // ---- every way a loop run starts, over a week of made-up time ------------------------------------------------------------------
 // The Worker every 10 minutes (its lease rule and slotDue), watchdog.yml at 07:37 and 15:37 (watchdogDecision with STALE_MIN), and
-// a successor where loop.yml would dispatch one. Each run bills ceil(minutes): 1 when it stands down, 11 for a scan, 29 when the
+// a successor where loop.yml would dispatch one. Each run bills ceil(minutes): 1 when it stands down, 11 for a scan, 25 when the
 // scan rebuilds the list (every 6th). server(t): the home server holds the lease (and publishes). rules: planted faults.
 function week({ pace = 'economy', server = () => false, days = 7, starts = [], over = false, scanMin = 11, rules = {} } = {}) {
   const R = { slotDue: W.slotDue, idleMs: W.LIVE.idleMs, decide: P.decide, staleMin: P.STALE_MIN[pace], successor: (p) => p === 'full', ...rules };
   const t0 = at('2027-01-04T00:00'), runs = [], queue = starts.map((s) => ({ ...s }));
   let live = t0 - 3 * H, leaseEnd = t0 - 3 * H, busy = 0, sent = -Infinity;
   const start = (t, by) => {
-    const d = R.decide({ pace, by, now: t, lastScan: live, over }), end = t + (d.go ? (pace === 'full' ? 325 : scanMin) : 1) * MIN;
+    const d = R.decide({ pace, by, now: t, lastScan: live, over }), end = t + (d.go ? (pace === 'full' ? 325 : runs.filter((r) => r.go).length % 6 === 5 ? 25 : scanMin) : 1) * MIN;
     runs.push({ t, by, go: d.go, min: Math.round((end - t) / MIN) });
     busy = end;
     if (d.go) { live = pace === 'full' ? end : t; leaseEnd = end + 40 * MIN; if (R.successor(pace)) queue.push({ t: end, by: 'self' }); }
@@ -168,7 +168,7 @@ function week({ pace = 'economy', server = () => false, days = 7, starts = [], o
 
 test('a week of starters: three evenly spaced scans a day, no wasted run; a successor, a flood of starts, an old Worker or a lost one never make it more', () => {
   const w = week();
-  assert.equal(w.scans, 3); assert.equal(w.idle, 0); assert.ok(w.gap <= 8.2, String(w.gap)); assert.ok(w.month < 1000, String(w.month));
+  assert.equal(w.scans, 3); assert.equal(w.idle, 0); assert.ok(w.gap <= 8.2, String(w.gap)); assert.ok(w.month < 1300, String(w.month));
   assert.deepEqual([...new Set(w.runs.map((r) => new Date(r.t).toISOString().slice(11, 15)))].sort(), ['05:0', '13:0', '21:0']);
   // the old loop's last successor, a hand-back, and a start every hour: the scans stay at three a day
   const flood = week({ starts: Array.from({ length: 168 }, (_, i) => ({ t: at('2027-01-04T00:00') + i * H, by: i % 2 ? 'self' : 'watchdog' })) });
@@ -182,7 +182,7 @@ test('a week of starters: three evenly spaced scans a day, no wasted run; a succ
   assert.ok(lost.scans >= 1 && lost.scans <= 3, String(lost.scans)); assert.ok(lost.gap <= 24.1);
   // over the budget: one scan a day
   const slow = week({ over: true });
-  assert.ok(slow.scans <= 1.2 && slow.month < 450, `${slow.scans}, ${slow.month}`);
+  assert.ok(slow.scans <= 1.2 && slow.month < 500, `${slow.scans}, ${slow.month}`);
 });
 
 test('a server holding the lease: GitHub stands by; when it disappears GitHub scans within two hours of the next due moment, at economy pace', () => {
@@ -316,7 +316,9 @@ function cronRuns(expr) { // runs a 30-day month of a 5-field cron
 }
 const crons = (yml) => [...yml.matchAll(/^ {4}- cron: '([^']+)'/gm)].map((m) => m[1]);
 function monthly(files) {
-  let sum = 90 * 10 + 15 * 12 + 90 * (1 + 1.6); // scans, the list rebuilds' extra, a backup and an off-site copy each
+  // 90 scans, 15 of them rebuilding the pool list (measured 25 Dec 2026: 10 and 25 minutes, one more for a day's work at 8-hour gaps),
+  // each with a sealed copy and an off-site one
+  let sum = 75 * 11 + 15 * 25 + 90 * (1 + 1.6);
   for (const [f, y] of Object.entries(files)) for (const c of crons(y)) { assert.ok(RUN_MIN[f], `${f}: a schedule with no measured minutes`); sum += cronRuns(c) * RUN_MIN[f]; }
   return sum;
 }

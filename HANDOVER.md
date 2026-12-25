@@ -54,7 +54,7 @@ There is **no `gh-pages` branch**: Pages is deployed from an Actions artifact. N
 
 All jobs use Node 22 and run their unit tests first. Cron times are UTC and best-effort (GitHub often skips them, or starts them hours
 late). **Minutes budget (the owner's order, 25 Dec 2026):** all workflows together stay under GitHub Free's 2,000 Actions minutes a month
-(each job bills whole minutes): the plan is about 1,600 without development. A test adds the crons up (`test/pace.test.mjs`); a new schedule
+(each job bills whole minutes): the plan is about 1,700 without development. A test adds the crons up (`test/pace.test.mjs`); a new schedule
 must fit it. The heavy ones are started by hand and count too: `site.yml` 60-250 a full run, `pools.yml` 35, `live-audit.yml` 25 after
 every page deploy, `backtest.yml` 45, `diag.yml` 4-60.
 
@@ -92,9 +92,9 @@ the next loop run and the Worker's next cron read it; nothing to deploy). The se
 
 | | `economy` (now) | `full` (until 25 Dec 2026) |
 |---|---|---|
-| Scans | from 05:00, 13:00 and 21:00 UTC, one job each (about 10 min; about 20 when it rebuilds the pool list, every 48 h) | a pass every 6 min, job after job |
+| Scans | from 05:00, 13:00 and 21:00 UTC, one job each (measured 25 Dec 2026: 10 billed min; 25 when it rebuilds the pool list, every 48 h; about 4 more once per new pinned commit) | a pass every 6 min, job after job |
 | Started by | the Worker's cron (`by=cf-schedule`), at most one start a slot; `watchdog.yml` when a slot was missed | its own successor; the Worker's cron after an idle hour |
-| Actions minutes | about 1,600 a month, everything included | about 42,000 |
+| Actions minutes a month | about 1,700 in all: scans 1,200, sealed copies 90, off-site copies 150, backtest 95, watchdog 60, live audit 55, the weekly checks 30 | about 42,000 for the loop alone |
 
 - **Nothing brings the endless loop back:** `loop.yml`'s first step (`node loop/pace.mjs plan`) ends a run that is not due (this slot has its
   scan, or the last one is under 3.5 h old, or an old successor started it), whoever started it; only a start by hand always scans. At

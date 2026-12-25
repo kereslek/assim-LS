@@ -65,8 +65,11 @@ const amt0Of = (p) => (p.sw ? (p.sw[0] * 10n ** BigInt(DEC[p.t0])) / p.sw[1] : B
 const mk = (tick, wallAbove, k = 1n) => [{ lo: r600(tick) - 1200, hi: r600(tick) + 1200, L: (10n ** 21n) / k }, { lo: -886800, hi: 886800, L: (10n ** 19n) / k }, { lo: r600(tick) + 6000, hi: r600(tick) + 9000, L: wallAbove / k }];
 const tickOf = (p) => Math.floor(Math.log(p) / Math.log(1.0001));
 
+// FAKE_HEAD=clock: Ethereum's head moves on with the world's time of day, a block every 12 s, so two passes hours apart on one day
+// see the chain that many blocks further (test/econ-scan.test.mjs); without it every pass sees the same head
+const HEAD = 20001000 + (process.env.FAKE_HEAD === 'clock' ? Math.floor((NOW % 86400) / 12) : 0);
 const NET = {
-  ethereum: { block: 20001000, ts: (b) => NOW - (20001000 - b) * 12, dayBlocks: 7200 },
+  ethereum: { block: HEAD, ts: (b) => NOW - (HEAD - b) * 12, dayBlocks: 7200 },
   base: { block: blockAtTime(CHAINS.base, NOW), ts: (b) => Math.round(timeOfBlock(CHAINS.base, b)), dayBlocks: 432000 },
 };
 const pools = [
