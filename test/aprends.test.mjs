@@ -79,6 +79,11 @@ test('planted: a 30-day fee APR 29 times too high is called wrong in the top 10%
   b.memo = {}; w.feeSrc = { s: 5, x: 25 }; b.R['days-30d'] = { ok: null }; assert.equal(judge(b, 'feeApr', '30d', 'top').verdict, 'wrong');
 });
 
+test('before and after: the published window 29 times too high is wrong, the new code\'s is not', async () => {
+  const all = many(), w = all[3].p.w['30d']; for (const f of ['lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'feeApr', 'aggApr']) w[f] *= 29; w.net = w.feeApr - w.lvr - w.swapCost - w.gas; w.feeSrc = { s: 14, x: 16 };
+  const r = await run(all); assert.match(r.text, /\nfeeApr 30d: top 1 \/ 0 -> 0 \/ 0; bottom 0 \/ 0 -> 0 \/ 0; middle 0 \/ 0 -> 0 \/ 0; ranked 40 -> 40; 9 of 10/);
+});
+
 test('planted: a missing value turned into a 0 is caught in the bottom 10%; a read 0 is confirmed', () => {
   const v = views(many()), z = v[20], w = z.w['7d']; w.lpFeesUsd = 0; w.feeApr = 0; w.aggApr = 0; z.memo = {};
   let L = judgeAll(v).find((x) => x.fig === 'fees' && x.k === '7d'), e = [...L.bottom, ...L.zeros].find((i) => i.v === z);
@@ -116,7 +121,10 @@ test('drivers and inputs: capital that left, the volatility input, points lost t
   const b = v[0]; b.w['30d'] = { ...b.w['30d'], sigma: 0.2 }; const w = b.w['30d']; // costs made from a volatility 4 times the price's own
   w.range = Math.round(0.2 * Math.sqrt(14) * 100) / 100; const N = (365 * 0.04) / w.range ** 2; w.lvr = ((365 * 0.04) / 8) * conc(w.range); w.swapCost = N * 0.5 * 0.0035; w.gas = (N * GAS) / TICKET; w.net = w.feeApr - w.lvr - w.swapCost - w.gas;
   const s = judge(b, 'net', '30d', 'bottom'); assert.equal(s.verdict, 'wrong', s.why); assert.match(s.why, /volatility input above/);
-  const g = v[5]; g.w['7d'].gem = { total: 20, why: { dn: ['a', 'b'] } }; g.gem['7d'] = 20; assert.match(judge(g, 'gem', '7d', 'bottom', { cut: 25 }).why, /did not run/); assert.notEqual(judge(g, 'gem', '7d', 'bottom', { cut: 45 }).verdict, 'unconfirmed');
+  const g = v[5]; g.w['7d'].gem = { total: 20, why: { dn: ['a', 'b'] } }; g.gem['7d'] = 20; assert.match(judge(g, 'gem', '7d', 'bottom', { cut: 25 }).why, /did not run/); assert.equal(judge(g, 'gem', '7d', 'bottom', { cut: 45 }).verdict, 'explained');
+  // pool value: a map with nothing on it is an empty pool only when nobody outside counts more
+  const o = v[7]; Object.assign(o.p, { v: 4, tvlUsd: null, mapUsd: 0 }); o.memo = {}; o.R['tvl-ds'] = { ok: false, ratio: 0 }; assert.equal(judge(o, 'tvl', 'now', 'bottom').verdict, 'wrong');
+  o.memo = {}; o.R['tvl-ds'] = { ok: null }; o.R['tvl-llama'] = { ok: null }; assert.equal(judge(o, 'tvl', 'now', 'bottom').verdict, 'unconfirmed'); o.memo = {}; o.r = { ...o.r, cur: { ...o.r.cur, L: 0n } }; assert.deepEqual([judge(o, 'tvl', 'now', 'bottom').verdict, judge(o, 'tvl', 'now', 'bottom').why], ['explained', 'an empty pool']);
   const t = v[38]; t.w['7d'].inRangeUsd = 5000; assert.ok(judge(t, 'feeApr', '7d', 'top').drivers.includes('tiny capital in range'));
   assert.ok(reportEnds(v, { say: () => {}, name: () => 'a pool' }).length === 17);
 });
