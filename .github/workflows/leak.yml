@@ -25,10 +25,11 @@ jobs:
         with:
           node-version: 22
       - name: Leak-check tests first (planted leaks must be found)
-        run: node --test test/lock-leak.test.mjs
+        run: node --test test/lock-leak.test.mjs test/leak-coverage.test.mjs
       - name: Owner-sensitive terms guard (salted hashes only; file names and counts, never a term)
         run: node --test test/sensitive.test.mjs && node scripts/sensitive-check.mjs
-      # Every secret goes in as LEAK_SECRET_<NAME>; add a line here when a new secret is added.
+      # Every secret goes in as LEAK_SECRET_<NAME>; add a line here when a new secret is added
+      # (test/leak-coverage.test.mjs fails when a workflow uses one that is not here).
       - name: Leak check (counts and yes/no only)
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
@@ -37,5 +38,11 @@ jobs:
           LEAK_SECRET_ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}
           LEAK_SECRET_INFURA_KEY: ${{ secrets.INFURA_KEY }}
           LEAK_SECRET_HELIUS_KEY: ${{ secrets.HELIUS_KEY }}   # Solana (planned): no code uses it yet
+          LEAK_SECRET_CMC_API_KEY: ${{ secrets.CMC_API_KEY }}
+          LEAK_SECRET_CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          LEAK_SECRET_CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          LEAK_SECRET_ASSIM_R2_RW_ACCESS_KEY_ID: ${{ secrets.ASSIM_R2_RW_ACCESS_KEY_ID }}
+          LEAK_SECRET_ASSIM_R2_RW_SECRET_ACCESS_KEY: ${{ secrets.ASSIM_R2_RW_SECRET_ACCESS_KEY }}
+          LEAK_SECRET_ASSIM_GH_TOKEN: ${{ secrets.ASSIM_GH_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/leak-check.mjs --logs 400

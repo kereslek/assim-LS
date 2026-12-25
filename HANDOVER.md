@@ -458,7 +458,7 @@ encryption protects the data.
 | CoinGecko quota | Demo key 10,000 calls/month; when out, fallbacks serve until the 1st |
 | Vault nightly growth | Each night adds a dated folder (about the size of the code bundle, ~330 MB, so ~10 GB a month) to `/vault/staging/assim-ls/`; the job never deletes; pruning old nights is the owner's manual job |
 | Backup branch size | ~1.3 GB of folders (Nov 2026), trimmed monthly |
-| Leak check coverage | `leak.yml` passes `COINGECKO_KEY`, `ETHERSCAN_KEY`, `ALCHEMY_KEY`, `INFURA_KEY` and `HELIUS_KEY` besides the passphrase; `CMC_API_KEY`, `CF_*` and R2 keys are not scanned for |
+| Leak check coverage | `leak.yml` searches for every secret any workflow uses (all but GitHub's own per-run token); `test/leak-coverage.test.mjs` fails when a new one is missing there |
 
 ### Open decisions (all **open** on 12 Dec 2026)
 
