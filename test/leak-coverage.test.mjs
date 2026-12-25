@@ -1,4 +1,5 @@
 // The leak check searches for every secret the workflows use: a new secret without its line in leak.yml fails here.
+import './gitenv.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
