@@ -32,6 +32,10 @@ REPO=$BASE/repo          # the clone: fetched, never committed to
 PINNED=$BASE/pinned      # the worktree at loop/PIN
 STATE=$BASE/state        # caches, logs, the stop file: kept across commits
 GH_API=${ASSIM_GH_API:-https://api.github.com}
+cd /    # a dry run may be started from a home folder this user can't read: find refuses to work from there
+# On a shared machine the scanner has a Node of its own (install.sh --shared), put first here so that everything started
+# below uses it (the tests, the loop, its passes); on a dedicated server there is none and the machine's Node is used.
+if [ -x "$BASE/node/bin/node" ]; then export PATH="$BASE/node/bin:$PATH"; fi
 
 # The live pass and the loop's flags: the same as loop.yml (a test compares them), with the server's own flags added.
 LIVE_PASS='if [ ! -f out/pools-ethereum.json ] || [ $(( $(date +%s) - $(stat -c %Y out/pools-ethereum.json) )) -gt 21600 ]; then node scripts/pools.mjs; fi && node scripts/scan.mjs'

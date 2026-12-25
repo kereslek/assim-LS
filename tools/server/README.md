@@ -1,4 +1,4 @@
-# The scanner on a server (Oracle Cloud Always Free)
+# The scanner on a server (a rented one, or a machine at home)
 
 The 24/7 scanner loop runs on a small Linux server as a systemd service. GitHub Actions stays as the **standby**: a lease on
 the Cloudflare Worker (`docs/DATA.md` "Primary lease and live data mirror") says who runs. While the server holds it, GitHub's
@@ -8,17 +8,26 @@ back, it says "ready" and GitHub hands back after its current pass.
 Nothing private lives only on the server. The data stays on GitHub (`data` branch), in the Worker's `/live` copy, in D1 and in
 the backups. The server holds the secrets file and the market-data caches. A lost server is rebuilt with the steps below.
 
+Two ways to install, one kit:
+
+- **A fresh server that does nothing else** (Oracle Cloud Always Free): "Your checklist, in order" below.
+- **A machine that already does other work** (a home desktop with Kali or another Debian-based Linux): "On a shared home
+  machine (Kali)" below. It installs with `--shared`, which leaves the rest of that machine alone.
+
 | File | What it is |
 |---|---|
-| `install.sh` | Sets up (or updates) the server; run as root; read it first (the top lists every step) |
+| `install.sh` | Sets up (or updates) the machine; run as root; read it first (the top lists every step). `--shared`: on a machine that does other work |
+| `preflight.sh` | Checks a machine before the install, and any time later: OK / WARN / STOP per line, then GO or NOT YET. Changes nothing |
+| `uninstall.sh` | Lists what the installer made; with `--yes`, removes exactly that |
 | `run-loop.sh` | One run of the loop (the service starts it again after each run): PIN → checkout → unit tests → loop |
 | `assim-loop.service` | The systemd unit: user `assim`, restarted 60 s after any end, memory cap, lower priority |
+| `assim-loop-shared.conf`, `assim.slice` | Only with `--shared`: fixed memory limits and the last place in the queue for the processor and the disk |
 | `assim-backup.service`, `.timer` | Starts `backup.yml` on GitHub every 2 hours while the server runs the loop |
 | `dispatch-backup.sh` | What the timer runs |
 | `status.sh` | One line for you: service, code, last pass, 24-hour counts, lease, copies, disk free |
 | `secrets.env.example` | The secret **names**; the values go only into `/etc/assim-ls/secrets.env` on the server |
 | `server.env.example` | Where the code lives (repository, branch, Worker URL); not secret |
-| `journald-assim-ls.conf` | A size cap for the journal |
+| `journald-assim-ls.conf` | A size cap for the journal (not with `--shared`) |
 
 ## Your checklist, in order
 
@@ -109,6 +118,169 @@ only into the server's secrets file (step 8).
       every 6 minutes.
     - Healthy looks like this: `assim-loop: active · code … · run: running · last pass 3 min ago (ok) · 24 h: 230 ok, 2 failed · lease: server, live, 13 min left …`
 
+## On a shared home machine (Kali)
+
+For a computer that is always on and already does other work: a nightly backup, containers, file sync, a desktop. The
+scanner moves in as a guest. Its installer, run with `--shared`:
+
+| It makes | It leaves alone |
+|---|---|
+| `/opt/assim-ls` (the code, its own Node 22, the caches, notes) | Updates: nothing is upgraded, automatic updates are not turned on, apt's settings are not touched |
+| `/etc/assim-ls` (the settings and the secrets file) | Every other program's Node (`/usr/local/bin` is not touched) |
+| The user `assim`: no password, no sudo, no login | The firewall, swap, and how long the system keeps its logs |
+| Its services: `assim-loop`, `assim-backup`, `assim.slice` | Docker, the backup, file sync, and every folder that is not its own |
+
+As a guest it may use at most 4 GB of memory. When the computer is busy, it waits for the others. If memory ever runs out,
+the scanner is the first to go, and it starts again a minute later.
+
+Every line in the boxes below is one command. They work the same in bash and in PowerShell. Paste one line at a time. Never
+paste a secret into a chat, an issue or a commit.
+
+**1. Get the code** (1 min). Skip the second line if the folder is already there.
+
+```sh
+cd ~
+git clone --depth 1 --branch claude/ecstatic-dirac-wkrqja https://github.com/kereslek/assim-LS.git
+cd assim-LS
+```
+
+**2. Check the machine** (about a minute; it changes nothing and needs no password). `vault-backup.service` is the name of
+the nightly backup's service: put yours if it is called something else (this lists the timers with their services:
+`systemctl list-timers`).
+
+```sh
+bash tools/server/preflight.sh --backup-unit vault-backup.service
+```
+
+Go on when the last line says **GO**. With **NOT YET**, fix the lines that say STOP first; each says how, or what to look at.
+A WARN is something to look at, not a stop. Two of them are likely at home:
+
+- *Wi-Fi only*: fine for the installation and the dry run. Plug in a network cable before you start the scanner for good.
+- *The machine can still go to sleep*: this switches sleeping off:
+
+```sh
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+```
+
+**3. Read the installer** (the top lists everything it does; `q` leaves), **then run it** (2 min).
+
+```sh
+less tools/server/install.sh
+sudo bash tools/server/install.sh --shared
+```
+
+If a package it needs is missing and adding it would upgrade or remove others, it stops, says so and changes nothing. Then ask
+before doing anything else. It starts nothing: the scanner is only set to start with the computer. If the computer restarts
+before you have filled in the secrets, it says `settings-missing`, waits, and touches nothing.
+
+**4. Fill in the secrets** (15 min). This opens the file in an editor (in nano: Ctrl+O and Enter save, Ctrl+X leaves):
+
+```sh
+sudoedit /etc/assim-ls/secrets.env
+```
+
+Write each value right after the `=`, with no quotes and no spaces. Where each one comes from: steps 6 and 7 of the checklist
+above. Give this machine keys of its own, so that they can be switched off alone.
+
+| Name | What it is |
+|---|---|
+| `LOCK_PASSPHRASE` | Your passphrase, the same as always |
+| `COINGECKO_KEY`, `ETHERSCAN_KEY` | Needed |
+| `INFURA_KEY` | Recommended: faster and steadier reads of Ethereum and Base |
+| `ALCHEMY_KEY`, `CMC_API_KEY` | Optional; leave the line as it is if you have none |
+| `CF_ACCOUNT_ID`, `CF_API_TOKEN` | The Cloudflare account and a token with D1 and Workers KV edit rights: the long-term archive |
+| `ASSIM_GH_TOKEN` | A GitHub token for this repository only (Contents and Actions, read and write) |
+
+**5. Try it without starting it** (about 5 min, mostly the unit tests). Nothing is taken, published or started.
+
+```sh
+sudo -u assim -H /opt/assim-ls/bin/run-loop.sh --dry-run
+```
+
+Good looks like this: `unit tests: passed`, the server check opens the lock, `GitHub API with the token: yes`, and as the last
+line `dry run: nothing taken, published or started`.
+
+**6. Start it.** (`restart` also starts it when it is not running.)
+
+```sh
+sudo systemctl restart assim-loop.service assim-backup.timer
+```
+
+GitHub's loop hands over after its current pass, usually within 10 minutes. The first pass here takes up to 1.5 hours,
+because the caches start empty; after that there is one every 6 minutes.
+
+**7. See how it is doing**, any time. The first line is the summary (the words are explained under "Day to day"). The second
+shows today's log. The third shows the most memory it has used, in bytes; well under 3 billion is fine.
+
+```sh
+sudo /opt/assim-ls/bin/status.sh
+sudo journalctl -u assim-loop --since today
+systemctl show assim-loop -p MemoryPeak
+```
+
+**Pause it** after the current pass (GitHub's standby takes over within about an hour), and go on again:
+
+```sh
+sudo -u assim touch /opt/assim-ls/state/stop
+sudo rm /opt/assim-ls/state/stop
+```
+
+**Stop it now**, and keep it off after a restart too; and back on:
+
+```sh
+sudo systemctl disable --now assim-loop.service assim-backup.timer
+sudo systemctl enable --now assim-loop.service assim-backup.timer
+```
+
+**Update this kit** (the scanner's own code updates by itself). Without the flag it stays in shared mode:
+
+```sh
+cd ~/assim-LS
+git pull
+sudo bash tools/server/install.sh
+```
+
+**Remove it.** The first line only lists what would go. The second stops the scanner, hands the lease back and removes it all,
+**the secrets file too**. The rest of the computer stays as it is.
+
+```sh
+sudo bash tools/server/uninstall.sh
+sudo bash tools/server/uninstall.sh --yes
+```
+
+### After a power cut
+
+- **Nothing to do, if the computer starts by itself.** That is a setting of the computer, not of the scanner: in its BIOS or
+  UEFI setup, "Restore on AC power loss" (or "After power failure") must be *Power on*. If another
+  system is installed next to Linux, the boot menu must pick Linux by itself.
+- The scanner starts with the computer, before anyone logs in, with no screen or keyboard. While there is no network, or the
+  clock is still wrong (an old computer may forget the time without power), it can't reach anything safely: it waits and tries
+  again every few minutes until both are right. Nothing needs repairing.
+- **Meanwhile GitHub covers.** This machine's lease runs out after 15 minutes and GitHub's loop takes over, usually within about
+  an hour. When this machine is back, it says so, and GitHub hands back after its pass.
+- **Test it once before you rely on it:** with no screen and keyboard connected, restart it (`sudo reboot`), wait five minutes,
+  log in over SSH and run the status command. Then try it once more by pulling the plug, at a time when the backup is not
+  running. If the network only comes up after someone logs in, the network connection is saved for one user: in its settings,
+  allow all users to use it.
+
+### If the computer is stolen
+
+The system disk of this machine is **not encrypted**. File permissions keep the secrets file from other users and programs, not
+from someone who takes the disk out. Whoever has the computer can read everything in `/etc/assim-ls/secrets.env`. (Deleting the
+file, or uninstalling, does not wipe the disk either.) If it is ever gone, do this the same day, in this order:
+
+1. `ASSIM_GH_TOKEN`: delete it on GitHub (Settings → Developer settings → Fine-grained tokens). It can change the repository.
+2. `CF_API_TOKEN`: delete it on Cloudflare (My Profile → API Tokens). It can change the archive.
+3. `COINGECKO_KEY`, `ETHERSCAN_KEY`, `INFURA_KEY`, `ALCHEMY_KEY`, `CMC_API_KEY`: delete each at its provider and make a new one.
+   They cost nothing, but someone else could use up your free allowance. (`CF_ACCOUNT_ID` is not a secret: nothing to change.)
+4. `LOCK_PASSPHRASE`: change it in the dashboard (Settings), then in GitHub's secret. **This one can't be fully undone:** the
+   published files are sealed, but public, and a thief with the old passphrase and an old copy of them can still open that
+   copy, and also later ones, because a new passphrase locks the same master key. Ask for a new lock (a new master key,
+   everything sealed again) if that matters to you.
+
+If the machine had its own keys (step 4), GitHub's loop keeps running while you do this. Encrypting the system disk would close
+this gap, but the computer would then ask for a password at every start, also after a power cut.
+
 ## Day to day
 
 | You want to | Do this |
@@ -120,9 +292,10 @@ only into the server's secrets file (step 8).
 | Keep it off, even after a reboot | `sudo systemctl disable --now assim-loop assim-backup.timer` (back on: `enable --now`) |
 | Pause the whole scanner (server and GitHub) | Stop the server as above, then disable `loop.yml` and `watchdog.yml` on GitHub (HANDOVER.md section 4, "Pause the loop") |
 | Run new loop code | Nothing on the server: promote it as always by editing `loop/PIN`. The server picks up the new commit after its current pass and runs that commit's unit tests before any pass |
-| Update this kit (the scripts and units) | `cd ~/assim-LS && git pull && sudo bash tools/server/install.sh`. Your secrets and `server.env` are kept; a running loop restarts only if a unit changed |
+| Update this kit (the scripts and units) | `cd ~/assim-LS && git pull && sudo bash tools/server/install.sh`. Your secrets, `server.env` and the mode (shared or not) are kept; a running loop restarts only if a unit changed |
+| Take it off the machine | `sudo bash tools/server/uninstall.sh` lists what would go; with `--yes` it goes, the secrets file too |
 | Change a secret | `sudoedit /etc/assim-ls/secrets.env`, then `sudo systemctl restart assim-loop` |
-| Reboot (after big updates) | `sudo reboot`. Security updates install by themselves; the machine never reboots by itself. The service starts at boot |
+| Reboot (after big updates) | `sudo reboot`. On a dedicated server security updates install by themselves (a shared machine's updates are its owner's business); the machine never reboots by itself. The service starts at boot |
 
 What the `run:` word in `status.sh` means:
 
@@ -164,8 +337,10 @@ if Oracle does reclaim it:
   helper that reads it from the environment when git asks, and reaches curl on its standard input. It is never written to
   a file or a command line. The unit tests run with a clean environment (no secret), as on GitHub.
 - **Logs:** the journal gets the same public lines as GitHub's job log: pass/fail, counts, dates, timings and category
-  words. Everything else is sealed (`lib/quietlogs.mjs`). The journal is capped at 500 MB / one month.
+  words. Everything else is sealed (`lib/quietlogs.mjs`). The journal is capped at 500 MB / one month (on a shared machine
+  its settings stay as they were; the scanner adds about 15 MB a month).
 - **The service** runs as `assim` (no password, no sudo, no login shell), with a read-only system, no access to home
-  folders, a private `/tmp`, a memory ceiling (85% of RAM), lower CPU and disk priority, and a firewall that lets in only SSH.
+  folders, a private `/tmp`, a memory ceiling (85% of RAM; 4 GB on a shared machine), lower CPU and disk priority, and a
+  firewall that lets in only SSH (a shared machine's firewall is its owner's).
 - **Lease rules on the server** (`lib/serverloop.mjs`): it fails *closed*. No pass and no publish happen without a live lease
   of its own. GitHub's loop fails *open*, because it is the standby that must work when Cloudflare is down.

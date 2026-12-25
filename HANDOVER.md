@@ -5,7 +5,7 @@ restore it from backups alone, for example if the GitHub account were locked wit
 public) and is also copied off-site with every backup. It holds **no secrets and no personal data**: secrets are named,
 never shown. Where something is not recorded in the repo, it says **unknown — ask the owner**.
 
-Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026; the raw scraped facts in D1 and the market caches' sealed copy 20 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
+Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026; the raw scraped facts in D1 and the market caches' sealed copy 20 Dec 2026; the server kit's shared mode for a home machine 25 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
 services, secret names, how to restore, or the rules (CLAUDE.md, "Handover file").
 
 ## 1. What it is, status, date
@@ -226,7 +226,7 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 **Owner-only actions** (need the owner's explicit yes): a real data or D1 restore, deleting tags/runs/logs, history rewrites,
 new features or schedule changes in the live loop, anything that costs money or touches keys.
 
-### 4.1 Running the scanner off GitHub (rented Linux server)
+### 4.1 Running the scanner off GitHub (a rented Linux server, or a home machine)
 
 > **Zero cost (owner, 20 Dec 2026):** the server is an Oracle Cloud **Always Free** account (home region Zurich). Only Always Free
 > resources (one A1.Flex at 1 OCPU / 6 GB, default boot volume and network); never upgrade to Pay As You Go; a $1 budget alert
@@ -241,6 +241,18 @@ pause, update, rebuild) are in **`tools/server/README.md`**; this section is the
    swap file, the user `assim` (no sudo), `/opt/assim-ls/{bin,repo,pinned,state,home}`, `/etc/assim-ls/server.env` and
    `/etc/assim-ls/secrets.env` (names only, root:assim 0640, never overwritten), the units, a journald cap (500 MB / 1 month),
    and a firewall with SSH only (ufw; on Oracle images their own iptables rules, which already allow SSH only, are kept).
+   - **`install.sh --shared`** (25 Dec 2026): for a machine that already does other work (the owner's always-on Kali desktop;
+     steps in `tools/server/README.md` "On a shared home machine (Kali)"). It upgrades nothing and never turns on automatic
+     updates (only missing packages, and it stops if apt's dry run would change another package), puts its own Node 22 in
+     `/opt/assim-ls/node` (`run-loop.sh` puts it first on its PATH; `/usr/local/bin` untouched), leaves the firewall, swap and
+     journal settings alone, and adds `assim-loop.service.d/shared.conf` (MemoryHigh 3 GB, MemoryMax 4 GB, Node heap 2.5 GB, first
+     to go when memory runs out) and `assim.slice` (CPU and disk weight 20 against 100). The mode is noted in
+     `/etc/assim-ls/mode`: later runs without a flag keep it, the other mode is refused; without a flag a machine in use
+     (Kali, Docker or a desktop running) is refused. That machine's system disk is **not encrypted**: if it is stolen, replace
+     the keys as the README's "If the computer is stolen" lists.
+   - **`preflight.sh`** (read-only, no sudo; `--backup-unit <service>`): GO or NOT YET before the install. **`uninstall.sh`**:
+     lists what the installer made; `--yes` stops the service (the lease goes back) and removes exactly that: the units,
+     `/opt/assim-ls`, `/etc/assim-ls` with the secrets, the user `assim`.
 2. **What runs:** `assim-loop.service` (user `assim`, `Restart=always`, `RestartSec=60`, memory cap 85%, `Nice=10`, read-only
    system) runs `/opt/assim-ls/bin/run-loop.sh`, one run at a time: fetch the code branch → `loop/PIN` → check that commit out
    into `/opt/assim-ls/pinned` (a git worktree of `/opt/assim-ls/repo`; `out/cache` is a link to `/opt/assim-ls/state/cache`)
@@ -421,7 +433,7 @@ encryption protects the data.
 | Decision | Options / note |
 |---|---|
 | Move the 24/7 scanner to a rented server | **Decided: Oracle Cloud Always Free** (13 Dec 2026), GitHub as the standby; kit built (`tools/server/`, section 4.1); `loop/PIN` with server mode promoted 13 Dec 2026 (e575550; the Worker `assim-ls-api` with the lease, `/live` and the watchdog cron deployed the same day); open: the owner creates the VM |
-| Which machine runs the scanner (25 Dec 2026) | **Plan: the owner's own always-on Linux machine first**, once it is on a wired network and has had a week of clean nights; Oracle Always Free is parked as a later add-on (no free capacity; stack saved); a paid EU server (about 6-8 EUR a month) is the fallback and needs the owner's yes. Until then GitHub Actions runs the loop |
+| Which machine runs the scanner (25 Dec 2026) | **Plan: the owner's own always-on Linux machine first**, once it is on a wired network and has had a week of clean nights; Oracle Always Free is parked as a later add-on (no free capacity; stack saved); a paid EU server (about 6-8 EUR a month) is the fallback and needs the owner's yes. Until then GitHub Actions runs the loop. The kit for it is built (`install.sh --shared`, `preflight.sh`, `uninstall.sh`, section 4.1; 25 Dec 2026): the owner installs it when the preflight says GO |
 | Move the watchdog to a Cloudflare scheduled Worker | Would survive GitHub cron gaps; not built |
 | Spike alerts | Proposed design "O + (a)" (mockup on 28 Nov 2026); awaiting the owner's pick; not built |
 | ntfy | Phone alerts via ntfy: awaiting the owner's set-up ("ntfy done"); not wired into the code (no ntfy host in it) |

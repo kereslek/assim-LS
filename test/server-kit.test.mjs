@@ -27,7 +27,7 @@ const git = (cwd, ...args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
-const scripts = ['install.sh', 'run-loop.sh', 'status.sh', 'dispatch-backup.sh'];
+const scripts = ['install.sh', 'run-loop.sh', 'status.sh', 'dispatch-backup.sh', 'preflight.sh', 'uninstall.sh'];
 
 // ---- static checks ------------------------------------------------------------------------------------------------
 test('the shell scripts pass shellcheck (or bash -n where shellcheck is missing); a syntax error is caught', () => {
@@ -58,7 +58,10 @@ test('the systemd units: the loop as user assim, restarted always after 60 s, th
   if (!has('systemd-analyze')) return;
   const dir = tmp('lps-kit-units-');
   const copy = (name, text) => { fs.writeFileSync(path.join(dir, name), text.replace(/^ExecStart=.*$/m, 'ExecStart=/bin/true')); return path.join(dir, name); };
-  const files = ['assim-loop.service', 'assim-backup.service', 'assim-backup.timer'].map((n) => copy(n, fs.readFileSync(path.join(KIT, n), 'utf8')));
+  const files = ['assim-loop.service', 'assim-backup.service', 'assim-backup.timer', 'assim.slice'].map((n) => copy(n, fs.readFileSync(path.join(KIT, n), 'utf8')));
+  // the shared machine's drop-in next to the unit: systemd-analyze reads it with the unit
+  fs.mkdirSync(path.join(dir, 'assim-loop.service.d'));
+  fs.copyFileSync(path.join(KIT, 'assim-loop-shared.conf'), path.join(dir, 'assim-loop.service.d', 'shared.conf'));
   const verify = (...f) => spawnSync('systemd-analyze', ['verify', '--man=no', ...f], { encoding: 'utf8' });
   const v = verify(...files);
   if (/Failed to (initialize|connect)|Access denied|not been booted/i.test(v.stderr)) return; // no systemd to ask here
@@ -121,7 +124,7 @@ export const SERVER_MODE = 1;
 ${lease ? 'export const SERVER_LEASE = 1;\n' : ''}const argv = process.argv.slice(2);
 if (argv[0] === 'server-check') { console.log('server check: made up'); process.exit(0); }
 const rec = (x) => fs.appendFileSync(process.env.FAKE_RECORD, JSON.stringify(x) + '\\n');
-rec({ argv, cwd: process.cwd(), branch: process.env.BRANCH, pass: process.env.LOCK_PASSPHRASE ? 'yes' : 'no' });
+rec({ argv, cwd: process.cwd(), branch: process.env.BRANCH, pass: process.env.LOCK_PASSPHRASE ? 'yes' : 'no', path0: process.env.PATH.split(':')[0] });
 fs.mkdirSync('out/data', { recursive: true }); fs.writeFileSync('out/data/log.json', '{"lock":1,"t":1,"iv":"AAAA","ct":"AAAA"}');
 if (process.env.FAKE_ALARM) { fs.mkdirSync('out/loop', { recursive: true }); fs.writeFileSync('out/loop/alarm', 'mismatch\\n'); }
 if (process.env.FAKE_WAIT) { process.on('SIGTERM', () => { rec({ term: true }); process.exit(143); }); fs.writeFileSync(process.env.FAKE_WAIT, 'up'); setInterval(() => {}, 1000); }
@@ -292,6 +295,64 @@ test('run-loop.sh --dry-run: the checks and the command, nothing started; the Gi
     assert.ok(u.lines.includes('GitHub API with the token: no (unreachable)'), u.out);
     assert.equal(u.status, 0);
   } finally { await gh.close(); }
+});
+
+test('run-loop.sh after a power cut: no network and no code yet, or empty secrets: it waits and leaves (the service tries again), then runs once they are there', async () => {
+  const k = kit(), word = () => /\nword=(\S*)\n/.exec(fs.readFileSync(path.join(k.base, 'state', 'loop', 'run'), 'utf8'))[1];
+  // installed, the secrets not filled in yet, and the machine restarts: nothing is fetched, checked out, run or shown
+  const empty = { LOCK_PASSPHRASE: '', COINGECKO_KEY: '', ETHERSCAN_KEY: '', ASSIM_GH_TOKEN: '' };
+  const e = await run('run-loop.sh', [], k.env({ ...empty, INVOCATION_ID: 'made-up' }));
+  assert.equal(e.status, 0, e.out + e.err);
+  assert.deepEqual(e.lines, ['settings missing: LOCK_PASSPHRASE COINGECKO_KEY ETHERSCAN_KEY ASSIM_GH_TOKEN (in /etc/assim-ls/secrets.env or server.env; tools/server/README.md)', 'waiting 15 min (nothing runs without them)']);
+  assert.equal(word(), 'settings-missing');
+  assert.deepEqual([fs.readdirSync(path.join(k.base, 'pinned')), k.records()], [[], []]);
+  // the timer meanwhile: no lease note, so it starts nothing and ends well
+  const b = await run('dispatch-backup.sh', [], k.env(empty));
+  assert.deepEqual([b.status, b.lines.length], [0, 1]);
+  assert.ok(b.lines[0].startsWith('sealed copies: not started here'));
+  // the first start with no network (or a clock so wrong that no secure connection works): git can't fetch
+  fs.renameSync(k.origin, `${k.origin}.gone`);
+  const n = await run('run-loop.sh', [], k.env());
+  assert.equal(n.status, 0, n.out + n.err);
+  assert.deepEqual(n.lines, ['code branch fetched: no (GitHub unreachable?), and no code checked out yet', 'waiting 5 min (no code to run)']);
+  assert.equal(word(), 'github-unreachable');
+  // the network is there at the next try: it runs, with nothing to repair by hand
+  fs.renameSync(`${k.origin}.gone`, k.origin);
+  const r = await run('run-loop.sh', [], k.env());
+  assert.ok(r.lines.includes('loop: ended (exit 0); the service starts the next run in a minute'), r.out);
+  assert.deepEqual([word(), k.records().length], ['ended', 1]);
+});
+
+test('run-loop.sh uses the scanner\'s own Node when a shared install has one (tests, loop and passes); it starts from a folder its user can\'t read', async () => {
+  const k = kit(), bin = path.join(k.base, 'node', 'bin'), used = path.join(k.dir, 'used');
+  assert.notEqual(process.env.PATH.split(':')[0], bin);
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'node'), `#!/usr/bin/env bash\necho "$1" >> ${JSON.stringify(used)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 });
+  // the owner's home folder, closed to the scanner's user: here a folder with no permissions, and for a root test run the
+  // right to ignore them given up (setpriv)
+  const home = path.join(k.dir, 'closed');
+  fs.mkdirSync(home);
+  const root = process.getuid?.() === 0, drop = root && has('setpriv') ? ['setpriv', '--bounding-set=-dac_override,-dac_read_search', '--inh-caps=-dac_override,-dac_read_search'] : [];
+  const from = (script) => spawnSync('bash', ['-c', 'cd "$1" && chmod 000 . && shift && exec "$@"', '_', home, ...drop, 'bash', script], { encoding: 'utf8', env: k.env() });
+  const kitDir = path.join(k.dir, 'kit');
+  fs.cpSync(KIT, kitDir, { recursive: true });
+  const script = path.join(kitDir, 'run-loop.sh'), text = fs.readFileSync(script, 'utf8');
+  if (!root || drop.length) {
+    // planted fault: the script as it was, staying in that folder: the first checkout fails there
+    assert.ok(/^cd \/ /m.test(text));
+    fs.writeFileSync(script, text.replace(/^cd \/ .*$/m, ''));
+    const f = from(script);
+    assert.ok(f.status !== 0 && k.records().length === 0, f.stdout + f.stderr);
+    fs.chmodSync(home, 0o700);
+    fs.writeFileSync(script, text);
+  }
+  const r = from(script);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^loop: ended \(exit 0\)/m);
+  assert.equal(k.records()[0].path0, bin, 'the loop and what it starts find that Node first');
+  assert.deepEqual([...new Set(fs.readFileSync(used, 'utf8').trim().split('\n'))], ['--test', 'scripts/loop.mjs'], 'the unit tests and the loop ran on it');
+  // no command of the kit names another Node by its full path
+  for (const f of scripts.filter((x) => x !== 'install.sh')) assert.doesNotMatch(fs.readFileSync(path.join(KIT, f), 'utf8').replace(/^\s*#.*$/gm, ''), /\/usr\/local\/bin\/node/, f);
 });
 
 // ---- status.sh and dispatch-backup.sh -----------------------------------------------------------------------------

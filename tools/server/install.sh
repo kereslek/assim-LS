@@ -1,9 +1,24 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1091  # sources files that exist only on the server (/etc/os-release, /etc/assim-ls/server.env)
-# install.sh: set up (or update) an Ubuntu server to run the assim-LS scanner loop 24/7 (tools/server/README.md).
+# install.sh: set up (or update) a Linux machine to run the assim-LS scanner loop 24/7 (tools/server/README.md).
 #
-#   sudo bash tools/server/install.sh        run from a clone of the repository; safe to run again (it changes only
-#                                             what is missing or out of date, and never touches the secrets file once made)
+#   sudo bash tools/server/install.sh            a fresh server that does nothing else (Ubuntu or Debian)
+#   sudo bash tools/server/install.sh --shared   a machine that already does other work (a home desktop, Kali)
+#
+# Run it from a clone of the repository. Safe to run again: it changes only what is missing or out of date, and never
+# touches the secrets file once made. The mode is noted in /etc/assim-ls/mode at the first install; a later run without a
+# flag keeps it, and a run that asks for the other mode is refused. Without a flag, a machine that is clearly in use (Kali,
+# Docker or a desktop running) is refused too, before anything changes: use --shared there (--dedicated insists).
+# uninstall.sh removes what this made; preflight.sh checks a machine first and changes nothing.
+#
+# --shared leaves the rest of the machine alone. Compared with the list below:
+#   2. only the packages that are missing are installed (none missing: apt is not called at all), nothing is upgraded or
+#      removed (apt's own dry run is checked first; if it would change another package, this stops), and automatic updates
+#      are not installed, turned on or configured
+#   3. Node 22 goes to /opt/assim-ls/node, for the scanner only; /usr/local/bin and any other Node stay as they are
+#   4. 9. 10. swap, the journal's settings and the firewall are left as they are
+#   8. also a drop-in (assim-loop.service.d/shared.conf) and assim.slice: fixed memory limits, the last place in the queue
+#      for the processor and the disk
 #
 # What it does, in order (read it before running it):
 #   1. checks: run as root, on Ubuntu/Debian with apt and systemd, on arm64 (Ampere) or amd64
@@ -30,12 +45,31 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-BASE=/opt/assim-ls
-ETC=/etc/assim-ls
 NODE_MAJOR=22
 
 step() { echo; echo "== $*"; }
 die() { echo "install.sh: FAILED: $*" >&2; exit 1; }
+
+ASKED=""
+for a in "$@"; do
+  case "$a" in
+    --shared|--dedicated) if [ -n "$ASKED" ] && [ "$ASKED" != "${a#--}" ]; then die "--shared or --dedicated, not both"; fi; ASKED=${a#--} ;;
+    *) die "unknown option $a (usage: sudo bash tools/server/install.sh [--shared])" ;;
+  esac
+done
+
+# Every path written below starts with $ROOT, which is empty. The tests set ASSIM_TEST_ROOT to a throwaway folder that
+# stands in for / ; it counts only when that folder holds the file .assim-test-root, and sudo drops the variable anyway.
+ROOT=""
+if [ -n "${ASSIM_TEST_ROOT:-}" ]; then
+  [ -f "$ASSIM_TEST_ROOT/.assim-test-root" ] || die "ASSIM_TEST_ROOT is for the tests only"
+  ROOT=$ASSIM_TEST_ROOT
+fi
+BASE=$ROOT/opt/assim-ls
+ETC=$ROOT/etc/assim-ls
+UNITS=$ROOT/etc/systemd/system
+MODE_FILE=$ETC/mode
+cd /    # the clone may sit in a home folder that the user `assim` can't read: its commands must not start there
 
 # --- 1. checks ---------------------------------------------------------------------------------------------------
 step "1. checks"
@@ -43,7 +77,7 @@ step "1. checks"
 command -v apt-get >/dev/null 2>&1 || die "this needs apt (Ubuntu or Debian)"
 command -v systemctl >/dev/null 2>&1 || die "this needs systemd"
 for f in run-loop.sh status.sh dispatch-backup.sh assim-loop.service assim-backup.service assim-backup.timer \
-         journald-assim-ls.conf secrets.env.example server.env.example; do
+         assim-loop-shared.conf assim.slice journald-assim-ls.conf secrets.env.example server.env.example; do
   [ -f "$HERE/$f" ] || die "$f is missing next to install.sh (run it from a clone of the repository)"
 done
 case "$(uname -m)" in
@@ -51,27 +85,91 @@ case "$(uname -m)" in
   x86_64|amd64) NODE_ARCH=x64 ;;
   *) die "unsupported machine $(uname -m): arm64 or amd64 only" ;;
 esac
-echo "machine: $(uname -m) (Node build linux-$NODE_ARCH); system: $(. /etc/os-release && echo "$PRETTY_NAME")"
+echo "machine: $(uname -m) (Node build linux-$NODE_ARCH); system: $(. "$ROOT/etc/os-release" && echo "$PRETTY_NAME")"
+# the mode: what this machine was installed as; else what was asked for; else a fresh server
+had=""
+if [ -f "$MODE_FILE" ]; then
+  had=$(head -n 1 "$MODE_FILE")
+  case "$had" in shared|dedicated) ;; *) die "$MODE_FILE says neither shared nor dedicated; nothing was changed" ;; esac
+elif [ -f "$ETC/server.env" ]; then
+  had=dedicated    # installed before the mode was noted: only the fresh-server setup existed
+fi
+if [ -n "$had" ] && [ -n "$ASKED" ] && [ "$had" != "$ASKED" ]; then
+  die "this machine was installed in $had mode; to change it, run uninstall.sh first (nothing was changed)"
+fi
+MODE=${had:-${ASKED:-dedicated}}
+if [ -z "$had$ASKED" ]; then
+  # the fresh-server setup turns on automatic updates and a firewall: not on a machine that already does other work
+  inuse=""
+  if (. "$ROOT/etc/os-release" && [ "${ID:-}" = kali ]); then inuse="Kali"; fi
+  for u in docker display-manager; do
+    if systemctl is-active --quiet "$u.service" 2>/dev/null; then inuse="${inuse:+$inuse, }$u running"; fi
+  done
+  if [ -n "$inuse" ]; then
+    die "this machine is in use ($inuse): run it with --shared, which leaves the rest of the machine alone (nothing was changed)"
+  fi
+fi
+if [ "$MODE" = shared ] && id assim >/dev/null 2>&1 && [ "$(getent passwd assim | cut -d: -f6)" != "$BASE/home" ]; then
+  die "an account named assim exists on this machine and is not the scanner's (nothing was changed)"
+fi
+note_mode() { install -m 0644 -o root -g root /dev/null "$MODE_FILE.new"; echo "$MODE" > "$MODE_FILE.new"; mv -f "$MODE_FILE.new" "$MODE_FILE"; }
+echo "mode: $MODE$([ "$MODE" = shared ] && echo " (the rest of the machine is left alone)")"
 
 # --- 2. packages -------------------------------------------------------------------------------------------------
-step "2. packages: git, curl, xz-utils, unattended-upgrades"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -y -q git curl ca-certificates xz-utils unattended-upgrades
-# security updates every day, no automatic reboot (a reboot is the owner's choice: sudo reboot)
-cat > /etc/apt/apt.conf.d/20auto-upgrades <<'CONF'
+if [ "$MODE" = shared ]; then
+  step "2. packages: only what is missing of git, curl, ca-certificates, xz-utils"
+  missing=()
+  for p in git curl ca-certificates xz-utils; do
+    [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null || true)" = installed ] || missing+=("$p")
+  done
+  if [ ${#missing[@]} -gt 0 ]; then
+    echo "missing: ${missing[*]}"
+    apt-get update -q || die "apt could not refresh its package lists (nothing was changed)"
+    # apt's dry run first: "Inst name (new)" is a new package, "Inst name [old] (new)" an upgrade, "Remv name" a removal
+    plan=$(LC_ALL=C apt-get -s install --no-upgrade --no-install-recommends "${missing[@]}" 2>&1) \
+      || die "apt can't install ${missing[*]} here (its dry run failed; nothing was changed)"
+    others=$(grep -E '^(Remv |Inst [^ ]+ \[)' <<<"$plan" | awk '{print $2}' || true)
+    if [ -n "$others" ]; then
+      die "installing ${missing[*]} would also upgrade or remove $(wc -l <<<"$others") other packages ($(head -n 5 <<<"$others" | paste -sd' ')…); stopped, nothing was changed"
+    fi
+    grep -q '^Inst ' <<<"$plan" || die "apt's dry run did not say what it would install (nothing was changed)"
+  fi
+  # from here on something is made: note the mode first, so a run that breaks off is never taken for a fresh server
+  [ -d "$ETC" ] || install -d -m 0750 -o root -g root "$ETC"
+  note_mode
+  if [ ${#missing[@]} -gt 0 ]; then
+    # --no-remove: apt itself refuses if it came to a removal; NEEDRESTART_SUSPEND: no other service is restarted afterwards
+    NEEDRESTART_SUSPEND=1 apt-get install -y -q --no-upgrade --no-install-recommends --no-remove "${missing[@]}"
+    echo "packages: ${missing[*]} added; nothing upgraded or removed"
+  else
+    echo "packages: all there already (apt not called)"
+  fi
+  echo "automatic updates: left as they are"
+else
+  step "2. packages: git, curl, xz-utils, unattended-upgrades"
+  apt-get update -q
+  apt-get install -y -q git curl ca-certificates xz-utils unattended-upgrades
+  # security updates every day, no automatic reboot (a reboot is the owner's choice: sudo reboot)
+  cat > "$ROOT/etc/apt/apt.conf.d/20auto-upgrades" <<'CONF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 CONF
-cat > /etc/apt/apt.conf.d/52assim-ls-no-reboot <<'CONF'
+  cat > "$ROOT/etc/apt/apt.conf.d/52assim-ls-no-reboot" <<'CONF'
 Unattended-Upgrade::Automatic-Reboot "false";
 CONF
-systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
-echo "unattended-upgrades: on (security updates daily, no automatic reboot)"
+  systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
+  echo "unattended-upgrades: on (security updates daily, no automatic reboot)"
+fi
 
 # --- 3. Node 22 --------------------------------------------------------------------------------------------------
 step "3. Node $NODE_MAJOR"
-have_node=$(/usr/local/bin/node --version 2>/dev/null || node --version 2>/dev/null || true)
+if [ "$MODE" = shared ]; then
+  # the scanner's own Node (run-loop.sh looks here first); the machine's own, if any, may be another version: not used
+  have_node=$("$BASE/node/bin/node" --version 2>/dev/null || true)
+else
+  have_node=$("$ROOT/usr/local/bin/node" --version 2>/dev/null || node --version 2>/dev/null || true)
+fi
 if [[ "$have_node" == v$NODE_MAJOR.* ]] && [ -z "${NODE_VERSION:-}" ]; then
   echo "node: $have_node already installed"
 else
@@ -85,29 +183,46 @@ else
   curl -fsSL --retry 3 -o "$tmp/$file" "$rel/$file" || die "could not download $file"
   (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c --status) || die "$file does not match its SHA-256 in SHASUMS256.txt"
   echo "node: $file downloaded, SHA-256 checked"
-  dir=/opt/${file%.tar.xz}
-  if [ ! -x "$dir/bin/node" ]; then
-    tar -xJf "$tmp/$file" -C /opt
+  if [ "$MODE" = shared ]; then
+    # unpacked next to the old one, checked, then swapped in. --no-same-owner: the tarball's files belong to user 1000,
+    # which on a home machine is a person's own account; here they must belong to root
+    install -d -m 0755 -o root -g root "$BASE"
+    rm -rf -- "$BASE/.node.new" "$BASE/.node.old"
+    install -d -m 0755 -o root -g root "$BASE/.node.new"
+    tar -xJf "$tmp/$file" -C "$BASE/.node.new" --strip-components=1 --no-same-owner
+    got=$("$BASE/.node.new/bin/node" --version 2>/dev/null || true)
+    [[ "$got" == v$NODE_MAJOR.* ]] || die "the downloaded Node does not start on this machine"
+    if [ -e "$BASE/node" ]; then mv "$BASE/node" "$BASE/.node.old"; fi
+    mv "$BASE/.node.new" "$BASE/node"
+    rm -rf -- "$BASE/.node.old"
+    echo "node: $got at $BASE/node, for the scanner only (/usr/local/bin and any other Node left as they are)"
+  else
+    dir=$ROOT/opt/${file%.tar.xz}
+    if [ ! -x "$dir/bin/node" ]; then
+      tar -xJf "$tmp/$file" -C "$ROOT/opt"
+    fi
+    ln -sfn "$dir/bin/node" "$ROOT/usr/local/bin/node"
+    ln -sfn "$dir/bin/npm" "$ROOT/usr/local/bin/npm"
+    ln -sfn "$dir/bin/npx" "$ROOT/usr/local/bin/npx"
+    echo "node: $("$ROOT/usr/local/bin/node" --version) at /usr/local/bin/node"
   fi
-  ln -sfn "$dir/bin/node" /usr/local/bin/node
-  ln -sfn "$dir/bin/npm" /usr/local/bin/npm
-  ln -sfn "$dir/bin/npx" /usr/local/bin/npx
   rm -rf -- "$tmp"; trap - EXIT
-  echo "node: $(/usr/local/bin/node --version) at /usr/local/bin/node"
 fi
 
 # --- 4. swap -----------------------------------------------------------------------------------------------------
 step "4. swap"
-if [ -n "$(swapon --show --noheadings 2>/dev/null)" ]; then
+if [ "$MODE" = shared ]; then
+  echo "swap: left as it is"
+elif [ -n "$(swapon --show --noheadings 2>/dev/null)" ]; then
   echo "swap: already on ($(swapon --show --noheadings --bytes | awk '{s+=$3} END {printf "%.1f GB", s/1e9}'))"
-elif [ -f /swapfile ]; then
-  swapon /swapfile && echo "swap: /swapfile turned on"
+elif [ -f "$ROOT/swapfile" ]; then
+  swapon "$ROOT/swapfile" && echo "swap: /swapfile turned on"
 else
-  fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
-  chmod 600 /swapfile
-  mkswap -q /swapfile
-  swapon /swapfile
-  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fallocate -l 2G "$ROOT/swapfile" || dd if=/dev/zero of="$ROOT/swapfile" bs=1M count=2048 status=none
+  chmod 600 "$ROOT/swapfile"
+  mkswap -q "$ROOT/swapfile"
+  swapon "$ROOT/swapfile"
+  grep -q '^/swapfile ' "$ROOT/etc/fstab" || echo '/swapfile none swap sw 0 0' >> "$ROOT/etc/fstab"
   echo "swap: 2 GB /swapfile made and turned on (also after a reboot)"
 fi
 
@@ -143,6 +258,7 @@ echo "scripts: run-loop.sh, status.sh, dispatch-backup.sh in $BASE/bin (owned by
 # --- 7. settings -------------------------------------------------------------------------------------------------
 step "7. settings in $ETC"
 install -d -m 0750 -o root -g assim "$ETC"
+note_mode
 if [ -f "$ETC/server.env" ]; then
   echo "server.env: kept as it is"
 else
@@ -162,11 +278,16 @@ echo "secrets.env: ${empty:-0} names still empty"
 # --- 8. systemd --------------------------------------------------------------------------------------------------
 step "8. systemd: assim-loop.service, assim-backup.timer"
 changed=0
-for u in assim-loop.service assim-backup.service assim-backup.timer; do
-  if ! cmp -s "$HERE/$u" "/etc/systemd/system/$u"; then
-    install -m 0644 -o root -g root "$HERE/$u" "/etc/systemd/system/$u"; changed=1
-  fi
-done
+put() { # a file of this folder → its place under $UNITS, only when it differs
+  if ! cmp -s "$HERE/$1" "$UNITS/$2"; then install -m 0644 -o root -g root "$HERE/$1" "$UNITS/$2"; changed=1; fi
+}
+for u in assim-loop.service assim-backup.service assim-backup.timer; do put "$u" "$u"; done
+if [ "$MODE" = shared ]; then
+  install -d -m 0755 -o root -g root "$UNITS/assim-loop.service.d"
+  put assim-loop-shared.conf assim-loop.service.d/shared.conf
+  put assim.slice assim.slice
+  echo "as a guest: at most $(sed -n 's/^MemoryMax=//p' "$HERE/assim-loop-shared.conf") of memory, last in the queue for the processor and the disk (assim.slice, shared.conf)"
+fi
 systemctl daemon-reload
 systemctl enable assim-loop.service assim-backup.timer >/dev/null 2>&1
 echo "units: installed and enabled for the next boot (changed now: $([ $changed = 1 ] && echo yes || echo no))"
@@ -180,33 +301,51 @@ else
 fi
 
 # --- 9. journald -------------------------------------------------------------------------------------------------
-step "9. journal size cap"
-install -d -m 0755 /etc/systemd/journald.conf.d
-if ! cmp -s "$HERE/journald-assim-ls.conf" /etc/systemd/journald.conf.d/assim-ls.conf; then
-  install -m 0644 "$HERE/journald-assim-ls.conf" /etc/systemd/journald.conf.d/assim-ls.conf
-  systemctl restart systemd-journald
+if [ "$MODE" = shared ]; then
+  # the cap counts for the whole machine: it would delete other programs' logs
+  step "9. journal: its settings left as they are"
+else
+  step "9. journal size cap"
+  install -d -m 0755 "$ROOT/etc/systemd/journald.conf.d"
+  if ! cmp -s "$HERE/journald-assim-ls.conf" "$ROOT/etc/systemd/journald.conf.d/assim-ls.conf"; then
+    install -m 0644 "$HERE/journald-assim-ls.conf" "$ROOT/etc/systemd/journald.conf.d/assim-ls.conf"
+    systemctl restart systemd-journald
+  fi
+  echo "journald: at most 500 MB, one month"
 fi
-echo "journald: at most 500 MB, one month"
 
 # --- 10. firewall ------------------------------------------------------------------------------------------------
-step "10. firewall: SSH in, nothing else"
-if grep -qi 'oraclecloud' /sys/class/dmi/id/chassis_asset_tag 2>/dev/null; then
-  # Oracle Cloud images: their iptables rules (/etc/iptables/rules.v4) accept SSH and refuse every other incoming port,
-  # and the cloud's security list does the same in front of the VM. Oracle warns against ufw on these images.
-  echo "firewall: Oracle Cloud image; its own iptables rules are kept (incoming: SSH only); ufw is not used here"
-elif [ -f /etc/iptables/rules.v4 ]; then
-  # another machine already managing its firewall with iptables-persistent: two firewalls would fight
-  echo "firewall: /etc/iptables/rules.v4 is in use, kept as it is (ufw not turned on): check that it lets in SSH only"
+if [ "$MODE" = shared ]; then
+  step "10. firewall: left as it is (no rule added or changed; the scanner only makes outgoing connections)"
 else
-  apt-get install -y -q ufw
-  ufw default deny incoming >/dev/null
-  ufw default allow outgoing >/dev/null
-  ufw allow 22/tcp >/dev/null
-  ufw --force enable >/dev/null
-  echo "ufw: on; incoming: 22/tcp (SSH) only"
+  step "10. firewall: SSH in, nothing else"
+  if grep -qi 'oraclecloud' "$ROOT/sys/class/dmi/id/chassis_asset_tag" 2>/dev/null; then
+    # Oracle Cloud images: their iptables rules (/etc/iptables/rules.v4) accept SSH and refuse every other incoming port,
+    # and the cloud's security list does the same in front of the VM. Oracle warns against ufw on these images.
+    echo "firewall: Oracle Cloud image; its own iptables rules are kept (incoming: SSH only); ufw is not used here"
+  elif [ -f "$ROOT/etc/iptables/rules.v4" ]; then
+    # another machine already managing its firewall with iptables-persistent: two firewalls would fight
+    echo "firewall: /etc/iptables/rules.v4 is in use, kept as it is (ufw not turned on): check that it lets in SSH only"
+  else
+    apt-get install -y -q ufw
+    ufw default deny incoming >/dev/null
+    ufw default allow outgoing >/dev/null
+    ufw allow 22/tcp >/dev/null
+    ufw --force enable >/dev/null
+    echo "ufw: on; incoming: 22/tcp (SSH) only"
+  fi
 fi
 
 step "done"
-echo "next: sudoedit $ETC/secrets.env   (fill every value; never paste one into a chat)"
-echo "then: sudo -u assim -H $BASE/bin/run-loop.sh --dry-run   (checks, nothing published)"
-echo "then: sudo systemctl start assim-loop assim-backup.timer && sudo $BASE/bin/status.sh"
+if [ "$MODE" = shared ]; then
+  # one plain command a line: they work in bash and in PowerShell
+  echo "next, one line at a time (tools/server/README.md, On a shared home machine):"
+  echo "  sudoedit $ETC/secrets.env"
+  echo "  sudo -u assim -H $BASE/bin/run-loop.sh --dry-run"
+  echo "  sudo systemctl restart assim-loop.service assim-backup.timer"
+  echo "  sudo $BASE/bin/status.sh"
+else
+  echo "next: sudoedit $ETC/secrets.env   (fill every value; never paste one into a chat)"
+  echo "then: sudo -u assim -H $BASE/bin/run-loop.sh --dry-run   (checks, nothing published)"
+  echo "then: sudo systemctl start assim-loop assim-backup.timer && sudo $BASE/bin/status.sh"
+fi

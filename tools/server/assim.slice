@@ -1,0 +1,10 @@
+# /etc/systemd/system/assim.slice: the scanner's own group of processes on a shared machine (install.sh --shared).
+# systemd shares the processor and the disk between groups first, then inside each group. As one of the system's services the
+# scanner alone could take up to half of a busy machine from the desktop's group; in a group of its own with weight 20 it
+# gets about a sixth while one other group (weight 100) is busy, less while more are, and all of it while nobody else is.
+[Unit]
+Description=assim-LS scanner (a guest on this machine)
+
+[Slice]
+CPUWeight=20
+IOWeight=20
