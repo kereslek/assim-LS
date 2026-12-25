@@ -234,6 +234,11 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
       let v = null;
       try { v = (await c.raw(db, 'SELECT MAX(version) FROM schema_migrations')).rows[0]?.[0] ?? null; } catch { v = null; }
       say(`schema version: ${v ?? 'none yet'}`);
+      // the scans' clock (worker/api.mjs scheduled): when the Worker's cron last looked, what came of it, its last start
+      try {
+        const [at, word, started] = (await c.raw(db, "SELECT cron_ms, cron_word, dispatched_ms FROM lease WHERE name = 'loop'")).rows[0] || [], ago = (t) => (Number(t) > 0 ? `${Math.round((now - Number(t)) / 60e3)} min ago` : 'never');
+        say(`the Worker's clock last looked ${ago(at)}, outcome: ${/^[a-z ]{1,16}$/.test(String(word)) ? word : 'none'}; last claimed a start ${ago(started)}`);
+      } catch { say("the Worker's clock: unread"); }
     }
     return 0;
   }
