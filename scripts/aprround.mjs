@@ -6,7 +6,8 @@
 //   Inside: each published APR rebuilt from its parts with formulas written out here (not the scanner's own functions), the fee
 //     split against the fee settings, the windows against each other and against the settled days, capital against the map.
 // A figure that can't be compared is "not checked" with its reason: never a pass, never 0.
-// Public log: counts, ratios, public market terms. Pool names: at most 25, public ticker + fee + chain + version, and only
+// Public log: counts, ratios, public market terms. Pool names: at most 25 (section F, round 2's before and after, names more, by
+// the same guard; a pool it can't name shows ratios only), public ticker + fee + chain + version, and only
 // where nameGuard is certain the pool is not on the owner's lists; every other pool is "a pool" (also any pool whose
 // tokens CoinGecko does not list, so the words say nothing about the owner). Errors print as a category.
 import fs from 'node:fs';
@@ -69,6 +70,8 @@ const weekWhy = (X) => (!X.gtKnown ? 'no candles held' : X.days7.filter((x) => x
 // X = { now, live: { t, ticket, gasUsd }, days7, days30, gtKnown, ds: { volumeUsd24h, reserveUsd } | null, dsRead, hour: { gt24 } | null, llama: { … } | null, llamaWhy }
 const conc = (r) => 1 / (1 - Math.exp(-r / 2));
 const DS_MAX_AGE = 2.5 * H;
+// a window's LP fees less the part it tags as paid by no swap: what a volume figure can be compared with
+const swapPaid = (w) => (isNum(w.lpFeesUsd) ? w.lpFeesUsd - (w.oneOff?.usd ?? 0) : null);
 const winDays = (w) => (isNum(w.days) && w.days > 0 ? w.days : null);
 export const CHECKS = [
   { id: 'pass-volume', side: 'out', tol: '±25%', name: "24h volume vs DexScreener, same hours (the pass's own verdict)", f: (p) => { const ok = check(p, 'volume-vs-aggregator'); return ok == null ? none('no outside figure in the pass') : { ok, ratio: null }; } },
@@ -77,8 +80,8 @@ export const CHECKS = [
   { id: 'gt-hours', side: 'out', tol: '±10%', name: "24h LP fees vs GeckoTerminal's hourly candles over the pass's own hours x LP fee (disagreeing pools + a control group)", f: (p, X) => (p.dynamicFee ? none('dynamic fee') : !X.hour ? none('not asked (agrees elsewhere) or unanswered') : cmp(p.w?.['24h']?.lpFeesUsd, lpRate(p) == null || !(X.hour.gt24 > 0) ? null : X.hour.gt24 * lpRate(p), 0.1)) },
   { id: 'week-volume', side: 'out', tol: '±10%', name: 'last 7 settled UTC days: our swap volume vs GeckoTerminal day candles, same days', f: (p, X) => { const w = weekOf(X); return w ? cmp(w.vol, w.gt, 0.1) : none(weekWhy(X)); } },
   { id: 'week-fees', side: 'out', tol: '±10%', name: 'last 7 settled UTC days: our swap fees vs GeckoTerminal volume x LP fee, same days', f: (p, X) => { if (p.dynamicFee) return none('dynamic fee'); const w = weekOf(X); return w ? cmp(w.fee, lpRate(p) == null ? null : w.gt * lpRate(p), 0.1) : none(weekWhy(X)); } },
-  { id: 'gt-7d', side: 'out', tol: '±10% past the bounds', name: "the 7d window's LP fees within what GeckoTerminal's day candles x LP fee allow", f: (p, X) => (p.dynamicFee ? none('dynamic fee') : boundCheck(p, X, '7d', { of: gtFee(p), w: (w) => w.lpFeesUsd, tol: 0.1 })) },
-  { id: 'gt-30d', side: 'out', tol: '±10% past the bounds', name: 'the same for the 30d window', f: (p, X) => (p.dynamicFee ? none('dynamic fee') : boundCheck(p, X, '30d', { of: gtFee(p), w: (w) => w.lpFeesUsd, tol: 0.1 })) },
+  { id: 'gt-7d', side: 'out', tol: '±10% past the bounds', name: "the 7d window's LP fees (tagged one-offs left out) within what GeckoTerminal's day candles x LP fee allow", f: (p, X) => (p.dynamicFee ? none('dynamic fee') : boundCheck(p, X, '7d', { of: gtFee(p), w: swapPaid, tol: 0.1 })) },
+  { id: 'gt-30d', side: 'out', tol: '±10% past the bounds', name: 'the same for the 30d window', f: (p, X) => (p.dynamicFee ? none('dynamic fee') : boundCheck(p, X, '30d', { of: gtFee(p), w: swapPaid, tol: 0.1 })) },
   { id: 'llama-volume', side: 'out', tol: '±25%', name: 'volume a day vs DefiLlama (its 7 days if given, else its last day)', f: (p, X) => { const L = X.llama; if (!L) return none(X.llamaWhy); const k = L.vol7 > 0 ? '7d' : '24h', w = p.w?.[k], v = L.vol7 > 0 ? L.vol7 / 7 : L.vol1; return p.dynamicFee ? none('dynamic fee') : cmp(winDays(w || {}) ? w.volUsd / w.days : null, v > 0 ? v : null, 0.25); } },
   { id: 'llama-apr', side: 'out', tol: '±20%', name: "fees / whole-pool TVL (aggregator APR) vs DefiLlama's: its volume (7 days if given, else its last day) x LP fee / its TVL", f: (p, X) => { const L = X.llama; if (!L) return none(X.llamaWhy); const k = L.vol7 > 0 ? '7d' : '24h', v = L.vol7 > 0 ? L.vol7 / 7 : L.vol1; return cmp(p.w?.[k]?.aggApr, v > 0 && L.tvl > 0 && lpRate(p) != null ? (365 * v * lpRate(p)) / L.tvl : null, 0.2); } },
   { id: 'tvl-ds', side: 'out', tol: '±15%', name: 'pool value vs DexScreener liquidity now', f: (p, X) => (!X.ds ? none(X.dsRead ? 'not listed by DexScreener' : 'DexScreener did not answer') : cmp(tvlOf(p), X.ds.reserveUsd > 0 ? X.ds.reserveUsd : null, 0.15)) },
@@ -388,7 +391,11 @@ export function reportAfter(D, L, { say, name, ctx }) {
     const pub = name(p) !== 'a pool', rel = (y) => (perDay(y) != null && perDay(w) > 0 ? `x${r2(perDay(y) / perDay(w))}` : '-'), vol7 = r.w['7d']?.now?.volUsd, was7 = p.w['7d']?.volUsd; // a pool not named: ratios only, no amount
     return `${name(p)}: 30d fees a day ${pub ? `${usdS(perDay(w))} -> ${usdS(perDay(o))} -> ${usdS(perDay(n))}; fees/TVL APR ${pcS(apr(w))} -> ${pcS(apr(o))} -> ${pcS(apr(n))}` : `x1 -> ${rel(o)} -> ${rel(n)}`}; settled days, candles: ${v('pub')} -> ${v('old')} -> ${v('now')}; swap days used ${x.used ?? '-'}, held ${x.held ?? '-'} (refused ${ref(x)}, read late ${late(x)}); new sources ${n?.feeSrc ? Object.entries(n.feeSrc).map(([k, z]) => `${k} ${z}`).join(' ') : n?.unproven ? `unproven ${n.unproven} d` : '-'}; 7d volume x${r2(was7 > 0 && isNum(vol7) ? vol7 / was7 : null)}; 30d fees no swap paid ${pcS(n?.oneOff && n.lpFeesUsd > 0 ? n.oneOff.usd / n.lpFeesUsd : 0)}`; };
   say(`the ${wrong.length} pools whose 30d fees or shown volume failed before (published -> old rules on the days held now -> new):`);
-  for (const p of wrong.sort((a, b) => chg(b) - chg(a)).slice(0, WORST_MAX)) say(`  ${line(p)}`);
+  for (const p of wrong.sort((a, b) => chg(b) - chg(a)).slice(0, 40)) say(`  ${line(p)}`);
+  const gifts = pools.filter((p) => ['7d', '30d'].some((k) => out.get(p.id).w[k]?.now?.oneOff));
+  for (const p of gifts.slice(0, 10)) { const n = out.get(p.id).w['7d']?.now, o = p.w['7d']; say(`  fees no swap paid: ${name(p)}: 7d volume shown / the settled swaps' ${r2(R.get('pub').get(p.id)['vol-7d'].ratio)} -> ${r2(R.get('now').get(p.id)['vol-7d'].ratio)} (new / published ${r2(o?.volUsd > 0 && isNum(n?.volUsd) ? n.volUsd / o.volUsd : null)}); of the 7d LP fees ${pcS(n?.oneOff && n.lpFeesUsd > 0 ? n.oneOff.usd / n.lpFeesUsd : 0)}, of the 30d ${pcS(out.get(p.id).w['30d']?.now?.oneOff ? out.get(p.id).w['30d'].now.oneOff.usd / out.get(p.id).w['30d'].now.lpFeesUsd : 0)}`); }
+  const d24 = pools.map((p) => ({ p, a: perDay(out.get(p.id).w['24h']?.old), b: perDay(out.get(p.id).w['24h']?.now) })).filter((x) => x.a > 0 && x.b > 0 && Math.abs(x.b / x.a - 1) > 0.05);
+  say(`24h windows the new rules move over 5%: ${d24.length}, of them ${d24.filter((x) => !(x.p.w['24h'].feeSrc?.s >= 0.5)).length} whose day's swaps were not read (yesterday's hours from the held day in the counters' place), new/old ${q5(d24.map((x) => x.b / x.a))}`);
   const blank = pools.filter((p) => ['7d', '30d'].some((k) => perDay(p.w?.[k]) != null && perDay(out.get(p.id).w[k]?.now) == null));
   say(`fees held back now (a figure before): ${blank.length}`);
   for (const p of blank.slice(0, 20)) { const r = out.get(p.id), x = rows.find((y) => y.p.id === p.id), n7 = r.w['7d']?.now, n30 = r.w['30d']?.now; say(`  ${name(p)}: 7d ${n7?.unproven != null ? `${n7.unproven} days unproven` : 'kept'}, 30d ${n30?.unproven != null ? `${n30.unproven} days unproven` : 'kept'}; swap days held ${x.held ?? '-'}, candles ${r.volumes ? `${r.volumes.size} days` : 'none'}, ${kindOf(p)} v${p.v}, ${bandOf(p)}`); }

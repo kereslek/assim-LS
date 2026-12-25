@@ -127,6 +127,9 @@ test('causes: the clock, a wrong aggregator, a wrong window, flash loans', async
   const f = make(5), extra = f.vol * 0.00225 * 20; f.h.y[35][1] += extra; for (const k of ['7d', '30d']) { f.p.w[k].lpFeesUsd += extra; f.p.w[k].volUsd = f.p.w[k].lpFeesUsd / 0.00225; }
   r = await run([f]); assert.equal(r.rows[0].R['days-7d'].ok, true); assert.equal(r.rows[0].R['extra-fees'].ok, false);
   assert.match(r.rows[0].C.find((x) => x.id === 'vol-7d').cause, /as if they were volume/); assert.equal(r.rows[0].C.find((x) => x.id === 'gt-7d').whose, 'basis');
+  // the same day tagged in the window (Window oneOff) and its volume the swaps' own: nothing is left to explain
+  for (const k of ['7d', '30d']) Object.assign(f.p.w[k], { volUsd: f.vol * f.p.w[k].days, oneOff: { usd: extra, days: 1 } });
+  r = await run([f]); for (const id of ['gt-7d', 'gt-30d', 'vol-7d', 'vol-30d', 'fee-split']) assert.equal(r.rows[0].R[id].ok, true, id);
   // DefiLlama's day off, its reference made from its own volume and TVL
   const p = { ...make(6).p, _t: T }, X = { now: T, live: { t: T, ticket: TICKET, gasUsd: GAS }, days7: [], days30: [], ds: null, llama: { tvl: 5e6, apy1: null, apy7: null, vol1: 1e6, vol7: 14e6 } };
   const R = runChecks(p, X); assert.equal(R['llama-apr'].ok, false); assert.equal(R['days-7d'].ok, null); assert.ok(causesOf(p, X, R).some((q) => q.id === 'llama-apr'));
