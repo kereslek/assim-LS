@@ -284,6 +284,9 @@ export async function watchdog({ dryRun = true, staleMin = 20, repo, branch, gh 
     try { L = await lease(); } catch { L = null; }
     if (serverPrimary(L)) { say('watchdog: the lease is held by the server: server is primary; nothing to do'); return { stale: null, dispatch: false, dispatched: false, primary: 'server' }; }
     say(`watchdog: lease ${L ? (L.live ? 'held by the GitHub loop' : 'free') : 'unread'}`);
+    // the scans' main clock (the Worker's cron, worker/api.mjs scheduled): when it last looked, what came of it, its last start
+    const C = L?.cron, ago = (t) => (isNum(t) && t > 0 ? `${Math.round((now - t) / 60e3)} min ago` : 'never');
+    if (C) say(`watchdog: the Worker's clock last looked ${ago(C.at)}, outcome: ${/^[a-z ]{1,16}$/.test(String(C.word)) ? C.word : 'none'}; last claimed a start ${ago(C.dispatched_ms)}`);
   }
   let active = null;
   const runs = gh(['api', `repos/${repo}/actions/workflows/loop.yml/runs?per_page=30`]);
