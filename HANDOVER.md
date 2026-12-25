@@ -443,6 +443,9 @@ encryption protects the data.
   changes in the live loop, anything that costs money, keys) need the owner's explicit yes. Deploying the page and backups
   are pre-approved. Obvious fixes (a blank score, a refused data source, a flaky test, a number that disagrees with its
   cross-check) are fixed, tested, audited and put live without asking, then reported (owner, 20 Dec 2026).
+- **Top and bottom 10% (owner, 25 Dec 2026):** every ranked figure's top 10% and bottom 10% are checked against an independent
+  source or our own exact data after each change to a method, before it goes live, and on a schedule; after a major fix again.
+  An entry nothing confirms is reported as unconfirmed (CLAUDE.md, standing rules).
 - **Test before deploy:** every UI change on a phone width (≤ 430 px, WebKit) and a laptop (1300–1920 px); `live-audit.yml` after deploy. Mockups before code; never show fake data without a "MOCKUP" ribbon.
 - **Usage limits** for the AI operator are in CLAUDE.md ("Standing rules").
 
