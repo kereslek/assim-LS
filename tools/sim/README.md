@@ -94,10 +94,14 @@ seconds old. Gauges the Voter does not know (copies) are left out.
 The simulator stakes only where the farm pays at that hour, books rewards, their coin's price moves and the cost of selling them
 under three heads of their own, and either sells once a day and at each re-centring, or keeps the coins to the end.
 
-| Check against people who really staked (`farmcheck.mjs`, ratios only) | CAKE |
-|---|---|
-| Ranges staked through a whole past day (3 days, 22 farms, 1,091 that were paid) | median error 0.3%, all together +1.0%; in range all day: nine in ten within 0.5% |
-| Real payouts (75 on 4 days), the coins less what was waiting hours before | median error 0.8%, all together -0.3% |
+| Check against people who really staked (`farmcheck.mjs`, ratios only) | CAKE | AERO |
+|---|---|---|
+| Ranges staked through a whole past day | 1,091 paid ones in 22 farms, 3 days: median error 0.3%, all together +1.0%; in range all day: nine in ten within 0.5% | 3,242 in 176 gauges, 2 days: median 1.7%, all together -1.6%; in range all day: median 0.7%, nine in ten within 23% |
+| Real payouts, the coins less what was waiting hours before | 75 on 4 days: median 0.8%, all together -0.3% | 42 on 5 days: median 6.2%, all together -0.6% |
+
+Ranges under ±0.5% are right on average only: one by one they can be far off, and a stake that lasts minutes cannot be judged from
+hourly reads at all. One trap was found this way: when the price stands for a moment where almost nobody is staked, the farm's
+counter runs up without anyone near the price getting it (one pool looked ten thousand times too good); `farm.mjs sharers`.
 
 ## The engine (`engine.mjs`)
 
