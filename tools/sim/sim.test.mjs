@@ -126,6 +126,12 @@ test('a pool that dies stays in the data and its owner takes the loss', () => {
   const alive = build({ ...raw, follow: raw.follow.filter((p) => p.t0 !== COIN) }); assert.equal(auditUniverse(alive, 'ethereum', samples, meta).length, 1); // planted: dropped because it is gone today
 });
 
+test('selling everything when the gas of one sale is paid in the next coin', () => {
+  const w = new Wallet(D, { id: 'g', start: 10_000, home: 'usdc', h0: H0 }), other = D.coins.findIndex((c) => c.addr === COIN); w.bal = new Map([[D.eth, 1], [other, 100]]); w.led.price += w.count(H0) - w.booked(); const was = w.payGas.bind(w);
+  w.payGas = (u, n, h) => { const g = was(u, n, h); const c = [...w.bal.keys()].find((k) => k !== w.home && w.bal.get(k) > 0); if (c != null) { const x = w.bal.get(c) * 0.01; w.add(c, -x); w.led.gas += x * w.usd(c, h); } return g; };
+  w.toCash(H0, 'all'); w.check(H0); assert.equal(w.bal.get(D.eth), 0); assert.equal(w.bal.get(other), 0); assert.ok(w.bal.get(w.home) > 1000);
+});
+
 test('market price: the pools agree, an off-market pool does not set it, a later price is never used', () => {
   assert.equal(wMedian([[1, 1], [2, 10], [50, 3]]), 2);
   const c = D.pools[2].c0; assert.equal(D.src[c * T + 50], 1);

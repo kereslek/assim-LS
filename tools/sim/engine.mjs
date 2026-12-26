@@ -262,7 +262,8 @@ export class Wallet {
     this.notes.push({ h, note: 'not moved: the swaps would have lost ' + ((100 * lost) / v).toFixed(1) + '%', swaps: t }); if (pool != null) this.refused.set(pool, h); return null;
   }
   // everything in the wallet that is not cash (or in `keepCoins`) is sold for cash
-  toCash(h, why, via = []) { for (const [c, x] of [...this.bal]) if (c !== this.home && x * this.usd(c, h) > 5) this.swap(c, this.home, x, h, why, { via }); }
+  // (its balance as it is by then: an earlier sale's gas may have been paid in this coin)
+  toCash(h, why, via = []) { for (const c of [...this.bal.keys()]) { const x = this.bal.get(c); if (c !== this.home && x * this.usd(c, h) > 5) this.swap(c, this.home, x, h, why, { via }); } }
   record(h) { const v = this.check(h); this.series.push([h, v, this.led.fees, this.led.price, this.led.div, this.led.gas, this.led.swap, this.led.reward, this.led.rewardPrice, this.led.rewardSale]); return v; }
 
   // what a policy is told about its own wallet: as it stood at the end of the hour before
