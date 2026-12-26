@@ -1,0 +1,62 @@
+name: sim-samples
+# Once, by hand (the owner's yes, 26 Dec 2026): the Base swap samples of the training year that the free node was too slow for,
+# read through the Infura key (tools/sim/keyed-samples.mjs) and put into the simulator's store (bucket assim-ls-sim) as a part.
+# Never scheduled. Public market data; the log shows counts and status codes only. The secrets reach the step through env; the
+# script joins the key to the request's address and never prints it. At most 900,000 of the plan's 3,000,000 credits a day.
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'samples to read, from the oldest on (0: only the check)'
+        type: string
+        default: '0'
+      check:
+        description: 'samples read again that the container has read itself'
+        type: string
+        default: '20'
+      first_t:
+        description: 'first sample time, unix seconds (empty: the first day)'
+        type: string
+        default: ''
+      until_t:
+        description: 'end of the samples, unix seconds (empty: the training end)'
+        type: string
+        default: ''
+      seconds:
+        description: 'reading stops after this many seconds'
+        type: string
+        default: '600'
+      part:
+        description: 'number of the first part'
+        type: string
+        default: '1'
+permissions:
+  contents: read
+concurrency:
+  group: sim-samples
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: The reader's tests first (cut-off answers, refusals, limits, the key never printed)
+        run: node --test tools/sim/keyed-samples.test.mjs
+      - name: Read and store
+        env:
+          COUNT: ${{ inputs.count }}
+          CHECK: ${{ inputs.check }}
+          FIRST_T: ${{ inputs.first_t }}
+          UNTIL_T: ${{ inputs.until_t }}
+          SECONDS: ${{ inputs.seconds }}
+          PART: ${{ inputs.part }}
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          set +x
+          node tools/sim/keyed-samples.mjs read
