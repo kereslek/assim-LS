@@ -62,7 +62,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         for (let i = 0; i < A.length; i++) if (a[i] == null || !a[i].ok) a[i] = (await multicall(chain, [quoteCall(chain, A[i].p, raw.follow[A[i].p.i], A[i].side, A[i].raw)], blk, { at }))[0];
         A.forEach((s, i) => { const q = words(a[i]); s.chain = q ? Number(q[0]) : null; s.no = a[i] != null && !a[i].ok; });
         if (S.length) (await walkQuotes(chain, blk, at, S, { fee: (s) => feeAt(D, s.p, h), state: (s) => ({ tick: D.tick[s.p.i * T + h], sp: D.sp[s.p.i * T + h], L: D.L[s.p.i * T + h] }) })).forEach((x, i) => { S[i].chain = x; });
-        for (const s of all) { const flat = quoteFlat(D, s.p, h, s.side, s.raw), eng = quotePool(D, s.p, h, s.side, s.raw); if (!s.refused) { tot.swaps++; tot.usd += s.usd; } else tot.declined++; if (!(s.chain > 0)) { tot.refused++; if (s.no) keep(`${s.p.id}:${h + b}:${s.side}`, s.raw, 1e-6); continue; /* the quoter itself says no: it cannot be sold there */ } const e = eng / s.chain - 1; if (!s.refused) { errs.push(Math.abs(e)); tot.kind += e * s.usd; } if (!s.refused && Math.abs(e * s.usd) > 20) worst.push([Math.abs(e * s.usd), `${s.w} ${s.p.name} $${s.usd.toFixed(0)} ${pc(e)}`]); const k = `${s.p.id}:${h + b}:${s.side}`, x = s.chain / flat; keep(k, s.raw, x); }
+        for (const s of all) { const flat = quoteFlat(D, s.p, h, s.side, s.raw), eng = quotePool(D, s.p, h, s.side, s.raw); if (!s.refused) { tot.swaps++; tot.usd += s.usd; } else tot.declined++; if (!(s.chain > 0)) { tot.refused++; worst.push([s.usd / 100, `${s.w} ${s.p.name} $${s.usd.toFixed(0)} no answer (${s.no ? 'refused' : 'unread'})`]); if (s.no) keep(`${s.p.id}:${h + b}:${s.side}`, s.raw, 1e-6); continue; /* the quoter itself says no: it cannot be sold there */ } const e = eng / s.chain - 1; if (!s.refused) { errs.push(Math.abs(e)); tot.kind += e * s.usd; } if (!s.refused && Math.abs(e * s.usd) > 20) worst.push([Math.abs(e * s.usd), `${s.w} ${s.p.name} $${s.usd.toFixed(0)} ${pc(e)}`]); const k = `${s.p.id}:${h + b}:${s.side}`, x = s.chain / flat; keep(k, s.raw, x); }
       });
     }
     if (what.includes('ranges')) {
@@ -86,7 +86,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       for (const q of ps) {
         const s = SEEN[key(q)] || now[key(q)]; if (!s) continue; const [least, most, loose, all, v0, v1] = s, est = q.g0 * v0 + q.g1 * v1, full = q.lo < -880000 && q.hi > 880000, /* its least holds the far spikes that its own liquidity would thin away (fees.mjs) */ fac = est > most * 1.0001 ? most / est : !full && est < least * 0.9999 && est > 0 ? least / est : 1, off = fac / (q.fix ?? 1);
         tot.ranges++; tot.fees += q.feeUsd; if (loose < 0.05 * all) tot.tight++; if (off < 1) tot.over += q.feeUsd * (1 - off); if (off > 1) tot.under += q.feeUsd * (off - 1); if (Math.abs(q.feeUsd * (1 - off)) > 20) worst.push([Math.abs(q.feeUsd * (1 - off)), `${q.w} ${q.pool} range ${q.id} fees $${q.feeUsd.toFixed(0)} should be ${pc(off)}`]);
-        if (Math.abs(fac - 1) > 1e-4) fixes[q.key] = fac;
+        fixes[q.w + '|' + q.key] = fac; if (Math.abs(fac - 1) > 1e-4) fixes[q.key] = fac;
       }
     }
     fs.writeFileSync(f, JSON.stringify({ quotes: J.quotes, seen: SEEN, fix: { ...J.fix, ...fixes } })); console.log(m.id, JSON.stringify(Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, Math.round(v)]))));

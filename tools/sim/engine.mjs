@@ -112,7 +112,7 @@ export class Wallet {
     this.add(this.home, start / this.usd(this.home, h0));
     this.h = h0;
   }
-  fixOf(q) { return this.fix?.get(q.key) ?? this.fix?.get(q.id) ?? 1; } // by pool, edges and opening hour (the training runs), or by the range's number (the pilot)
+  fixOf(q) { return this.fix?.get(this.id + '|' + q.key) ?? this.fix?.get(q.key) ?? this.fix?.get(q.id) ?? 1; } // by pool, edges and opening hour (the training runs), this wallet's own first: another may have left the same range at another hour, or by the range's number (the pilot)
   usd(c, h) { const u = this.D.usd[c * this.D.T + h]; return u > 0 ? u : 0; } // no price anywhere for a day: written off (noted)
   add(c, x) { const v = (this.bal.get(c) || 0) + x; if (v < -1e-7 * Math.abs(x) - 1e-9) throw new Error(`${this.id}: balance below zero`); this.bal.set(c, Math.max(0, v)); }
   amounts(q, h) { const p = this.D.pools[q.p], s = markSp(this.D, p, q.h); const [a, b] = amountsAt(q.L, q.sa, q.sb, s); return [a / 10 ** p.d0, b / 10 ** p.d1]; }
