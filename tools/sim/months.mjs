@@ -28,7 +28,7 @@ export function carry(r, N) {
   w.check(h); w.series.pop(); w.record(h); const before = w.count(h); flush(r);
   const s = baseH(D) - baseH(N), move = (m) => new Map([...m].filter(([c]) => to(c) != null).map(([c, x]) => [to(c), x]));
   w.bal = move(w.bal); w.rew = move(w.rew); w.sold = move(w.sold); w.home = to(w.home); w.approved = new Set([...w.approved].map((k) => { const m = /^(\d+)(\D.*)$/.exec(k); return m ? (to(Number(m[1])) == null ? null : to(Number(m[1])) + m[2]) : k; }).filter(Boolean));
-  for (const q of w.pos) { q.p = pi.get(D.pools[q.p].id); q.h += s; q.opened += s; if (q.rc >= 0) q.rc = to(q.rc); }
+  for (const q of w.pos) { q.p = pi.get(D.pools[q.p].id); q.h += s; q.opened += s; if (q.stakedAt != null) q.stakedAt += s; if (q.rc >= 0) q.rc = to(q.rc); }
   w.D = N; w.h = h + s; let div = 0;
   for (const q of w.pos) { const p = N.pools[q.p], d = w.posValue(q, w.h) - q.e0 * w.usd(p.c0, w.h) - q.e1 * w.usd(p.c1, w.h); div += d - q.div; q.div = d; }
   const diff = w.count(w.h) - before; w.led.div += div; w.led.price += diff - div; r.out.seams.push([w.h + baseH(N), diff]); w.check(w.h);

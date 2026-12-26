@@ -179,3 +179,10 @@ Newest month first; stopped at any moment, it goes on where it was. Months run f
 A wallet lives through all months: `months.mjs` carries it from one month's data to the next at the same hour.
 Beside the normal run, `stress.mjs` runs a wallet again with every swap 1% worse, a tenth of its transactions refused or an hour
 late, a day unable to act at its worst moment, or its best pool's volume turning out to be wash trading.
+
+## Fixes after the freeze (all before any result of the grid was looked at)
+
+26 Dec 2026: a range in a pool at an absurd price is counted at the market; swaps avoid pools holding less than ten times their
+size; farm counters that ran up away from the price are guarded; one-tick ranges use the exact price; a range opened while the
+week's farm payment was missing is staked when it comes; the scenarios on Aerodrome enter on the first day like the others.
+None of the frozen rules, limits or wallets changed (the fingerprint test).

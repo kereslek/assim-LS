@@ -215,10 +215,10 @@ export class Wallet {
     const e0 = L * n0, e1 = L * n1; this.add(p.c0, -e0); this.add(p.c1, -e1);
     const q = { id: this.nextId++, p: pi, lo: ta, hi: tb, sa, sb, L, r, full, e0, e1, f0: 0, f1: 0, div: 0, h, opened: h, hours: 0, inH: 0, gaps: 0, feeUsd: 0, g0: 0, g1: 0, staked: false, rc: -1, due: 0, rewAll: 0, rewUsd: 0, rewGaps: 0, usd0: e0 * u0 + e1 * u1, entryCost: this.led.swap + this.led.gas - spent };
     q.div = this.posValue(q, h) - e0 * u0 - e1 * u1; this.led.div += q.div; // 0 up to rounding
-    if (stake && D.farm && D.farm.coin[pi] >= 0) { q.staked = true; q.rc = D.farm.coin[pi]; this.payGas(GAS.stake + this.approvals(['nft'], 'farm'), 1, h); }
-    this.pos.push(q);
+    this.pos.push(q); if (stake) this.stake(q, h);
     return q;
   }
+  stake(q, h) { const c = this.D.farm?.coin[q.p] ?? -1; if (q.staked || c < 0) return; q.staked = true; q.rc = c; q.stakedAt = h; q.feeAtStake = q.feeUsd; this.payGas(GAS.stake + this.approvals(['nft'], 'farm'), 1, h); }
   close(q, h, why = 'close', { sell = false } = {}) {
     const D = this.D, p = D.pools[q.p], k = q.p * D.T + h;
     if (!D.ok[k] || !(D.gasWei[h] > 0)) { this.notes.push({ h, note: 'not closed: pool or gas not read this hour' }); return false; }
@@ -227,7 +227,7 @@ export class Wallet {
     const out = [p.c0, a + q.f0 * (F.feesTwice ? 2 : 1), p.c1, b + q.f1 * (F.feesTwice ? 2 : 1)];
     this.pos.splice(this.pos.indexOf(q), 1);
     this.add(out[0], out[1]); this.add(out[2], out[3]); // the divergence so far stays in the books: it is real now
-    this.closed.push({ id: q.id, p: q.p, opened: q.opened, closed: h, why, lo: q.lo, hi: q.hi, usd0: q.usd0, feeUsd: q.feeUsd, div: q.div, inH: q.inH, hours: q.hours, gaps: q.gaps, L: q.L, g0: q.g0, g1: q.g1, fix: this.fix?.get(q.id) ?? 1, staked: q.staked, rc: q.rc, rewAll: q.rewAll, rewUsd: q.rewUsd, rewGaps: q.rewGaps, ...(q.seg ? { seg: q.seg } : {}), end: this.D.sp[k] });
+    this.closed.push({ id: q.id, p: q.p, opened: q.opened, closed: h, why, lo: q.lo, hi: q.hi, usd0: q.usd0, feeUsd: q.feeUsd, div: q.div, inH: q.inH, hours: q.hours, gaps: q.gaps, L: q.L, g0: q.g0, g1: q.g1, fix: this.fix?.get(q.id) ?? 1, staked: q.staked, stakedAt: q.stakedAt, feeAtStake: q.feeAtStake, rc: q.rc, rewAll: q.rewAll, rewUsd: q.rewUsd, rewGaps: q.rewGaps, ...(q.seg ? { seg: q.seg } : {}), end: this.D.sp[k] });
     this.payGas(GAS.close[kindOfPool(p)], 1, h);
     if (sell) this.sellRewards(h);
     return true;
@@ -258,7 +258,8 @@ export function hour(w, policy, v, me, h) {
       if (a.compound === false) { for (const [c, x] of [[p.c0, fees[0]], [p.c1, fees[1]]]) w.swap(c, w.home, Math.min(x, w.bal.get(c) || 0), h, 'fees to cash'); }
       const n = w.open(q.p, { r: a.r, usd: worth, h, why: 'rerange', stake: a.stake }); if (n) n.tag = tag;
       else w.toCash(h, 'rerange failed');
-    } else if (a.do === 'harvest' && q) w.harvest(q, h, { sell: a.sell });
+    } else if (a.do === 'stake' && q) w.stake(q, h);
+    else if (a.do === 'harvest' && q) w.harvest(q, h, { sell: a.sell });
     else if (a.do === 'open') { const n = w.open(a.pool, { r: a.r, full: a.full, usd: a.usd, h, stake: a.stake }); if (n) n.tag = a.tag; }
   }
   w.record(h);

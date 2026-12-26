@@ -76,5 +76,5 @@ export const SCENARIOS = Object.freeze([
 const CBBTC = '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf';
 export function scenarioPolicy(g) {
   const other = (view) => (g.pair[1] === 'usdc' ? view.usdc : view.coins.findIndex((c) => c.addr === CBBTC)), pick = g.pool ? (view, f) => f.p.id === g.pool : (view, f) => f.p.dex === g.dex && [f.p.c0, f.p.c1].includes(view.eth) && [f.p.c0, f.p.c1].includes(other(view));
-  return { classes: ['major'], rank: 'net', k: g.width, trigger: 'exit', n: 1, home: g.home, farm: g.farm, pick, better: g.pool ? null : 1.5, payback: g.pool ? null : 14, minScore: -Infinity, exitDecay: null, exitDrain: null, exitDev: null, maxShare: 0.5, minTvl: 0 };
+  return { classes: ['major'], rank: 'net', k: g.width, trigger: 'exit', n: 1, home: g.home, farm: g.farm, pick, better: g.pool ? null : 1.5, payback: null, minScore: -Infinity, exitDecay: null, exitDrain: null, exitDev: null, maxShare: 0.5, minTvl: 0 };
 }

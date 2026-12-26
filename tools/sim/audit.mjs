@@ -20,7 +20,7 @@ export function auditWallet(D, w, { slack = 1.02 } = {}) {
       const Lp = Math.min(D.L[q.p * T + D.prev[k]], D.L[k]), u0 = D.usd[p.c0 * T + h] || 0, u1 = D.usd[p.c1 * T + h] || 0;
       most += ((D.g0[k] / 10 ** p.d0) * u0 + (D.g1[k] / 10 ** p.d1) * u1) * ((q.L * Lp) / (Lp + q.L)); // the whole hour in range, own liquidity in the pool
     }
-    if (q.staked && p.dex === 'aerodrome') { if (feeUsd > 0) bad.push(`position ${q.id} is staked on Aerodrome and yet was paid swap fees`); most = 0; }
+    if (q.staked && p.dex === 'aerodrome') { if (q.feeUsd > (q.feeAtStake ?? 0) + 1e-9) bad.push(`position ${q.id} is staked on Aerodrome and yet was paid swap fees`); }
     if (!near && feeUsd > 0) bad.push(`position ${q.id} earned fees though the price was never near its range`);
     if (feeUsd > most * slack + 1e-9) bad.push(`position ${q.id} earned more than the pool's counters allow (${feeUsd.toFixed(4)} against ${most.toFixed(4)})`);
   }
@@ -31,7 +31,7 @@ export function auditWallet(D, w, { slack = 1.02 } = {}) {
   let rewUsd = 0;
   for (const q of all.filter((x) => x.staked)) {
     const F = D.farm; let lo = 0, hi = 0; rewUsd += q.rewUsd - (q.seg?.rewUsd ?? 0); const got = q.rewAll - (q.seg?.rewAll ?? 0);
-    for (let h = (q.seg?.h ?? q.opened) + 1; h <= q.closed; h++) {
+    for (let h = Math.max(q.seg?.h ?? q.opened, q.stakedAt ?? q.opened) + 1; h <= q.closed; h++) {
       const k = q.p * T + h; if (!F.ok[k] || !D.ok[k] || D.prev[k] < 0) continue;
       const paid = F.paid[k], full = paid > 0 ? (paid * q.L) / (q.L + sharers(F, k)) : 0;
       const a = D.tick[q.p * T + D.prev[k]], b = D.tick[k], pad = 6.01 * Math.sqrt(h - D.prev[k]) * hourMove(D, q.p, h);
