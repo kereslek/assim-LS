@@ -3,6 +3,7 @@
 //   pick    which pools to follow hour by hour: every one that met the sample rule at any time (samples.mjs)
 //   state   hourly: price, liquidity, both fee counters, protocol fee, base fee, L1 fee
 //   daily   once a day: what each v3 pool holds, each coin's supply; and how old each pool and coin was
+//   farm    hourly: PancakeSwap's CAKE farms on Base (farm.mjs)
 //   gas     hourly base fee and the median tip
 //   llama   hourly market prices of the followed coins (an independent source)
 import fs from 'node:fs';
@@ -15,18 +16,22 @@ import { MULTICALL3 } from '../../lib/multicall.mjs';
 import { writeGz, readGz, SAMPLE } from './discover.mjs';
 import { KNOWN } from './coins.mjs';
 import { NODE, ask, rpc, multicall, mapLimit, hx } from './net.mjs';
-import { DAY, HOUR, isoH, assertOpen } from './period.mjs';
-import { followed, usdHints } from './samples.mjs';
+import { DAY, HOUR, PILOT, WARMUP_DAYS, isoH, assertOpen } from './period.mjs';
+import { followed } from './samples.mjs';
+import { AERO, isAero, aeroCalls, aeroCount, readAero, aeroPoolCall, gaugeCall } from './aero.mjs';
 
 export const CH = { ethereum: ETHEREUM, base: BASE };
 const only = process.argv.indexOf('--chain'), CHAINS = ['ethereum', 'base'].filter((c) => only < 0 || process.argv[only + 1] === c);
 const SEL = Object.fromEntries(['factory()', 'token0()', 'token1()', 'fee()', 'tickSpacing()', 'liquidity()', 'symbol()', 'decimals()', 'totalSupply()'].map((s) => [s, selector(s)]));
 const addr = (r) => { const w = readUint(r); return w == null ? null : toAddress(w); };
 const num = (r) => { const w = readUint(r); return w == null ? null : Number(w); };
+// coins the farms pay in: always priced (PancakeSwap's CAKE, Aerodrome's AERO)
+export const FARM_COINS = ['0x3055913c90fcc1a6ce9a358911721eeb942013a1', '0x940181a94a35a4569e4529a3cdfb74e38fd98631'];
 const jread = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const jwrite = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(o)); fs.renameSync(f + '.tmp', f); };
 
-export const loadSamples = (dir, chain) => fs.readdirSync(path.join(dir, 'discover', chain)).filter((x) => x.endsWith('.json.gz')).map((x) => readGz(path.join(dir, 'discover', chain, x))).sort((a, b) => a.t - b.t);
+export const followFile = (dir, chain, tag) => path.join(dir, `follow-${chain}${tag ? '-' + tag : ''}.json`);
+export const loadSamples = (dir, chain, from = -Infinity, to = Infinity) => fs.readdirSync(path.join(dir, 'discover', chain)).filter((x) => x.endsWith('.json.gz') && parseInt(x, 10) >= from && parseInt(x, 10) < to).map((x) => readGz(path.join(dir, 'discover', chain, x))).sort((a, b) => a.t - b.t);
 
 // symbol(): a string or, on old coins, bytes32. Printable characters only.
 export function readSymbol(r) {
@@ -37,10 +42,10 @@ export function readSymbol(r) {
   return s == null ? null : s.replace(/[^\x21-\x7e]/g, '').slice(0, 16) || '?';
 }
 
-async function meta({ dir, log = console.log }) {
-  for (const chain of CHAINS) {
+async function meta({ dir, window = [], chains = CHAINS, log = console.log }) {
+  for (const chain of chains) {
     const C = CH[chain], f = path.join(dir, `meta-${chain}.json`), M = jread(f, { pools: {}, tokens: {} });
-    const samples = loadSamples(dir, chain), seen = new Map();
+    const samples = loadSamples(dir, chain, ...window), seen = new Map();
     for (const s of samples) for (const [id, r] of Object.entries(s.pools)) { const x = seen.get(id) || { n: 0, v: r.v, last: null }; x.n++; x.last = s; seen.set(id, x); }
     const want = [...seen].filter(([id, x]) => x.n >= 3 && !M.pools[id]);
     const by = new Map(); // asked at the last sample that saw them, a few blocks for the whole list
@@ -58,12 +63,13 @@ async function meta({ dir, log = console.log }) {
         }
         const [fa, t0, t1, fee, sp] = a.slice(k, k + 5); k += 5;
         if (!fa) continue;
-        const F = addr(fa), dex = F === C.v3Factory ? 'uniswap' : F === PANCAKE_V3.factory ? 'pancakeswap' : null;
+        const F = addr(fa), dex = F === C.v3Factory ? 'uniswap' : F === PANCAKE_V3.factory ? 'pancakeswap' : chain === 'base' && AERO.factories.includes(F) ? 'aerodrome' : null;
         if (!dex) { M.pools[id] = { v: 3, none: 'other factory' }; continue; }
-        const p = { v: 3, dex, t0: addr(t0), t1: addr(t1), fee: num(fee), spacing: num(sp), hooks: ZERO };
+        const p = { v: 3, dex, t0: addr(t0), t1: addr(t1), fee: num(fee), spacing: num(sp), hooks: ZERO, ...(dex === 'aerodrome' ? { factory: F } : {}) };
         check.push([id, p]);
       }
-      const g = await multicall(chain, check.map(([, p]) => ({ target: p.dex === 'uniswap' ? C.v3Factory : PANCAKE_V3.factory, data: encodeCall('getPool(address,address,uint24)', [{ t: 'address', v: p.t0 }, { t: 'address', v: p.t1 }, { t: 'uint', v: p.fee }]) })), s.block, { at: s.t });
+      const g = await multicall(chain, check.map(([, p]) => (isAero(p) ? aeroPoolCall(p.factory, p) : { target: p.dex === 'uniswap' ? C.v3Factory : PANCAKE_V3.factory, data: encodeCall('getPool(address,address,uint24)', [{ t: 'address', v: p.t0 }, { t: 'address', v: p.t1 }, { t: 'uint', v: p.fee }]) })), s.block, { at: s.t });
+      const ga = check.filter(([, p]) => isAero(p)), gg = await multicall(chain, ga.map(([id]) => gaugeCall(id)), s.block, { at: s.t }); ga.forEach(([, p], i) => { const a = addr(gg[i]); p.gauge = a && a !== ZERO ? a : null; }); // only a gauge the Voter knows
       check.forEach(([id, p], i) => { if (g[i]) M.pools[id] = addr(g[i]) === id ? p : { v: 3, none: 'not the factory\'s own pool' }; });
       jwrite(f, M); log(`${chain}: ${Object.keys(M.pools).length} pools known`);
     }
@@ -79,11 +85,12 @@ async function meta({ dir, log = console.log }) {
   }
 }
 
-async function pick({ dir, from, to, log = console.log }) {
-  for (const chain of CHAINS) {
-    const M = jread(path.join(dir, `meta-${chain}.json`)), samples = loadSamples(dir, chain);
-    const r = followed(chain, samples, M, { from, to });
-    jwrite(path.join(dir, `follow-${chain}.json`), r);
+// tag: a month's own list: the pools that met the rule from 30 days before it to its end
+async function pick({ dir, from, to, window = [], tag = null, chains = CHAINS, log = console.log }) {
+  for (const chain of chains) {
+    const M = jread(path.join(dir, `meta-${chain}.json`)), samples = loadSamples(dir, chain, ...window);
+    const r = followed(chain, samples, M, { from, to, keepFrom: tag ? from : -Infinity });
+    jwrite(followFile(dir, chain, tag), r);
     log(`${chain}: ${r.pools.length} pools to follow; left out ${JSON.stringify(r.left)}`);
   }
 }
@@ -91,7 +98,7 @@ async function pick({ dir, from, to, log = console.log }) {
 // ---- hourly state -----------------------------------------------------------------------------------------------
 const TS = { target: MULTICALL3, data: selector('getCurrentBlockTimestamp()') };
 const L1FEE = { target: '0x420000000000000000000000000000000000000f', data: encodeCall('getL1FeeUpperBound(uint256)', [{ t: 'uint', v: 700n }]) }; // Base: the L1 part of a transaction of about 700 bytes
-export const stateCalls = (chain, pools) => [TS, ...(chain === 'base' ? [L1FEE] : []), ...pools.flatMap((p) => (p.v === 3
+export const stateCalls = (chain, pools) => [TS, ...(chain === 'base' ? [L1FEE] : []), ...pools.flatMap((p) => (isAero(p) ? aeroCalls(p) : p.v === 3
   ? [{ target: p.id, data: selector('slot0()') }, { target: p.id, data: SEL['liquidity()'] }, ...feeGrowthCalls(p)]
   : [v4Slot0Call(CH[chain].v4StateView, p.id), { target: CH[chain].v4StateView, data: encodeCall('getLiquidity(bytes32)', [{ t: 'bytes32', v: p.id }]) }, ...feeGrowthCalls(p, CH[chain].v4StateView)]))];
 // → { ts, l1, rows: { id: [sqrtPriceX96 hex, tick, L hex, fg0 hex, fg1 hex, protocol setting, lpFee|null] | 0 (no such pool yet) | null (not read) } }
@@ -99,9 +106,10 @@ export function readState(chain, pools, a) {
   const ts = num(a[0]); if (ts == null) return null;
   let k = chain === 'base' ? 2 : 1; const rows = {};
   for (const p of pools) {
-    const n = p.v === 3 ? 4 : 3, q = a.slice(k, k + n); k += n;
+    const n = isAero(p) ? aeroCount(p) : p.v === 3 ? 4 : 3, q = a.slice(k, k + n); k += n;
     if (q.some((x) => x == null)) { rows[p.id] = null; continue; }
     if (p.v === 3 && q[0].ok && q[0].data === '0x') { rows[p.id] = 0; continue; } // no contract there yet
+    if (isAero(p)) { rows[p.id] = readAero(p, q); continue; }
     const s = p.v === 3 ? readV3Slot0(q[0]) : readV4Slot0(q[0]), L = readUint(q[1]), fg = readFeeGrowth(p, q.slice(2));
     if (s === false || s?.sqrtPriceX96 === 0n) { rows[p.id] = 0; continue; }
     if (!s || L == null || !fg) { rows[p.id] = null; continue; }
@@ -112,106 +120,122 @@ export function readState(chain, pools, a) {
 }
 export const stateFiles = (dir, chain, t) => { const d = path.join(dir, 'state', chain, isoH(t).slice(0, 10)); let l = []; try { l = fs.readdirSync(d); } catch { /* none */ } return l.filter((x) => x.startsWith(isoH(t).slice(11) + '-') && x.endsWith('.gz')).map((x) => path.join(d, x)); };
 
-async function stateStep({ dir, clock, from, to, log = console.log }) {
-  await Promise.all(CHAINS.map(async (chain) => {
-    const F = jread(path.join(dir, `follow-${chain}.json`)).pools, ts = [];
+async function stateStep({ dir, clock, from, to, tag = null, chains = CHAINS, tick = null, log = console.log }) {
+  await Promise.all(chains.map(async (chain) => {
+    const F = jread(followFile(dir, chain, tag)).pools, ts = [];
     for (let t = from; t <= to; t += HOUR) ts.push(t);
+    if (tag) ts.reverse(); // newest first
     let done = 0, bad = 0, skipped = 0; const t0 = Date.now();
     await mapLimit(ts, 3, async (t) => {
       const files = stateFiles(dir, chain, t), have = new Set();
       for (const f of files) for (const [id, r] of Object.entries(readGz(f).rows)) if (r !== null) have.add(id);
       const want = F.filter((p) => !have.has(p.id));
-      if (!want.length) { skipped++; return; }
+      if (!want.length) { skipped++; tick?.((done + skipped) / ts.length); return; }
       const block = clock(chain, t), a = await multicall(chain, stateCalls(chain, want), block, { at: t }), s = readState(chain, want, a);
       if (!s || Math.abs(s.ts - t) > 300) { bad++; return; }
       writeGz(path.join(dir, 'state', chain, isoH(t).slice(0, 10), `${isoH(t).slice(11)}-${files.length}.json.gz`), { t, block, ...s });
+      tick?.((done + 1 + skipped) / ts.length);
       if (++done % 100 === 0) log(`${chain}: ${done} hours read (${(done / ((Date.now() - t0) / 1000)).toFixed(2)}/s), ${ts.length - done - skipped} to go, ${bad} not read`);
     });
     log(`${chain}: state done: ${done} read, ${skipped} held before, ${bad} not read, ${F.length} pools`);
   }));
 }
 
-// ---- daily: holdings, supply, ages --------------------------------------------------------------------------------
-export const AGE_GRID = Object.freeze([1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 365]); // days before the start
-async function daily({ dir, clock, from, to, log = console.log }) {
-  for (const chain of CHAINS) {
-    const F = jread(path.join(dir, `follow-${chain}.json`)).pools, f = path.join(dir, `daily-${chain}.json`), D = jread(f, { days: {}, age: {} });
-    const toks = [...new Set(F.flatMap((p) => [p.t0, p.t1]))].filter((t) => t !== ZERO);
+// ---- daily: holdings, supply; and births ----------------------------------------------------------------------------
+const dayFile = (dir, kind, chain, t) => path.join(dir, kind, chain, isoH(t).slice(0, 10) + '.json.gz');
+async function daily({ dir, clock, from, to, tag = null, chains = CHAINS, log = console.log }) {
+  for (const chain of chains) {
+    const F = jread(followFile(dir, chain, tag)).pools, toks = [...new Set(F.flatMap((p) => [p.t0, p.t1]))].filter((t) => t !== ZERO);
     const v3 = F.filter((p) => p.v === 3), bal = (t, a) => ({ target: t, data: encodeCall('balanceOf(address)', [{ t: 'address', v: a }]) });
     const days = []; for (let t = from; t <= to; t += DAY) days.push(t);
     await mapLimit(days, 2, async (t) => {
-      const have = D.days[t] || { bal: {}, sup: {} };
+      const f = dayFile(dir, 'daily', chain, t); let have = { bal: {}, sup: {} }; try { have = readGz(f); } catch { /* none yet */ }
       const wp = v3.filter((p) => !have.bal[p.id]), wt = toks.filter((x) => have.sup[x] == null);
       if (!wp.length && !wt.length) return;
-      const a = await multicall(chain, [...wp.flatMap((p) => [bal(p.t0, p.id), bal(p.t1, p.id)]), ...wt.map((x) => ({ target: x, data: SEL['totalSupply()'] }))], clock(chain, t), { at: t });
-      wp.forEach((p, i) => { const b = [readUint(a[2 * i]), readUint(a[2 * i + 1])]; if (b.every((x) => x != null)) have.bal[p.id] = b.map(Number); });
-      wt.forEach((x, i) => { const s = readUint(a[2 * wp.length + i]); if (s != null) have.sup[x] = Number(s); });
-      D.days[t] = have; jwrite(f, D);
+      const a = await multicall(chain, [...wp.flatMap((p) => [bal(p.t0, p.id), bal(p.t1, p.id)]), ...wt.map((x) => ({ target: x, data: SEL['totalSupply()'] }))], clock(chain, t), { at: t }); let n = 0;
+      wp.forEach((p, i) => { const b = [readUint(a[2 * i]), readUint(a[2 * i + 1])]; if (b.every((x) => x != null)) { have.bal[p.id] = b.map(Number); n++; } });
+      wt.forEach((x, i) => { const s = readUint(a[2 * wp.length + i]); if (s != null) { have.sup[x] = Number(s); n++; } });
+      if (n) writeGz(f, have);
     });
-    // ages: the first grid day a pool or coin already existed on (the coin answers totalSupply, the pool has a price)
-    for (const g of AGE_GRID) {
-      if (D.age[g]) continue;
-      const t = from - g * DAY, block = chain === 'base' ? clock(chain, t) : await ethBlock(dir, t);
-      const a = await multicall(chain, [...toks.map((x) => ({ target: x, data: SEL['totalSupply()'] })), ...F.map((p) => (p.v === 3 ? { target: p.id, data: selector('slot0()') } : v4Slot0Call(CH[chain].v4StateView, p.id)))], block, { at: t });
-      if (a.some((x) => x == null)) { log(`${chain}: age ${g}: not all read`); continue; }
-      const up = {}; toks.forEach((x, i) => { if (readUint(a[i]) > 0n) up[x] = 1; });
-      F.forEach((p, i) => { const s = p.v === 3 ? readV3Slot0(a[toks.length + i]) : readV4Slot0(a[toks.length + i]); if (s && s.sqrtPriceX96 > 0n) up[p.id] = 1; });
-      D.age[g] = up; jwrite(f, D);
-    }
-    log(`${chain}: daily done: ${Object.keys(D.days).length} days, ${toks.length} coins, ages ${Object.keys(D.age).length} of ${AGE_GRID.length}`);
+    log(`${chain}: daily: ${days.length} days, ${toks.length} coins`);
   }
 }
-async function ethBlock(dir, t) { // a day well before the pilot: a rough block is enough for an age
-  const m = jread(path.join(dir, 'eth-midnights.json')), ks = Object.keys(m).map(Number).sort((a, b) => a - b), k = ks[0], k2 = ks.at(-1);
+// How old a pool or coin was: the oldest of these days before the month's start on which it already existed (a coin answers
+// totalSupply, a pool has a price). An age read this way is never too high. births-<chain>.json: id → that day (s), or 0.
+export const AGE_GRID = Object.freeze([1, 3, 7, 14, 30, 45, 60, 90, 120, 150, 180, 240, 300, 365]);
+async function births({ dir, clock, from, tag = null, chains = CHAINS, log = console.log }) {
+  for (const chain of chains) {
+    const F = jread(followFile(dir, chain, tag)).pools, f = path.join(dir, `births-${chain}.json`), B = jread(f, { done: {}, at: {} }), k = tag || 'pilot';
+    if (B.done[k] === F.length) continue;
+    const toks = [...new Set(F.flatMap((p) => [p.t0, p.t1]))].filter((t) => t !== ZERO); let miss = 0;
+    for (const g of AGE_GRID) {
+      const t = from - g * DAY, block = chain === 'base' ? clock(chain, t) : await ethBlock(dir, t);
+      const a = await multicall(chain, [...toks.map((x) => ({ target: x, data: SEL['totalSupply()'] })), ...F.map((p) => (p.v === 3 ? { target: p.id, data: selector('slot0()') } : v4Slot0Call(CH[chain].v4StateView, p.id)))], block, { at: t });
+      miss += a.filter((x) => x == null).length;
+      const up = (id) => { B.at[id] = Math.min(B.at[id] || Infinity, t); };
+      toks.forEach((x, i) => { if (readUint(a[i]) > 0n) up(x); });
+      F.forEach((p, i) => { const s = a[toks.length + i], w = s?.ok ? decodeWords(s.data) : null; if (w?.length && w[0] > 0n) up(p.id); });
+    }
+    if (!miss) B.done[k] = F.length;
+    jwrite(f, B); log(`${chain}: births: ${Object.keys(B.at).length} known, ${miss} reads missing`);
+  }
+}
+async function ethBlock(dir, t) { // a day well before the data: a rough block is enough for an age
+  const m = jread(path.join(dir, 'eth-midnights.json')); if (m[t]) return m[t];
+  const ks = Object.keys(m).map(Number).sort((a, b) => a - b), k = ks[0], k2 = ks.at(-1);
   return Math.round(m[k] - (k - t) / ((k2 - k) / (m[k2] - m[k])));
 }
 
-async function gas({ dir, clock, from, to, log = console.log }) {
-  for (const chain of CHAINS) {
-    const f = path.join(dir, `gas-${chain}.json`), G = jread(f, {}), ts = [];
-    for (let t = from; t <= to; t += HOUR) if (!G[t]) ts.push(t);
-    let n = 0;
-    await mapLimit(ts, 3, async (t) => {
-      const r = await rpc(NODE[chain], 'eth_feeHistory', [hx(5), hx(clock(chain, t)), [50]], { at: t });
-      if (!r?.baseFeePerGas) return;
-      const tips = (r.reward || []).map((x) => parseInt(x[0], 16)).sort((a, b) => a - b), base = r.baseFeePerGas.slice(0, 5).map((x) => parseInt(x, 16)).sort((a, b) => a - b);
-      G[t] = [base[2], tips[Math.floor(tips.length / 2)]];
-      if (++n % 200 === 0) jwrite(f, G);
+async function gas({ dir, clock, from, to, chains = CHAINS, log = console.log }) {
+  for (const chain of chains) {
+    const days = []; for (let t = Math.floor(from / DAY) * DAY; t <= to; t += DAY) days.push(t); let n = 0, miss = 0;
+    await mapLimit(days, 3, async (d) => {
+      const f = dayFile(dir, 'gas', chain, d); let G = {}; try { G = readGz(f); } catch { /* none yet */ } let k = 0;
+      for (let t = d; t < d + DAY && t <= to; t += HOUR) {
+        if (G[t]) continue;
+        const r = await rpc(NODE[chain], 'eth_feeHistory', [hx(5), hx(clock(chain, t)), [50]], { at: t });
+        if (!r?.baseFeePerGas) { miss++; continue; }
+        const tips = (r.reward || []).map((x) => parseInt(x[0], 16)).sort((a, b) => a - b), base = r.baseFeePerGas.slice(0, 5).map((x) => parseInt(x, 16)).sort((a, b) => a - b);
+        G[t] = [base[2], tips[Math.floor(tips.length / 2)]]; k++;
+      }
+      if (k) { writeGz(f, G); n += k; }
     });
-    jwrite(f, G); log(`${chain}: gas for ${Object.keys(G).length} hours, ${ts.length - n} not read`);
+    log(`${chain}: gas: ${n} hours read, ${miss} not read`);
   }
 }
 
 // ---- the market's hourly prices (DefiLlama): 500 points a call --------------------------------------------------
-async function llama({ dir, from, to, log = console.log }) {
-  for (const chain of CHAINS) {
-    const F = jread(path.join(dir, `follow-${chain}.json`)).pools;
-    const toks = [...new Set(F.flatMap((p) => [p.t0, p.t1]))].filter((t) => t !== ZERO);
+async function llama({ dir, from, to, tag = null, chains = CHAINS, log = console.log }) {
+  for (const chain of chains) {
+    const F = jread(followFile(dir, chain, tag)).pools, extra = chain === 'base' ? FARM_COINS : [];
+    const toks = [...new Set([...F.flatMap((p) => [p.t0, p.t1]), ...extra])].filter((t) => t !== ZERO);
     let none = 0, n = 0;
     await mapLimit(toks, 2, async (t) => {
-      const f = path.join(dir, 'llama', chain, `${t}.json.gz`);
-      if (fs.existsSync(f)) return;
-      const pts = {};
+      const f = path.join(dir, 'llama', chain, `${t}.json.gz`); let o = { t, spans: [], pts: [] };
+      if (fs.existsSync(f)) { o = readGz(f); o.spans ||= [[PILOT.from - WARMUP_DAYS * DAY, PILOT.to]]; }
+      if (o.spans.some(([a, b]) => a <= from && b >= to)) return;
+      const pts = Object.fromEntries(o.pts); let got = 0;
       for (let s = from; s <= to; s += 480 * HOUR) {
         const span = Math.min(480, Math.floor((to - s) / HOUR) + 1);
         assertOpen(s + (span - 1) * HOUR);
         const j = await ask(`https://coins.llama.fi/chart/${chain}:${t}?start=${s}&span=${span}&period=1h&searchWidth=1800`);
-        if (!j?.coins) { if (j === null) return; continue; }
-        for (const p of Object.values(j.coins)[0]?.prices || []) if (p.price > 0 && p.timestamp <= to) pts[p.timestamp] = p.price;
+        if (!j?.coins) return; // not read: asked again next time
+        for (const p of Object.values(j.coins)[0]?.prices || []) if (p.price > 0 && p.timestamp <= to) { pts[p.timestamp] = p.price; got++; }
       }
-      if (!Object.keys(pts).length) none++;
-      writeGz(f, { t, pts: Object.entries(pts).map(([a, b]) => [Number(a), b]).sort((a, b) => a[0] - b[0]) });
+      if (!got) none++;
+      writeGz(f, { t, spans: [...o.spans, [from, to]], pts: Object.entries(pts).map(([a, b]) => [Number(a), b]).sort((a, b) => a[0] - b[0]) });
       if (++n % 100 === 0) log(`${chain}: market prices of ${n} coins read`);
     });
-    log(`${chain}: ${toks.length} coins, ${none} of those read now have no market price`);
+    log(`${chain}: ${toks.length} coins, ${n} read now, ${none} of those without a market price`);
   }
 }
 
 // ---- the zones around the price (ladder.mjs): needs the hourly states first
 async function ladder(ctx) {
   const { loadData } = await import('./dataset.mjs'), { ladderStep } = await import('./ladder.mjs');
-  for (const chain of CHAINS) await ladderStep({ ...ctx, D: loadData(ctx.dir, chain, ctx, { ladder: false }) });
+  for (const chain of ctx.chains || CHAINS) await ladderStep({ ...ctx, D: loadData(ctx.dir, chain, { from: ctx.lead ?? ctx.from, to: ctx.to, tag: ctx.tag }, { ladder: false }) });
 }
 
-const STEPS = { ladder, meta, pick, state: stateStep, daily, gas, llama };
+const farm = async (ctx) => (await import('./farm.mjs')).farmStep(ctx);
+export const STEPS = { farm, ladder, meta, pick, state: stateStep, daily, births, gas, llama };
 export async function run(step, ctx) { if (!STEPS[step]) throw new Error('no such step: ' + step); await STEPS[step](ctx); }

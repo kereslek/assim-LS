@@ -20,6 +20,9 @@ export class View {
   // or the full range (w 3), and the hours it rests on. Without zones (tests) the global counter stands in.
   fees(w, p, h) { if (!this.#check(h)) return 0; const D = this.#D, k = p * D.T + h; return D.cumIn ? D.cumIn[w][k] : D.cumFee[k]; }
   feeHours(p, h) { if (!this.#check(h)) return 0; const D = this.#D, k = p * D.T + h; return D.cumZn ? D.cumZn[k] : D.cumN[k]; }
+  // a farm as it stood at hour h: coins a second to the whole pool, its staked liquidity at the price, the coin's price; null: none
+  farm(p, h) { if (!this.#check(h)) return null; const D = this.#D, k = p * D.T + h; return D.farm && D.farm.coin[p] >= 0 && D.farm.rate[k] > 0 ? { rate: D.farm.rate[k], staked: D.farm.staked[k], usd: D.usd[D.farm.coin[p] * D.T + h] } : null; }
+  fee(p, h) { const D = this.#D; return this.#check(h) && D.pools[p].dyn && D.dynFee[p * D.T + h] > 0 ? D.dynFee[p * D.T + h] : D.pools[p].fee; } // the pool's fee then (Slipstream's moves)
   usd(c, h) { return this.#check(h) ? this.#D.usd[c * this.#D.T + h] : NaN; }
   usdSrc(c, h) { return this.#check(h) ? this.#D.src[c * this.#D.T + h] : 0; }
   fdv(c, h) { return this.#check(h) ? this.#D.fdv[c * this.#D.T + h] : NaN; }

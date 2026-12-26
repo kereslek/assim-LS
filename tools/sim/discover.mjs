@@ -29,19 +29,20 @@ export function foldSample(logs) {
   return Object.fromEntries(m);
 }
 
-export async function discover({ dir, clock, from, to, chains = ['ethereum', 'base'], log = console.log }) {
+export async function discover({ dir, clock, from, to, chains = ['ethereum', 'base'], newestFirst = false, log = console.log, onSample = null }) {
   for (const chain of chains) {
     const ts = [];
     for (let t = from; t < to; t += SAMPLE.everyH[chain] * HOUR) ts.push(t);
+    if (newestFirst) ts.reverse();
     let done = 0, miss = 0, cached = 0;
     await mapLimit(ts, 3, async (t) => {
       const f = path.join(dir, 'discover', chain, `${t}.json.gz`);
-      if (fs.existsSync(f)) { cached++; return; }
+      if (fs.existsSync(f)) { cached++; onSample?.(chain, t, true); return; }
       const b = clock(chain, t);
       // the 100 blocks that end at t: seen at t means traded before t
       const logs = await rpc(LOGNODE[chain], 'eth_getLogs', [{ topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, SWAP_TOPICS.v4]], fromBlock: hx(b - SAMPLE.blocks + 1), toBlock: hx(b) }], { at: t });
       if (!Array.isArray(logs)) { miss++; return; }
-      writeGz(f, { t, block: b, logs: logs.length, pools: foldSample(logs) });
+      writeGz(f, { t, block: b, logs: logs.length, pools: foldSample(logs) }); onSample?.(chain, t, false);
       if (++done % 20 === 0) log(`${chain}: ${done} samples read, ${ts.length - done - cached} to go`);
     });
     log(`${chain}: ${ts.length} samples, ${cached} held before, ${done} read, ${miss} not read`);

@@ -38,15 +38,19 @@ export function rungs(ticks, tick, r, at = LADDER.at) {
 const dayDir = (dir, chain, t) => path.join(dir, 'ladder', chain, isoH(t).slice(0, 10));
 
 // D: the dataset as built from the hourly states alone. Every day: the rungs from that midnight's tick maps, then hourly reads.
-export async function ladderStep({ dir, clock, D, log = console.log }) {
-  const { chain, T, hours } = D; let n = 0, bad = 0; const t0 = Date.now();
-  const days = []; for (let h = 0; h + 1 < T; h += 24) days.push(h);
+// Kept per day in parts: each month's list adds only the pools an earlier part does not have (plan-<part>, HH-<part>).
+const planParts = (d) => { try { return fs.readdirSync(d).filter((x) => x.startsWith('plan')).map((x) => x.slice(4, -8)); } catch { return []; } }; // '' or '-2026-07'
+export async function ladderStep({ dir, clock, D, from = -Infinity, tag = null, tick = null, log = console.log }) {
+  const { chain, T, hours } = D, part = tag ? '-' + tag : ''; let n = 0, bad = 0, seenDays = 0; const t0 = Date.now();
+  const days = []; for (let h = 0; h + 1 < T; h += 24) if (hours[h] >= from) days.push(h);
+  if (tag) days.reverse();
   await mapLimit(days, 6, async (h0) => {
-    const d = dayDir(dir, chain, hours[h0]), pf = path.join(d, 'plan.json.gz'); let plan = null;
+    const d = dayDir(dir, chain, hours[h0]), pf = path.join(d, `plan${part}.json.gz`); let plan = null;
     if (fs.existsSync(pf)) plan = readGz(pf);
     else {
       const shown = (p) => { for (let h = 0; h <= Math.min(T - 1, h0 + 24); h++) if (D.seen[p.i * T + h]) return true; return false; }; // from the day it is first visible on, for good: a wallet may still hold it when it has gone quiet
-      const ps = D.pools.filter((p) => D.ok[p.i * T + h0] && p.c0 !== p.c1 && shown(p));
+      const held = new Set(planParts(d).flatMap((x) => Object.keys(readGz(path.join(d, `plan${x}.json.gz`)))));
+      const ps = D.pools.filter((p) => !held.has(p.id) && D.ok[p.i * T + h0] && p.c0 !== p.c1 && shown(p));
       const q = ps.map((p) => { const r = rangeAt(D, p.i, h0), t = D.tick[p.i * T + h0], half = (LADDER.at.at(-1) * 1.25 * r) / LN; let a = wordOf(t - half, p.spacing), b = wordOf(t + half, p.spacing); const c = wordOf(t, p.spacing); while (b - a + 1 > LADDER.maxWords) { if (c - a > b - c) a++; else b--; } return { p, r, t, a, b }; });
       const calls = q.flatMap((x) => Array.from({ length: x.b - x.a + 1 }, (_, i) => bitmapCall(chain, x.p, x.a + i)));
       const ans = await multicall(chain, calls, clock(chain, hours[h0]), { at: hours[h0] }); let k = 0; plan = {};
@@ -55,12 +59,13 @@ export async function ladderStep({ dir, clock, D, log = console.log }) {
     }
     const by = D.pools.filter((p) => plan[p.id]?.z.length);
     for (let h = h0; h <= Math.min(T - 1, h0 + 24); h++) {
-      const f = path.join(d, `${String(h - h0).padStart(2, '0')}.json.gz`); if (fs.existsSync(f)) continue;
+      if (!by.length) break; const f = path.join(d, `${String(h - h0).padStart(2, '0')}${part}.json.gz`); if (fs.existsSync(f)) continue;
       const a = await multicall(chain, by.flatMap((p) => plan[p.id].z.map((t) => tickCall(chain, p, t))), clock(chain, hours[h]), { at: hours[h] }); let k = 0; const o = {};
       if (a.filter((x) => x == null).length > 0.02 * a.length) { bad++; continue; }
-      for (const p of by) o[p.id] = plan[p.id].z.map(() => { const w = words(a[k++]); return w && w[0] > 0n ? [w[2].toString(16), w[3].toString(16)] : null; }); // null: not read, or no range ends there any more
+      for (const p of by) o[p.id] = plan[p.id].z.map(() => { const w = words(a[k++]), o = p.dex === 'aerodrome' ? 3 : 2; return w && w[0] > 0n ? [w[o].toString(16), w[o + 1].toString(16)] : null; }); // null: not read, or no range ends there any more
       writeGz(f, o); if (++n % 100 === 0) log(`${chain}: ladder ${n} hours read (${(n / ((Date.now() - t0) / 1000)).toFixed(2)}/s), ${bad} not read`);
     }
+    tick?.(++seenDays / days.length);
   });
   log(`${chain}: ladder done, ${n} hours read, ${bad} not read`);
 }
@@ -68,7 +73,10 @@ export async function ladderStep({ dir, clock, D, log = console.log }) {
 // From disk: per pool and hour h (≥ 1) the zones of the hour that ended at h: { z: rungs, a, b: the outside counters then and now }.
 export function loadLadder(dir, D) {
   const { T, hours, chain } = D, plans = [], reads = new Map();
-  for (let h0 = 0; h0 + 1 < T; h0 += 24) { const d = dayDir(dir, chain, hours[h0]), f = path.join(d, 'plan.json.gz'); plans.push(fs.existsSync(f) ? readGz(f) : {}); for (let j = 0; j <= 24 && h0 + j < T; j++) { const g = path.join(d, `${String(j).padStart(2, '0')}.json.gz`); if (fs.existsSync(g)) reads.set(`${h0 / 24}:${j}`, readGz(g)); } }
+  for (let h0 = 0; h0 + 1 < T; h0 += 24) {
+    const d = dayDir(dir, chain, hours[h0]), P = {}, parts = planParts(d); for (const x of parts) Object.assign(P, readGz(path.join(d, `plan${x}.json.gz`))); plans.push(P);
+    for (let j = 0; j <= 24 && h0 + j < T; j++) { const o = {}; let any = false; for (const x of parts) { const g = path.join(d, `${String(j).padStart(2, '0')}${x}.json.gz`); if (fs.existsSync(g)) { Object.assign(o, readGz(g)); any = true; } } if (any) reads.set(`${h0 / 24}:${j}`, o); }
+  }
   return { plans, reads };
 }
 // Growth below a tick from its outside counter, the global counter and the price's tick (v3-core Tick).

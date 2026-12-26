@@ -15,7 +15,8 @@ import { followed } from './samples.mjs';
 import { makeGrid, FACTORS, imbalance, PILOT10, toPolicy } from './grid.mjs';
 import { draws, range, realityCheck, daily, maxDrawdown, mean } from './stats.mjs';
 import { inside } from './validate.mjs';
-import { fakeRaw, fakeData, COIN } from './fake.mjs';
+import { fakeRaw, fakeData, COIN, CAKE } from './fake.mjs';
+import { paidBetween, rewardGain, gaugeAt } from './farm.mjs';
 import { USDC, WETH } from './coins.mjs';
 
 const T = 24 * 20, H0 = 24 * 8, H1 = T - 1;
@@ -161,6 +162,34 @@ test('zones: fees of a spike far from the price are not given to a range near it
   const y = zones(ts, a, b.map((x, i) => (i === 3 ? null : x)), r0, r1); assert.equal(y.z.length, 5); assert.ok(Math.abs(y.g0.reduce((s, x) => s + x, 0) - all) < 1e-9);
   const n = zones(ts, a, b.map((x, i) => (i === 2 ? [((g + 9n * U) & M).toString(16), '0'] : x)), r0, r1); assert.ok(n.g0.every((x) => x >= 0 && x <= all));
   assert.deepEqual(rungs([-500, -90, -10, 5, 40, 700], 0, 0.01, [0.1, 1]), [-90, -10, 5, 40]);
+});
+
+test('CAKE farms: paid by time in range and by the staked liquidity, at the rate of the moment, nothing after a period ends', () => {
+  const farm = { change: H0 + 80, end: H0 + 160, again: H0 + 200 }, { D: d } = fakeData({ T, farm }), F = d.farm, P = d.pools[1].i, at = (h) => P * T + h;
+  assert.equal(F.coin[P], d.pools[3].c0); assert.ok(Math.abs(F.paid[at(H0 + 10)] - 108) < 1e-4 && Math.abs(F.paid[at(farm.change + 5)] - 36) < 1e-4); assert.equal(F.paid[at(farm.end + 5)], 0); assert.equal(F.rate[at(farm.end + 5)], 0);
+  const half = { ts: 3600, start: 0, end: 5400, all: 10, cps: 1, p: { a: [10] } }; // a period that ran out half way and the next one 15 minutes later
+  assert.equal(paidBetween({ ...half, ts: 0 }, half, 'a'), 3600); assert.equal(paidBetween(half, { ...half, ts: 7200 }, 'a'), 1800); assert.equal(paidBetween(half, { ts: 7200, start: 6300, end: 9999, all: 10, cps: 3, p: { a: [5] } }, 'a'), 1800 + 900 * 1.5);
+  const h = H0 + 20, t = d.tick[at(h)], full = { lo: t - 20000, hi: t + 20000 }, a = rewardGain(d, P, h, { ...full, L: 1 }), st = F.paid[at(h)] / F.per[at(h)];
+  assert.ok(st > 0.09e18 && st < 0.51e18, 'the staked part, not the pool\'s 1e18'); assert.ok(Math.abs(a / F.per[at(h)] - 1) < 1e-6); assert.ok(Math.abs(rewardGain(d, P, h, { ...full, L: st }) / F.paid[at(h)] - 0.5) < 1e-9); assert.equal(rewardGain(d, P, h, { lo: t + 9000, hi: t + 9500, L: 1 }), 0); assert.equal(rewardGain(d, 0, h, { ...full, L: 1 }), 0);
+  const o = { farm: 'sell', trigger: 'exit+12h', better: null, exitDecay: null, exitDrain: null, exitDev: null, k: 0.3, pick: (v, f) => f.i === P, maxShare: 1 }, go = (x = {}, faults = {}) => run(d, { faults }, { ...o, ...x });
+  const w = go(), k = go({ farm: 'hold' }), n = go({ farm: 'none' }); for (const x of [w, k, n, go({ trigger: 'none', k: 0.15 }), go({ k: 3 })]) assert.deepEqual(auditWallet(d, x), []);
+  assert.ok(w.led.reward > 0 && w.led.rewardSale > 0 && w.sold.get(F.coin[P]) > 0 && w.closed.length > 0); assert.ok(k.led.rewardSale === 0 && k.rew.get(F.coin[P]) > 0 && k.led.rewardPrice !== 0); assert.equal(n.led.reward, 0); assert.ok(w.led.gas > n.led.gas);
+  // planted: paid out of range; the whole pool's liquidity for the staked part; the rate as a constant; paid after the end
+  for (const [f, say] of [['rewardOutOfRange', /more reward/], ['wholePool', /less reward/], ['constantRate', /more reward/], ['pastEnd', /more reward/]]) assert.ok(auditWallet(d, go(f === 'rewardOutOfRange' ? { trigger: 'none', k: 0.15 } : { k: 3 }, { [f]: true })).some((x) => say.test(x)), f);
+  assert.equal(new View(d, h).farm(P, h - 1).rate.toFixed(6), '0.030000'); assert.throws(() => new View(d, h).farm(P, h), LookAhead); assert.ok(d.coins.some((c) => c.addr === CAKE));
+});
+
+test('Aerodrome gauges: the week\'s coins until they run out; staked, the swap fees are gone', () => {
+  const hx = (x) => BigInt(x).toString(16), g = [hx(1000n), hx(0n), hx(2n * 10n ** 18n), 100, hx(50n * 10n ** 18n), 7200]; // 2 a second, 50 left, counter last moved at 100
+  assert.deepEqual([gaugeAt(g, 110).add, gaugeAt(g, 110).left], [0.02, 30]); assert.deepEqual([gaugeAt(g, 500).add, gaugeAt(g, 500).left], [0.05, 0]); // runs dry after 25 seconds
+  const raw = fakeRaw({ T }), p = raw.follow[1], end = raw.hours[H0 + 100], tok = '0x940181a94a35a4569e4529a3cdfb74e38fd98631'; Object.assign(p, { dex: 'aerodrome', gauge: '0x1' });
+  raw.follow.push({ id: '0x' + 'f6'.repeat(20), v: 3, dex: 'uniswap', t0: tok, t1: WETH.ethereum, fee: 3000, spacing: 60, hooks: '0x0000000000000000000000000000000000000000', met: raw.follow[0].met }); raw.tokens[tok] = { sym: 'AERO', d: 18 };
+  let c = 0; for (let h = 0; h < T; h++) { const r = raw.states[h], on = h && h <= H0 + 100, st = 4e17; if (on) c += (0.01 * 3600) / st; r[p.id] = [...r[p.id].slice(0, 5), 100000, h < H0 + 50 ? 3000 : 5000, [hx(BigInt(st)), BigInt(Math.round(c * 1e18 * 2 ** 60)) * 2n ** 68n + 0n ? (BigInt(Math.round(c * 1e18 * 2 ** 40)) * 2n ** 88n).toString(16) : '0', hx(10n ** 16n), raw.hours[h], hx(BigInt(Math.max(0, H0 + 100 - h)) * 36n * 10n ** 18n), end]]; r[raw.follow.at(-1).id] = r[raw.follow[2].id]; }
+  const d = build(raw), P = 1, F = d.farm; assert.equal(d.coins[F.coin[P]].addr, tok); assert.ok(Math.abs(F.paid[P * T + H0] - 36) < 1e-3 && Math.abs(F.per[P * T + H0] * 4e17 - 36) < 1e-3); assert.equal(F.paid[P * T + H0 + 120], 0); assert.equal(F.rate[P * T + H0 + 120], 0);
+  assert.ok(Math.abs(new View(d, T).fee(P, H0) - 0.003) < 1e-9 && Math.abs(new View(d, T).fee(P, H0 + 60) - 0.005) < 1e-9);
+  const o = { farm: 'sell', trigger: 'exit', better: null, exitDecay: null, exitDrain: null, exitDev: null, k: 2, pick: (v, f) => f.i === P, maxShare: 1 }, go = (x, faults = {}) => run(d, { faults, h1: H0 + 90 }, { ...o, ...x });
+  const w = go({}), n = go({ farm: 'none' }); assert.deepEqual([...auditWallet(d, w), ...auditWallet(d, n)], []); assert.ok(w.led.reward > 0 && w.led.fees === 0); assert.ok(n.led.reward === 0 && n.led.fees > 0);
+  assert.ok(auditWallet(d, go({}, { bothPaid: true })).some((x) => /staked on Aerodrome/.test(x))); // planted: fees and AERO both
 });
 
 test('the grid: 100 wallets, every value about equally often, pairs evenly mixed', () => {

@@ -28,7 +28,7 @@ export function unitUsd(p, sp, r, u0, u1) {
 }
 
 export class Features {
-  constructor() { this.memo = new Map(); this.at = -1; }
+  constructor({ farm = false } = {}) { this.farm = farm; this.memo = new Map(); this.at = -1; }
   // null: not visible, not read, or not enough history; never a guess
   get(view, i) {
     const q = view.last; if (q !== this.at) { this.memo.clear(); this.at = q; }
@@ -53,24 +53,28 @@ export class Features {
     });
     if (w[1].f24 == null) return null;
     const dev = Math.log((sp * sp * 10 ** (p.d0 - p.d1) * u1) / u0);
-    return { i, p, q, sigma, sp, L, Lmed: median(Ls), u0, u1, dev, tvl: view.pool('tvl', i, q), age: view.poolAge(i, q), cls: classOf(view, p, q), w, r: suggestRange(sigma, HOLD[view.chain]) };
+    return { i, p, q, sigma, sp, L, Lmed: median(Ls), u0, u1, dev, tvl: view.pool('tvl', i, q), age: view.poolAge(i, q), cls: classOf(view, p, q), w, farm: this.farm ? view.farm(i, q) : null, fee: view.fee(i, q), r: suggestRange(sigma, HOLD[view.chain]) };
   }
 }
 export const gasUsdOf = (view, p, units = null) => { const q = view.last, w = view.gasWei(q), k = p.dex === 'pancakeswap' ? 'pcs' : p.v, u = units ?? GAS.close[k] + GAS.swap + GAS.mint[k]; return ((u * w + (view.chain === 'base' ? 3 * (view.l1Wei(q) || 0) : 0)) / 1e18) * view.usd(view.eth, q); };
 
 // The dollars a day `usd` would have made at ±r on a day the pool paid `day` dollars per unit of liquidity: the own
 // liquidity dilutes it; the costs are the scanner's (LVR, re-centres and their swaps and gas).
+// With a farm (a wallet that stakes) the farm coins of a day, at the rate and staked liquidity of now, are income too; staked
+// on Aerodrome they are all the income there is.
+export const rewardDay = (f, own) => (f.farm?.usd > 0 ? (f.farm.rate * 86400 * f.farm.usd * own) / (own + f.farm.staked) : 0);
+export const noFees = (f) => !!f.farm && f.p.dex === 'aerodrome';
 export function perDay(view, f, r, usd, day) {
   const v = unitUsd(f.p, f.sp, r, f.u0, f.u1), own = usd / v, L = Math.min(f.L, f.Lmed);
-  const fees = day * own * (L / (L + own));
+  const fees = (noFees(f) ? 0 : day * own * (L / (L + own))) + rewardDay(f, own);
   if (r == null) return { fees, net: fees - ((365 * f.sigma ** 2) / 8 / 365) * usd, own: own / (own + L), band: L * v };
-  const n = netApr({ feeApr: (365 * fees) / usd, sigma: f.sigma, r, swapCost: swapCostPerRerange(f.p.fee), gasUsd: gasUsdOf(view, f.p), ticket: usd });
+  const n = netApr({ feeApr: (365 * fees) / usd, sigma: f.sigma, r, swapCost: swapCostPerRerange(f.fee), gasUsd: gasUsdOf(view, f.p), ticket: usd });
   return { fees, net: n ? (n.net * usd) / 365 : null, own: own / (own + L), band: L * v };
 }
 
 // What it costs to get `usd` into a pool's range or out of it again, as a wallet can guess it: half of it swapped through
 // the pool at its fee and at the liquidity it shows.
-export const wayIn = (f, usd) => { const x = usd / 2, i = ((x / f.u1) * 10 ** f.p.d1) / (f.sp * Math.min(f.L, f.Lmed)); return x * (f.p.fee + i); };
+export const wayIn = (f, usd) => { const x = usd / 2, i = ((x / f.u1) * 10 ** f.p.d1) / (f.sp * Math.min(f.L, f.Lmed)); return x * (f.fee + i); };
 
 // f: the pool's features, W: its fees at the wallet's width (f.w[…]), r: the range, usd: the size
 export const SCORES = Object.freeze({
@@ -78,7 +82,7 @@ export const SCORES = Object.freeze({
   gem(view, f, W, r, usd) {
     const d = W.days.slice(0, 7).map((x) => (perDay(view, f, r, usd, x).net * 1000) / usd); if (d.length < 3) return null;
     const w = perDay(view, f, r, usd, W.f7 ?? W.f24), y = w.net <= 0 ? 0 : 45 * clamp(median(d) / ((0.5 * 1000) / 365));
-    const thin = W.f24 / unitUsd(f.p, f.sp, r, f.u0, f.u1);
+    const thin = ((noFees(f) ? 0 : W.f24) + (f.farm?.staked > 0 ? rewardDay(f, 1) : 0)) / unitUsd(f.p, f.sp, r, f.u0, f.u1);
     return ((y + 25 * clamp(thin / 0.005)) / 70) * 100;
   },
   fees: (view, f, W, r, usd) => (W.f7 == null ? null : (perDay(view, f, r, usd, W.f7).fees * 1000) / usd), // realised fees per $1,000 a day, 7 days

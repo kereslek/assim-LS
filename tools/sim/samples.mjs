@@ -37,7 +37,7 @@ export function sampleUsd(chain, p, r, eth, tokens) {
 
 // Each pool's visible life: at every sample, was the rule met over the 7 days up to it? → per pool the list of sample
 // times at which it was (in order), plus why pools were left out for good.
-export function followed(chain, samples, M, { from, to, rule = RULE } = {}) {
+export function followed(chain, samples, M, { from, to, keepFrom = -Infinity, rule = RULE } = {}) {
   const left = {}, add = (k) => { left[k] = (left[k] || 0) + 1; };
   const eth = usdHints(chain, samples, M), per = new Map();
   const expect = (rule.days * 24) / SAMPLE.everyH[chain], cover = (SAMPLE.blocks * BLOCK_S[chain]) / (SAMPLE.everyH[chain] * 3600); // the share of time the samples watch
@@ -60,7 +60,7 @@ export function followed(chain, samples, M, { from, to, rule = RULE } = {}) {
       const span = Math.min(rule.days, (samples[i].t - samples[0].t) / DAY + SAMPLE.everyH[chain] / 24);
       if (j - lo >= rule.minSamples && sum / cover / span >= rule.minVolDay) met.push(samples[i].t);
     }
-    if (!met.length) { add('too small or too quiet at every moment'); continue; }
+    if (!met.some((t) => t >= keepFrom)) { add('too small or too quiet at every moment'); continue; }
     pools.push({ id, ...p, met });
   }
   return { pools: pools.sort((a, b) => (a.id < b.id ? -1 : 1)), left, samples: samples.length, expect };

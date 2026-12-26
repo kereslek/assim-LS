@@ -18,4 +18,8 @@ export function assertOpen(t, env = process.env) {
   if (t > EXAM_FROM && !examOpen(env)) throw new ExamLocked(t);
   return t;
 }
+// The training year in months that run from the 26th; each is loaded with the 30 days before it. FIRST is the first warm-up day.
+const m26 = (y, m) => utc(y, m, 26);
+export const MONTHS = Object.freeze([[2025, 12], [2026, 1], [2026, 2], [2026, 3], [2026, 4], [2026, 5], [2026, 6], [2026, 7], [2026, 8]].map(([y, m]) => Object.freeze({ id: `${y}-${String(m).padStart(2, '0')}`, from: m26(y, m), to: m === 12 ? m26(y + 1, 1) : m26(y, m + 1) })));
+export const FIRST = m26(2025, 11);
 export const isoH = (t) => new Date(t * 1000).toISOString().slice(0, 13); // 2026-08-27T05

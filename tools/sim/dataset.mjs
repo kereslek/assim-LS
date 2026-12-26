@@ -9,6 +9,8 @@ import { KNOWN, USDC, WETH, ZERO, coinKey } from './coins.mjs';
 import { SAMPLE } from './discover.mjs';
 import { inZones, hourTicks, RUNGS, ZONES, LN_TICK } from './fees.mjs';
 import { loadLadder, zones } from './ladder.mjs';
+import { addCake, addGauges, loadFarm, FARM } from './farm.mjs';
+import { AERO } from './aero.mjs';
 
 const MASK = (1n << 256n) - 1n, Q128 = 2 ** 128;
 const jread = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -28,8 +30,9 @@ export function build(raw) {
   const coins = [], ci = new Map();
   const coin = (a) => { const k = coinKey(chain, a); if (!ci.has(k)) { ci.set(k, coins.length); coins.push({ addr: k, sym: k === WETH[chain] ? 'ETH' : tokens[k]?.sym ?? '?', kind: KNOWN[chain][k]?.kind ?? null }); } return ci.get(k); };
   const usdc = coin(USDC[chain]), eth = coin(WETH[chain]);
-  const pools = follow.map((p, i) => ({ i, id: p.id, v: p.v, dex: p.dex, c0: coin(p.t0), c1: coin(p.t1), d0: tokens[p.t0].d, d1: tokens[p.t1].d, fee: p.fee / 1e6, spacing: p.spacing }));
-  for (const p of pools) p.name = `${coins[p.c0].sym}/${coins[p.c1].sym} ${+(p.fee * 100).toFixed(4)}% ${p.dex === 'uniswap' ? 'v' + p.v : 'pcs'}`;
+  const pools = follow.map((p, i) => ({ i, id: p.id, v: p.v, dex: p.dex, c0: coin(p.t0), c1: coin(p.t1), d0: tokens[p.t0].d, d1: tokens[p.t1].d, fee: p.fee / 1e6, spacing: p.spacing, dyn: p.dex === 'aerodrome' }));
+  for (const p of pools) p.name = `${coins[p.c0].sym}/${coins[p.c1].sym} ${+(p.fee * 100).toFixed(4)}% ${p.dex === 'uniswap' ? 'v' + p.v : p.dex === 'aerodrome' ? 'aero s' + p.spacing : 'pcs'}`;
+  const dynFee = pools.some((p) => p.dyn) ? new Float32Array(N * T) : null;
   const F = () => new Float64Array(N * T).fill(NaN);
   const sp = F(), L = F(), g0 = F(), g1 = F(), tick = new Int32Array(N * T), ok = new Uint8Array(N * T), prev = new Int32Array(N * T).fill(-1), seen = new Uint8Array(N * T);
   for (let i = 0; i < N; i++) {
@@ -37,7 +40,7 @@ export function build(raw) {
     for (let h = 0; h < T; h++) {
       const r = raw.states[h]?.[follow[i].id], k = i * T + h;
       if (!Array.isArray(r)) continue; // not read (null) or not there yet (0): nothing is known, which is not a zero
-      sp[k] = Number(BigInt('0x' + r[0])) / 2 ** 96; tick[k] = r[1]; L[k] = Number(BigInt('0x' + r[2])); ok[k] = 1;
+      sp[k] = Number(BigInt('0x' + r[0])) / 2 ** 96; tick[k] = r[1]; L[k] = Number(BigInt('0x' + r[2])); ok[k] = 1; if (pools[i].dyn) dynFee[k] = r[6] / 1e6;
       if (lr) { g0[k] = growth(lr[3], r[3]); g1[k] = growth(lr[4], r[4]); prev[k] = last; }
       last = h; lr = r;
     }
@@ -45,12 +48,14 @@ export function build(raw) {
     const met = follow[i].met || []; let j = 0;
     for (let h = 0; h < T; h++) { while (j < met.length && met[j] <= hours[h]) j++; if (j > 0 && hours[h] - met[j - 1] < SAMPLE.everyH[chain] * HOUR) seen[i * T + h] = 1; }
   }
-  const D = { chain, hours, T, N, pools, coins, usdc, eth, sp, tick, L, g0, g1, ok, prev, seen };
+  const D = { chain, hours, T, N, pools, coins, usdc, eth, sp, tick, L, g0, g1, ok, prev, seen, dynFee };
   priceCoins(D, raw.llama || {});
   addGas(D, raw.gas || {}, raw.l1 || []);
-  addDaily(D, raw.daily || { days: {}, age: {} }, follow);
+  addDaily(D, raw.daily || { days: {} }, raw.births || {}, follow);
   prefixes(D);
   if (raw.ladder) addZones(D, raw);
+  if (raw.farm) addCake(D, raw.farm);
+  if (D.dynFee) addGauges(D, raw, AERO.token);
   return D;
 }
 
@@ -80,7 +85,7 @@ function priceCoins(D, llama) {
       const P = sp[k] * sp[k] * 10 ** (p.d0 - p.d1), px = side === 0 ? P * uo : uo / P;
       const quote = side === 0 ? (L[k] * sp[k]) / 10 ** p.d1 : L[k] / sp[k] / 10 ** p.d0; // the other side's coins behind the price
       const depth = quote * uo * 0.005; // dollars that move the price about 1%
-      if (px > 0 && depth > 0) obs.push([px, depth / (p.fee + 0.0005), depth]);
+      if (px > 0 && depth > 0) obs.push([px, depth / ((D.dynFee && p.dyn ? D.dynFee[k] : p.fee) + 0.0005), depth]);
     }
     const a = alt[c * T + h], k = c * T + h;
     if (obs.length) {
@@ -104,11 +109,10 @@ function addGas(D, gas, l1) {
 }
 
 // Once a day: what a v3 pool holds (dollars), each coin's size (supply × price) and age; carried until the next day's read.
-function addDaily(D, daily, follow) {
+function addDaily(D, daily, births, follow) {
   const { T, N, hours, coins, pools, usd } = D;
   D.tvl = new Float64Array(N * T).fill(NaN); D.fdv = new Float64Array(coins.length * T).fill(NaN);
-  const ages = Object.keys(daily.age || {}).map(Number).sort((a, b) => a - b), t0 = hours[0];
-  const born = (id) => { let b = null; for (const g of ages) if (daily.age[g][id]) b = g; return b; }; // days before the start, at least
+  const born = (id) => (births[id] > 0 ? (hours[0] - births[id]) / DAY : null); // days before the first hour, at least (below 0: born later)
   D.coinAge0 = coins.map((c) => (c.kind ? 3650 : born(c.addr)));
   D.poolAge0 = pools.map((p) => born(p.id));
   D.firstH = pools.map((p) => { for (let h = 0; h < T; h++) if (D.ok[p.i * T + h]) return h; return T; });
@@ -174,19 +178,22 @@ function addZones(D, raw) {
 }
 
 // ---- from disk ----------------------------------------------------------------------------------------------------
-export function loadRaw(dir, chain, { from, to }) {
-  const fol = jread(path.join(dir, `follow-${chain}.json`)), meta = jread(path.join(dir, `meta-${chain}.json`));
+export function loadRaw(dir, chain, { from, to, tag = null }) {
+  const fol = jread(path.join(dir, `follow-${chain}${tag ? '-' + tag : ''}.json`)), need = new Set(fol.pools.map((p) => p.id)), meta = jread(path.join(dir, `meta-${chain}.json`));
   const hours = []; for (let t = from; t <= to; t += HOUR) hours.push(assertOpen(t));
   const l1 = [], states = hours.map((t, i) => {
     const d = path.join(dir, 'state', chain, isoH(t).slice(0, 10)); let l = []; try { l = fs.readdirSync(d); } catch { return {}; }
     const o = {};
-    for (const x of l.filter((y) => y.startsWith(isoH(t).slice(11) + '-') && y.endsWith('.gz')).sort()) { const j = readGz(path.join(d, x)); for (const [id, r] of Object.entries(j.rows)) if (r !== null) o[id] = r; if (isNum(j.l1)) l1[i] = j.l1; }
+    for (const x of l.filter((y) => y.startsWith(isoH(t).slice(11) + '-') && y.endsWith('.gz')).sort()) { const j = readGz(path.join(d, x)); for (const [id, r] of Object.entries(j.rows)) if (r !== null && need.has(id)) o[id] = r; if (isNum(j.l1)) l1[i] = j.l1; }
     return o;
   });
   const llama = {}, ld = path.join(dir, 'llama', chain);
-  if (fs.existsSync(ld)) for (const x of fs.readdirSync(ld)) llama[x.slice(0, 42)] = readGz(path.join(ld, x)).pts;
+  const coinsHere = new Set([...fol.pools.flatMap((p) => [p.t0, p.t1]), FARM.base.cake, AERO.token]);
+  if (fs.existsSync(ld)) for (const x of fs.readdirSync(ld)) if (coinsHere.has(x.slice(0, 42))) llama[x.slice(0, 42)] = readGz(path.join(ld, x)).pts;
   const opt = (f, d) => (fs.existsSync(path.join(dir, f)) ? jread(path.join(dir, f)) : d);
-  return { chain, hours, states, follow: fol.pools, left: fol.left, tokens: meta.tokens, gas: opt(`gas-${chain}.json`, {}), l1, daily: opt(`daily-${chain}.json`, { days: {}, age: {} }), llama };
+  const gas = {}, daily = { days: {} }, births = opt(`births-${chain}.json`, { at: {} }).at;
+  for (const d of new Set(hours.map((t) => isoH(t).slice(0, 10)))) { const g = path.join(dir, 'gas', chain, d + '.json.gz'), y = path.join(dir, 'daily', chain, d + '.json.gz'); if (fs.existsSync(g)) Object.assign(gas, readGz(g)); if (fs.existsSync(y)) daily.days[Date.parse(d) / 1000] = readGz(y); }
+  return { chain, hours, states, follow: fol.pools, left: fol.left, tokens: meta.tokens, gas, l1, daily, births, llama, farm: loadFarm(dir, chain, hours) };
 }
 // ladder: false gives the arrays from the hourly states alone (what the ladder's own planning starts from).
 export function loadData(dir, chain, span, { ladder = true } = {}) {
