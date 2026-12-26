@@ -51,6 +51,10 @@ function sim({ days = 33, u0 = halving, own = null, boost = () => 1, passMin = 3
     today: (a, b) => swaps.filter((s) => s.t > a && s.t <= b).reduce((x, s) => x + usdOfSwap(s, NOW), 0),
   };
 }
+// what $1,000 over ±r earned from fees of `usd` paid at moment t to this pool's one liquidity (lib/ownfees.mjs), the capital at
+// token0's price `at0`: the pool's liquidity over ±r is worth `cap` then, and the ticket shares it
+const capAt = (s, t, range, at0 = s.u0(t)) => { const sp = Math.sqrt(s.u0(t) * 10 ** (D1 - D0)), e = 1 - Math.exp(-range / 2); return 1e18 * e * (at0 / 10 ** D0 / sp + sp / 10 ** D1); };
+const per1k = (s, t, usd, range, at0) => (usd * 1000) / (capAt(s, t, range, at0) + CONFIG.ticket);
 const poolOf = (s, extra = {}) => ({ feeTier: 0.01, lpKeeps: 1, d0: D0, d1: D1, usd0: s.u0(NOW), usd1: 1, tvlUsd: 5e5, gasUsd: 0.06, inRangeUsd: () => 50000, flow: FLOW, ...extra });
 const run = (s, w, pool, parts) => W.windowMetrics({ window: w, series: s.series, cur: s.cur, pool, config: CONFIG, chain: 'ethereum' }, parts ? { parts: { ...W.PARTS, ...parts } } : undefined);
 // where a window's fees start: its first row with the counters (the window's own rule: the tier's rows from one step before)
@@ -116,9 +120,8 @@ test('day prices: a day with no market price within 3 days takes today\'s price 
   // the record's hole days: token0's side at today's price there; the fault leaves only token1's side
   const holeDays = days.filter(([d]) => near3(d + DAY) == null);
   for (const [d, a] of holeDays) {
-    const e = w.daily.find((x) => x.t === d + DAY), ef = f.daily.find((x) => x.t === d + DAY);
-    assert.ok(e && near(e.feesPer1k, (((a[0] / 1e18) * s.u0(NOW) + a[1] / 1e6) * 1000) / 51000, 1e-3), `the record's ${new Date(d).toISOString().slice(5, 10)}: ${e?.feesPer1k}`);
-    assert.ok(ef && near(ef.feesPer1k, ((a[1] / 1e6) * 1000) / 51000, 1e-3), 'the fault: token0\'s side gone');
+    const e = w.daily.find((x) => x.t === d + DAY), u = (a[0] / 1e18) * s.u0(NOW) + a[1] / 1e6;
+    assert.ok(e && near(e.feesPer1k, per1k(s, d + DAY / 2, u, w.range, s.u0(NOW)), 0.01), `the record's ${new Date(d).toISOString().slice(5, 10)}: ${e?.feesPer1k}`);
   }
   // a token with no path at all: its own side at today's price (counted), the other side still at its days' prices
   const w1 = run(s, '30d', poolOf(s, { exact: s.exact, usdHist: [null, s.usdHist[1]] })), w0 = run(s, '30d', poolOf(s, { exact: s.exact }));
@@ -145,7 +148,8 @@ test('day prices: the last 24 hours\' swap replay values each swap at the market
   // the daily record's last entry (the 7d window's, which the 24h window's gem reads) is the replay at the same prices
   const last = w.daily.at(-1), trR = s.truth(s.replay.from - 1, NOW);
   assert.equal(last.src, 's');
-  assert.ok(near((last.feesPer1k * (50000 + CONFIG.ticket)) / 1000, trR, 0.002), `${(last.feesPer1k * 51 / trR).toFixed(4)}`);
+  const w7 = run(s, '7d', pool), want = s.swaps.filter((x) => x.t >= s.replay.from).reduce((a, x) => a + per1k(s, x.t, s.truth(x.t - 1, x.t) , w7.range), 0);
+  assert.ok(trR > 0 && last.feesPer1k < want && near(last.feesPer1k, want, 0.025), `${(last.feesPer1k / want).toFixed(4)}`); // a 20% fall left the ±16% range once: the way past its edge is not earned
   // the sparkline's buckets add up to the window's fees at the same prices
   const spark = w.spark.fees.reduce((a, x) => a + (x ?? 0), 0);
   assert.ok(near(spark, w.lpFeesUsd, 0.01), `spark ${spark} vs ${w.lpFeesUsd}`);
@@ -168,24 +172,27 @@ test('day prices: the top-3 share (SPIKY above half), netEx3 and the gem\'s yiel
   assert.ok(w.top3Share > 0.5 && w0.top3Share < 0.5, `SPIKY at the days' prices (${w.top3Share.toFixed(3)}), not at today's (${w0.top3Share.toFixed(3)})`);
   // netEx3: the fee APR scaled by the other days' mean ÷ every day's (each a day long), less the same costs
   const costs = w.lvr + w.swapCost + w.gas;
-  assert.ok(near(w.netEx3, w.feeApr * ((all - top) / 27 / (all / 30)) - costs, 0.01), `netEx3 ${w.netEx3}`);
+  const rec = w.daily.map((d) => d.feesPer1k), best = [...rec].sort((a, b) => b - a).slice(0, 3).reduce((a, x) => a + x, 0), sumR = rec.reduce((a, x) => a + x, 0);
+  assert.ok(rec.length === 30 && near(w.netEx3, w.feeApr * ((sumR - best) / 27 / (sumR / 30)) - costs, 0.01), `netEx3 ${w.netEx3}`);
   // the gem's yield reads the daily record: the typical day's net at the days' own prices (the median of 30 such days)
-  const V = 50000, typical = [...ds].sort((a, b) => a - b), med = (typical[14] + typical[15]) / 2;
-  assert.ok(near(w.gem.why.y, (med * 1000) / (V + 1000) - (costs * 1000) / 365, 0.02), `the yield's typical day ${w.gem.why.y}`);
-  assert.ok(w.gem.why.y > w0.gem.why.y, 'the falling token\'s days read higher at their own prices');
+  const typical = [...ent.keys()].map((i) => { const e = w.daily[i - ent.length + 30]; return e ? e.feesPer1k : null; }).filter((x) => x != null).sort((a, b) => a - b), med = (typical[14] + typical[15]) / 2;
+  assert.ok(near(w.gem.why.y, med - (costs * 1000) / 365, 0.02), `the yield's typical day ${w.gem.why.y}`);
+  const q = [...s.exact].filter(([d]) => d + DAY <= NOW - 20 * HOUR).at(-9)[0], e = w.daily.find((x) => x.t === q + DAY); // an ordinary day of the record
+  assert.ok(near(e.feesPer1k, per1k(s, q + DAY / 2, s.truth(q, q + DAY), w.range), 0.02), `a day of it ${e.feesPer1k}`);
   // planted fault: today's price → the share falls back under half
   assert.ok(run(s, '30d', pool, { orToday: (m, today) => today }).top3Share < 0.5);
 });
 
 // ---- 5. APR denominators at today's value; net and LVR consistent (no double count) ----------------------------------------
-test('day prices: the denominators stay at today\'s value (fees at the days\' prices ÷ today\'s capital); only the fee APR moves, and net moves by exactly as much (LVR, swaps and gas unchanged: no double count)', () => {
+test('day prices: the position\'s own fee APR sets each day\'s fees against that day\'s capital, so a token\'s fall since moves it by little; by today\'s map the fees alone move; net moves as the fee APR does (LVR, swaps and gas unchanged: no double count)', () => {
   const s = sim();
   for (const wk of ['24h', '7d', '30d']) {
     const w = run(s, wk, poolOf(s, { exact: s.exact, replay: s.replay, usdHist: s.usdHist })), w0 = run(s, wk, poolOf(s, { exact: s.exact, replay: s.replay }));
     assert.ok(w.lpFeesUsd > ({ '24h': 1.005, '7d': 1.02, '30d': 1.05 })[wk] * w0.lpFeesUsd, `${wk}: precondition, the day prices move the fees (${(w.lpFeesUsd / w0.lpFeesUsd).toFixed(4)})`);
     for (const k of ['sigma', 'range', 'lvr', 'swapCost', 'gas', 'inRangeUsd', 'days']) assert.equal(w[k], w0[k], `${wk} ${k}`);
-    assert.ok(near(w.feeApr / w0.feeApr, w.lpFeesUsd / w0.lpFeesUsd, 1e-9), `${wk}: the fee APR ∝ the fees over the same capital`);
-    assert.ok(near(w.net - w0.net, w.feeApr - w0.feeApr, 1e-9), `${wk}: net moves with the fee APR only`);
+    assert.ok(near(w.feeAprMap / w0.feeAprMap, w.lpFeesUsd / w0.lpFeesUsd, 1e-9), `${wk}: by today's map the fee APR ∝ the fees over the same capital`);
+    assert.ok(near(w.feeApr, w0.feeApr, 0.06), `${wk}: the position's own: a rate of the day's own capital (${(w.feeApr / w0.feeApr).toFixed(4)})`);
+    assert.ok(Math.abs(w.net - w0.net - (w.feeApr - w0.feeApr)) < 1e-9, `${wk}: net moves with the fee APR only`);
     assert.ok(near(w.aggApr / w0.aggApr, w.lpFeesUsd / w0.lpFeesUsd, 1e-9), `${wk}: aggApr over today's TVL`);
     assert.ok(near(w.edge / w0.edge, w.feeApr / w0.feeApr, 1e-9));
   }

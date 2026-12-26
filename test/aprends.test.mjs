@@ -47,7 +47,7 @@ const run = async (all, o = {}, n = {}) => { const lines = []; const r = await m
 const many = (n = 40, f = () => ({})) => Array.from({ length: n }, (_, i) => make(i + 1, { vol: 1e5 * (i + 1), ...f(i + 1) }));
 const at = (r, fig, k) => r.J.find((x) => x.fig === fig && x.k === k);
 // the views of the made-up pools, to plant a fault in the new code's own figure
-const views = (all) => { const D = data(all), { out } = remake(D, LIBS); return all.map((x) => Object.assign(viewOf({ ...x.p, _t: T }, out.get(x.p.id), { now: T + H, live: { t: T, ticket: TICKET, gasUsd: GAS }, days7: settled(x.h, x.g.days, T, 7), days30: settled(x.h, x.g.days, T, 31), gtKnown: true, histDays: 9, ds: { volumeUsd24h: x.vol, reserveUsd: x.tvl }, dsRead: true, hour: null, llama: null, llamaWhy: '' }, CONFIG), { usdHist: [PATH, FLAT], marketAt: windows.marketAt })); };
+const views = (all, kind = 'now') => { const D = data(all), { out } = remake(D, LIBS); return all.map((x) => Object.assign(viewOf({ ...x.p, _t: T }, out.get(x.p.id), { now: T + H, live: { t: T, ticket: TICKET, gasUsd: GAS }, days7: settled(x.h, x.g.days, T, 7), days30: settled(x.h, x.g.days, T, 31), gtKnown: true, histDays: 9, ds: { volumeUsd24h: x.vol, reserveUsd: x.tvl }, dsRead: true, hour: null, llama: null, llamaWhy: '' }, CONFIG, kind), { usdHist: [PATH, FLAT], marketAt: windows.marketAt })); };
 
 test('the ends: 10% each, a fixed least, ties whole, zeros a group of their own, never one pool at both', () => {
   const l = (a) => a.map((x, v) => ({ v, x })), xs = (a) => a.map((i) => i.x);
@@ -116,8 +116,10 @@ test('a pool on the owner\'s lists is never named, no address, no ticket, fee an
 });
 
 test('drivers and inputs: capital that left, the volatility input, points lost to checks not run, a tiny base', () => {
-  const v = views(many()), a = v[39]; a.r = { ...a.r, cur: { ...a.r.cur, L: L0 / 5n } }; a.memo = {};
+  const v = views(many(), 'map'), a = v[39]; a.r = { ...a.r, cur: { ...a.r.cur, L: L0 / 5n } }; a.memo = {};
   const e = judge(a, 'feeApr', '7d', 'top'); assert.equal(e.verdict, 'explained'); assert.match(e.why, /capital left/);
+  // the position's own figure does not rest on today's capital: nothing to explain
+  const o2 = views(many())[39]; o2.r = { ...o2.r, cur: { ...o2.r.cur, L: L0 / 5n } }; assert.equal(judge(o2, 'feeApr', '7d', 'top').verdict, 'confirmed');
   const b = v[0]; b.w['30d'] = { ...b.w['30d'], sigma: 0.2 }; const w = b.w['30d']; // costs made from a volatility 4 times the price's own
   w.range = Math.round(0.2 * Math.sqrt(14) * 100) / 100; const N = (365 * 0.04) / w.range ** 2; w.lvr = ((365 * 0.04) / 8) * conc(w.range); w.swapCost = N * 0.5 * 0.0035; w.gas = (N * GAS) / TICKET; w.net = w.feeApr - w.lvr - w.swapCost - w.gas;
   const s = judge(b, 'net', '30d', 'bottom'); assert.equal(s.verdict, 'wrong', s.why); assert.match(s.why, /volatility input above/);
@@ -130,4 +132,18 @@ test('drivers and inputs: capital that left, the volatility input, points lost t
   const u = v[8]; u.memo = {}; u.p.v = 4; u.p.aggUsd = u.p.tvlUsd; u.R['tvl-ds'] = { ok: false, ratio: 2 }; u.R['tvl-llama'] = { ok: false, ratio: 2 }; assert.equal(judge(u, 'tvl', 'now', 'top').verdict, 'unconfirmed');
   const t = v[38]; t.w['7d'].inRangeUsd = 5000; assert.ok(judge(t, 'feeApr', '7d', 'top').drivers.includes('tiny capital in range'));
   assert.ok(reportEnds(v, { say: () => {}, name: () => 'a pool' }).length === 17);
+});
+
+test('the position\'s own fee APR: its ends confirmed by a second read; a share 8 times too high, or one above the pool\'s own fees, is called wrong (planted)', async () => {
+  const all = many(), v = views(all), bad = v[39], w = bad.w['30d'];
+  assert.ok(w.feeApr > 0 && w.metUsd > 0 && w.inShare > 0.9 && w.feeAprMap > 0); assert.equal(judge(bad, 'feeApr', '30d', 'top').verdict, 'confirmed');
+  w.feeApr *= 8; w.net = w.feeApr - w.lvr - w.swapCost - w.gas; bad.memo = {}; const e = judge(bad, 'feeApr', '30d', 'top'); assert.equal(e.verdict, 'wrong'); assert.match(e.why, /counters paid/);
+  const q = { ...v[38].p, w: { ...v[38].w, '7d': { ...v[38].w['7d'], feeApr: ((365 * v[38].w['7d'].lpFeesUsd) / 7 / TICKET) * 1.1 } } }; assert.equal(viewOf(q, { ...v[38].r, w: {} }, v[38].X, CONFIG).R['fee-own'].ok, false);
+  // counters nothing else confirms are said to be unconfirmed
+  const u = v[37]; u.memo = {}; u.p.checks = u.p.checks.filter((c) => c.id !== 'fee-identity'); u.r = { ...u.r, newDays: new Map() }; assert.equal(judge(u, 'feeApr', '7d', 'top').verdict, 'unconfirmed');
+  // the before and after, against made-up replays of the same windows: one that agrees, one half of it
+  const bt = (f) => ({ v: 1, t: T, ticket: TICKET, pools: Object.fromEntries(all.slice(0, 8).map((x, i) => { const m = v[i].w['7d']; return [x.p.id, { '7d': { days: 7, range: m.range, feesUsd: ((v[i].w['7d'].feeApr * TICKET * 7) / 365) * f, series: { t: [T - 7 * DAY, T] }, tir: 1, share: 0.1 } }]; })) });
+  const r = await run(all, { backtest: bt(1) }); assert.equal(r.code, 0, r.text); assert.match(r.text, /H\. THE FEE APR BY TODAY'S MAP/); assert.match(r.text, /7d: own \/ replay (1\.0\d|0\.9\d) .*within 5% 8, within 10% 8 of 8/);
+  const half = await run(all, { backtest: bt(0.5) }); assert.match(half.text, /7d: own \/ replay (2\.0\d|1\.9\d) .*within 5% 0/);
+  assert.doesNotMatch(r.text, /0x[0-9a-f]{8}|2,?000\b(?!%)/i);
 });

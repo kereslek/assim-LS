@@ -170,7 +170,7 @@ CREATE TABLE IF NOT EXISTS pool_score_day (
   fee_apr_24h REAL, net_apr_24h REAL,     -- fractions a year at the suggested range (1 = 100%): fees, and fees less LVR, swaps and gas
   agg_apr_24h REAL,               -- fees / the whole pool's TVL (what trackers show)
   days_24h REAL,                  -- the days the window really covered
-  flags_24h INTEGER,              -- added together: 1 short, 2 fees unproven and held back, 4 one-off, 8 unconfirmed, 16 unchecked; null: no window
+  flags_24h INTEGER,              -- added together: 1 short, 2 fees unproven and held back, 4 one-off, 8 unconfirmed, 16 unchecked, 32 the fee APR by the map of the day 2x or more off; null: no window
   gem_7d INTEGER, fee_apr_7d REAL, net_apr_7d REAL, agg_apr_7d REAL, days_7d REAL, flags_7d INTEGER,
   gem_30d INTEGER, fee_apr_30d REAL, net_apr_30d REAL, agg_apr_30d REAL, days_30d REAL, flags_30d INTEGER,
   revisions INTEGER NOT NULL DEFAULT 0,   -- times a later scan of the day replaced the row

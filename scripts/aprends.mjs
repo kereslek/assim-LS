@@ -9,7 +9,8 @@
 // Run: diag.yml parts=round1, pool=ends. Public log: as aprround.mjs (counts, ratios, nameGuard's names). The ticket is never
 // printed nor to be worked out: a named pool's fee and net APR show as a band; a pool not named shows its cause only.
 import { runChecks, boundCheck, cmp, isNum, quant, nameGuard, remake, spanOf, tvlOf, hours24, CHECKS } from './aprround.mjs';
-import { sigmaHours, sigmaOf } from '../lib/windows.mjs';
+import { sigmaHours, sigmaOf, counterSpans, countersOver, PARTS } from '../lib/windows.mjs';
+import { reportOwn } from './aprown.mjs';
 import { suggestRange, lvrApr, rerangesPerYear, swapCostPerRerange } from '../lib/economics.mjs';
 import { valueInRange, ticksForLog } from '../lib/v3math.mjs';
 
@@ -40,17 +41,19 @@ export function endsOf(items, { share = ENDS.share, min = ENDS.min } = {}) {
 }
 
 // ---- one pool as the new code shows it ----------------------------------------------------------------------------------
-// r: remake's record; the 24 h score moves by what the new rules change in the remade one (the remake lacks two small inputs)
-export function viewOf(p, r, X, config = {}) {
+// r: remake's record; kind: which of its figures ('now': this branch's; 'map': the same with the fee APR by today's map); the score
+// moves by what the new rules change in the remade one (the remake lacks two small inputs): against the rules the pass had
+const baseOf = (w) => (!w ? 'old' : 'feeAprMap' in w ? 'now' : 'oneOff' in w ? 'map' : 'old');
+export function viewOf(p, r, X, config = {}, kind = 'now') {
   const w = {}, gem = {};
   for (const k of WK) {
-    const o = p.w?.[k] ?? null, n = r?.w?.[k]?.now ?? null, old = r?.w?.[k]?.old ?? null;
-    w[k] = !o ? null : !n ? o : { ...o, ...Object.fromEntries(['days', 'partial', 'lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'feeSrc', 'priceSrc', 'aggApr', 'feeApr', 'net', 'edge', 'oneOff', 'unproven', 'inRangeUsd'].map((f) => [f, n[f] ?? null])) };
+    const o = p.w?.[k] ?? null, n = r?.w?.[k]?.[kind] ?? null, old = r?.w?.[k]?.[baseOf(o)] ?? null;
+    w[k] = !o ? null : !n ? o : { ...o, ...Object.fromEntries(['days', 'partial', 'lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'feeSrc', 'priceSrc', 'aggApr', 'feeApr', 'net', 'edge', 'oneOff', 'unproven', 'inRangeUsd'].map((f) => [f, n[f] ?? null])), ...(kind === 'now' ? Object.fromEntries(['feeAprMap', 'mapGap', 'metUsd', 'inShare', 'feeOnce'].map((f) => [f, n[f] ?? null])) : {}) };
     const a = o?.gem?.total, b = old?.gem?.total, c = n?.gem?.total;
     gem[k] = p.verified === false || !isNum(a) ? null : !r ? a : !isNum(c) ? null : isNum(b) ? Math.min(100, Math.max(0, a + c - b)) : c;
   }
   const q = { ...p, w };
-  return { p: q, w, gem, X, r, remade: !!r, config, R: runChecks(q, X) };
+  return { p: q, w, gem, X, r, remade: !!r, kind, config, R: runChecks(q, X) };
 }
 
 // ---- the inputs, each ok | bad | none with its reason ---------------------------------------------------------------------
@@ -70,7 +73,8 @@ export const counters = (v, k) => memo(v, `c${k}`, () => {
   out.usd = L != null ? fee * L : null;
   if (!(w?.range > 0) || cur.sqrtPriceX96 == null || !Number.isInteger(cur.tick)) return out;
   const t = Math.max(1, Math.round(ticksForLog(w.range))), perL = Number(valueInRange(1n, cur.tick - t, cur.tick + t, Number(cur.sqrtPriceX96) / 2 ** 96, p.t1.dec)) * p.t1.usd;
-  if (perL > 0 && L > 0) out.apr = (365 * fee * DAY) / (b.t - a.t) / perL * (L / (L + v.X.live.ticket / perL));
+  if (perL > 0) out.full = (365 * fee * DAY) / (b.t - a.t) / perL; // before the ticket's own share: no position over the range earned more
+  if (perL > 0 && L > 0) out.apr = out.full * (L / (L + v.X.live.ticket / perL));
   return out;
 });
 // the last settled days of the window: [{ t, fee, feeSrc, gt, volSrc }]
@@ -148,6 +152,28 @@ export const rangeOk = (v, k) => memo(v, `v${k}`, () => {
   if (near) return ok('counters');
   return T.s === 'ok' ? nil('the map holds far less than the balances') : T;
 });
+// The position's own fee APR (lib/ownfees.mjs) reads the fee counters, not the map. A second read of the same days: the pass's own
+// check that the swaps, one by one, reproduce the counters' growth along their price path ('fee-identity', the last day's), or the
+// swaps' fees against the counters' over the window's settled swap days with hourly rows (24h: over the replay), the median day.
+export const yieldOk = (v, k) => memo(v, `y${k}`, () => {
+  const w = v.w[k], id = (v.p.checks || []).find((c) => c.id === 'fee-identity')?.ok ?? null;
+  if (!isNum(w?.feeApr)) return nil('fee APR blank');
+  if (v.R['fee-own']?.ok === false && v.R['fee-own'].win === k) return bad('the position\'s fees are not their own parts put together');
+  const c0 = counters(v, k); // worked out a second way (first and last row, today's prices, always in range, no share of its own)
+  if (c0?.full > 0 && w.feeApr > 1.5 * c0.full) return bad(`more than the pool's own counters paid any position over this range${x1(w.feeApr / c0.full)}`);
+  const { r, p } = v, all = [...new Map([...(r?.series?.d || []), ...(r?.series?.h || []), r?.cur].filter((x) => x && x.fg0 != null && x.fg1 != null && x.L != null).map((x) => [x.t, x])).values()].sort((a, b) => a.t - b.t);
+  const sp = counterSpans(all, PARTS), usd = (a) => (a[0] / 10 ** p.t0.dec) * p.t0.usd + (a[1] / 10 ** p.t1.dec) * p.t1.usd, l = [], T = r?.now;
+  if (p.t0?.usd > 0 && p.t1?.usd > 0 && Number.isInteger(p.t0?.dec) && Number.isInteger(p.t1?.dec)) {
+    if (k === '24h') { const c = countersOver(sp, T - DAY, T), f = perDay(w, 'lpFeesUsd'); if (c.ms > 0.9 * DAY && f >= 1) l.push(usd(c.raw) / f); }
+    else for (const [d, a] of r?.newDays || []) { const c = countersOver(sp, d, d + DAY); if (d >= T - DAYS[k] * DAY && c.fine && c.ms > 0.9 * DAY && usd(a) >= 1) l.push(usd(c.raw) / usd(a)); }
+  }
+  const m = med(l);
+  if (c0?.apr > 0 && w.feeApr < 0.5 * c0.apr * (w.inShare ?? 1) * (1 - Math.min(1, w.oneOff && w.lpFeesUsd > 0 ? w.oneOff.usd / w.lpFeesUsd : 0))) return nil('the counters, read a second way, give twice the figure');
+  if (id === true) return ok('the swaps reproduce the counters');
+  if (m > 0 && Math.abs(m - 1) <= 0.25) return ok('swaps and counters agree');
+  if (id === false && l.length && !(m >= 0.5 && m <= 2)) return bad(`the fee counters and the swaps contradict each other${x1(m)}`);
+  return nil('the fee counters have no second read');
+});
 // σ against estimates that do not use its own source: the pool's own hours and daily closes on chain, the market's daily closes.
 // Judged by what it does to the net: a
 // difference that moves the net by less than a quarter (or 10 points) is none
@@ -180,7 +206,8 @@ export const sigmaOk = (v, k) => memo(v, `S${k}`, () => {
 // ---- what drives a real extreme ------------------------------------------------------------------------------------------
 // The loss the model books against the swaps there were: LVR in USD a day on the value in range ÷ the day's volume, in days of σ.
 // Above 1 every traded dollar would have had to lose a whole day's move: the pool did not trade enough to lose it.
-export const lossRate = (v, k) => { const w = v.w[k], vol = perDay(w, 'volUsd'); return isNum(w?.lvr) && isNum(w.inRangeUsd) && w.sigma > 0 && isNum(vol) ? (vol > 0 ? (w.lvr * w.inRangeUsd) / 365 / vol / w.sigma : w.lvr * w.inRangeUsd > 0 ? Infinity : 0) : null; };
+export const lossRate = (v, k) => { const w = v.w[k], vol = perDay(w, 'volUsd'), V = w?.metUsd > 0 ? w.metUsd : w?.inRangeUsd; return isNum(w?.lvr) && isNum(V) && w.sigma > 0 && isNum(vol) ? (vol > 0 ? (w.lvr * V) / 365 / vol / w.sigma : w.lvr * V > 0 ? Infinity : 0) : null; };
+const own = (v) => v.kind === 'now';
 export function driversOf(v, fig, k, side) {
   const out = [], w = v.w[k], p = v.p, add = (c, s) => { if (c) out.push(s); }, top = side === 'top', rate = ['feeApr', 'net', 'gem'].includes(fig);
   if (fig === 'tvl') { add(!top && tvlOf(p) < 1, 'an empty pool'); add(p.offMarket, 'the pool trades off the market price'); return out; }
@@ -192,9 +219,10 @@ export function driversOf(v, fig, k, side) {
   add(!top && k === '24h' && f7 > 0 && f / f7 <= 1 / 3, 'a quiet day: a third or less of the week\'s average');
   if (rate) {
     const c = counters(v, k), m = c?.apr > 0 && w?.feeApr > 0 ? w.feeApr / c.apr : null;
-    add(c?.drained != null && c.drained <= 1 / ENDS.moved && top, 'capital left: the window\'s fees over today\'s smaller capital');
-    add(c?.drained >= ENDS.moved && !top, 'capital came: the window\'s fees over today\'s larger capital');
-    add(top && isNum(w?.inRangeUsd) && w.inRangeUsd < ENDS.tiny, 'tiny capital in range');
+    const V = own(v) ? w?.metUsd : w?.inRangeUsd;
+    add(!own(v) && c?.drained != null && c.drained <= 1 / ENDS.moved && top, 'capital left: the window\'s fees over today\'s smaller capital');
+    add(!own(v) && c?.drained >= ENDS.moved && !top, 'capital came: the window\'s fees over today\'s larger capital');
+    add(top && isNum(V) && V < ENDS.tiny, own(v) ? 'tiny capital met by the swaps' : 'tiny capital in range');
     add(top && m >= ENDS.method, 'method: by the pool\'s own counters a position over this range earned half of it or less');
     add(!top && m != null && m <= 1 / ENDS.method, 'method: by the pool\'s own counters a position over this range earned twice it or more');
   }
@@ -212,7 +240,7 @@ export function driversOf(v, fig, k, side) {
 // the input that puts it there, against the median pool
 export function inputOf(v, fig, k, side, mid) {
   const w = v.w[k], s = side === 'top' ? 1 : -1, z = (x, m) => (x > 0 && m > 0 ? s * Math.log(x / m) : x === 0 ? -s * 9 : 0), F = z(perDay(w, 'lpFeesUsd'), mid.F);
-  if (fig === 'feeApr') { const V = -z(w.inRangeUsd, mid.V); return F >= V ? (s > 0 ? 'high fees' : 'low fees') : s > 0 ? 'little value in range' : 'much value in range'; }
+  if (fig === 'feeApr') { const V = -z(own(v) ? w.metUsd : w.inRangeUsd, mid.V); return F >= V ? (s > 0 ? 'high fees' : 'low fees') : s > 0 ? 'little value in range' : 'much value in range'; }
   if (fig === 'aggApr') { const V = -z(tvlOf(v.p), mid.T); return F >= V ? (s > 0 ? 'high fees' : 'low fees') : s > 0 ? 'a small pool value' : 'a large pool value'; }
   if (fig === 'net') return s > 0 ? (w.feeApr > 0.1 ? 'fees above the costs' : 'hardly any cost (low volatility)') : w.lvr >= w.swapCost + w.gas ? 'LVR (volatility)' : 're-range costs';
   if (fig === 'gem') { const y = w.gem?.why ?? {}; return s > 0 ? 'score' : y.yz ? 'net at or below zero' : 'low parts'; }
@@ -226,7 +254,8 @@ export function judge(v, fig, k, side, { cut = null } = {}) {
   else {
     l.push(feesOk(v, k, fig === 'vol' ? 'vol' : 'fees'));
     if (fig === 'aggApr' && !zero) l.push(valueOk(v));
-    if (['feeApr', 'net', 'gem'].includes(fig) && !zero) l.push(rangeOk(v, k));
+    if (['feeApr', 'net', 'gem'].includes(fig) && !zero) l.push(own(v) ? yieldOk(v, k) : rangeOk(v, k));
+    if (fig === 'gem' && k === '24h' && own(v) && v.w['7d']?.lpFeesUsd > 0) l.push(yieldOk(v, '7d')); // its yield reads the 7-day window
     if (fig === 'net' || fig === 'gem') l.push(sigmaOk(v, k));
     if (['agg-apr', 'fee-apr'].some((id) => v.R[id]?.ok === false && v.R[id].win === k) && fig !== 'fees' && fig !== 'vol') l.push(bad('the figure is not its own parts put together'));
     if (fig === 'gem') {
@@ -266,7 +295,7 @@ const show = (fig, x) => (fig === 'gem' ? String(Math.round(x)) : fig === 'feeAp
 // measured markout against the fees, the volatility against the nearest other estimate
 const detail = (v, k) => {
   const w = v.w[k], c = counters(v, k), d = daysOf(v, k).map((x) => x.fee).filter(isNum), mk = v.p.w?.['24h']?.markout, s = w?.sigma > 0 ? sigmaRefs(v, k).filter((x) => x.s > 0).map((x) => w.sigma / x.s).sort((a, b) => Math.abs(Math.log(a)) - Math.abs(Math.log(b)))[0] : null;
-  return [c?.apr > 0 && w?.feeApr > 0 && `shown/counters ${r2(w.feeApr / c.apr)}`, isNum(c?.drained) && Math.abs(Math.log(c.drained || 1e-9)) > 0.3 && `liquidity now/window ${r2(c.drained)}`, d.length >= 4 && sum(d) > 0 && `biggest day ${pc(Math.max(...d) / sum(d))}`, isNum(mk) && `markout/fee ${r2(mk)}`, isNum(s) && `volatility ${r2(s)}`].filter(Boolean).join(', ');
+  return [c?.apr > 0 && w?.feeApr > 0 && `shown/counters ${r2(w.feeApr / c.apr)}`, w?.feeAprMap > 0 && w.feeApr > 0 && `by the map ${Number((w.feeAprMap / w.feeApr).toPrecision(2))}x`, isNum(c?.drained) && Math.abs(Math.log(c.drained || 1e-9)) > 0.3 && `liquidity now/window ${r2(c.drained)}`, d.length >= 4 && sum(d) > 0 && `biggest day ${pc(Math.max(...d) / sum(d))}`, isNum(mk) && `markout/fee ${r2(mk)}`, isNum(s) && `volatility ${r2(s)}`].filter(Boolean).join(', ');
 };
 export function reportEnds(views, { say, name, each = 5 } = {}) {
   const J = judgeAll(views), t4 = (l) => { const t = tally(l); return V4.map((x) => t[x]).join(' / '); }, un = (l) => (l.length ? `${Math.round((100 * l.filter((i) => !FINE.has(i.verdict)).length) / l.length)}%` : '-');
@@ -276,7 +305,7 @@ export function reportEnds(views, { say, name, each = 5 } = {}) {
   say('\nG2. BY CAUSE (every verdict\'s first reason; then what else drives the end, a pool can count under several)');
   for (const L of J) for (const side of ['top', 'bottom', 'zeros']) {
     const l = L[side]; if (!l.length) continue;
-    const mid = { F: med(views.map((v) => perDay(v.w[L.k], 'lpFeesUsd')).filter((x) => x > 0)), V: med(views.map((v) => v.w[L.k]?.inRangeUsd)), T: med(views.map((v) => tvlOf(v.p))) };
+    const mid = { F: med(views.map((v) => perDay(v.w[L.k], 'lpFeesUsd')).filter((x) => x > 0)), V: med(views.map((v) => (own(v) ? v.w[L.k]?.metUsd : v.w[L.k]?.inRangeUsd))), T: med(views.map((v) => tvlOf(v.p))) };
     const by = V4.map((x) => [x, group(l.filter((i) => i.verdict === x), (i) => i.why)]).filter(([, g]) => g.length).map(([x, g]) => `${x}: ${g.map(([w, n]) => `${w} ${n}`).join('; ')}`).join(' | '), inp = side === 'zeros' ? [] : group(l, (i) => inputOf(i.v, L.fig, L.k, side, mid)), dr = group(l, (i) => i.drivers);
     say(`${L.fig} ${L.k} ${side}: ${by}${inp.length ? ` || input: ${inp.map(([w, n]) => `${w} ${n}`).join(', ')}` : ''}${dr.length ? ` || drivers: ${dr.map(([w, n]) => `${w} ${n}`).join('; ')}` : ''}`);
   }
@@ -317,8 +346,8 @@ export function reportEnds(views, { say, name, each = 5 } = {}) {
 export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gtMs = 6500, gtMax = 60, hourMs = 90e3, clock = Date.now }) {
   const { out } = remake(D, L), lo = (a) => String(a || '').toLowerCase();
   const weth = (c) => lo(L.chains[c]?.c?.quotes?.find((q) => q.symbol === 'WETH')?.address), key = (p) => `${p.chain}|${[p.t0, p.t1].map((t) => (/^0x0{40}$/.test(lo(t?.addr)) ? weth(p.chain) : lo(t?.addr))).sort().join('-')}`;
-  const build = () => {
-    const l = pools.map((p) => Object.assign(viewOf(p, out.get(p.id), ctx(p), D.config), { usdHist: D.usdHist?.(p) ?? null, marketAt: L.windows.marketAt })), by = new Map();
+  const build = (kind = 'now') => {
+    const l = pools.map((p) => Object.assign(viewOf(p, out.get(p.id), ctx(p), D.config, kind), { usdHist: D.usdHist?.(p) ?? null, marketAt: L.windows.marketAt })), by = new Map();
     for (const v of [...l].sort((a, b) => (b.p.w?.['24h']?.swaps ?? 0) - (a.p.w?.['24h']?.swaps ?? 0))) by.set(key(v.p), [...(by.get(key(v.p)) || []), v]);
     for (const v of l) v.pair = by.get(key(v.p));
     return l;
@@ -333,12 +362,14 @@ export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gt
     await pause(gtMs);
   }
   say(`GeckoTerminal, the pass's own 24 hours, for pools at an end no outside source had judged: ${ask.length} wanted, ${asked} asked, ${got} answered whole, ${refused} refused`);
-  const views = build();
+  const views = build(), before = build('map'), name = nameGuard({ pools, watchRead: D.watchRead, watch: D.watch, configSealed: D.configSealed, sensitive: D.sensitive });
   // the figures the page shows now, judged alike: what the new rules change at the ends
-  const pub = views.map((v) => { const q = Object.assign(viewOf(pools.find((p) => p.id === v.p.id), { ...v.r, w: {} }, v.X, D.config), { usdHist: v.usdHist, marketAt: v.marketAt, pair: v.pair, remade: v.remade }); for (const k of WK) q.gem[k] = q.p.verified === false ? null : q.p.w?.[k]?.gem?.total ?? null; return q; }), P = judgeAll(pub), N = judgeAll(views);
+  const pub = views.map((v) => { const q = Object.assign(viewOf(pools.find((p) => p.id === v.p.id), { ...v.r, w: {} }, v.X, D.config, baseOf(pools.find((p) => p.id === v.p.id).w?.['7d']) === 'now' ? 'now' : 'map'), { usdHist: v.usdHist, marketAt: v.marketAt, pair: v.pair, remade: v.remade }); for (const k of WK) q.gem[k] = q.p.verified === false ? null : q.p.w?.[k]?.gem?.total ?? null; return q; }), P = judgeAll(pub), N = judgeAll(views);
   say('\nBEFORE AND AFTER (the published figures judged alike -> the new code\'s): wrong / unconfirmed at the top and at the bottom, pools ranked, how many of the new top were in the published one');
   for (const [i, a] of P.entries()) { const b = N[i], t = (l) => { const x = tally(l); return `${x.wrong} / ${x.unconfirmed}`; }, was = new Set(a.top.map((x) => x.v.p.id)); say(`${a.fig} ${a.k}: top ${t(a.top)} -> ${t(b.top)}; bottom ${t([...a.bottom, ...a.zeros])} -> ${t([...b.bottom, ...b.zeros])}; middle ${t(a.middle)} -> ${t(b.middle)}; ranked ${a.n} -> ${b.n}; ${b.top.filter((x) => was.has(x.v.p.id)).length} of ${b.top.length}`); }
   for (const k of WK) say(`${k}: new / published LP fees a day: ${q5(views.map((v, i) => { const x = perDay(v.w[k], 'lpFeesUsd'), y = perDay(pub[i].w[k], 'lpFeesUsd'); return x > 0 && y > 0 ? x / y : null; }))}`);
-  return { views, J: reportEnds(views, { say, name: nameGuard({ pools, watchRead: D.watchRead, watch: D.watch, configSealed: D.configSealed, sensitive: D.sensitive }) }) };
+  const J = judgeAll(views);
+  reportOwn({ views, before, JB: judgeAll(before), JA: J, pools, D, L: { ...L, ends: { band, sigmaRefs, costs } }, say, name });
+  return { views, before, J: reportEnds(views, { say, name }) };
 }
 export { CHECKS };
