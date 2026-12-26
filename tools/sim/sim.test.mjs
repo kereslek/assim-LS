@@ -20,6 +20,8 @@ import { fakeRaw, fakeData, COIN, CAKE } from './fake.mjs';
 import { paidBetween, rewardGain, gaugeAt } from './farm.mjs';
 import { USDC, WETH } from './coins.mjs';
 import { fingerprint, PROTOCOL } from './protocol.mjs';
+import { judge, kept } from './judge.mjs';
+import { finalTable } from './finaltable.mjs';
 import { start as startMonths, runTo, carry, flush } from './months.mjs';
 
 const T = 24 * 20, H0 = 24 * 8, H1 = T - 1;
@@ -242,4 +244,25 @@ test('luck: chance alone rarely passes, a real edge does', () => {
   assert.ok(realityCheck([...Array.from({ length: 19 }, (_, k) => noise(k)), noise(99, 0.01)], D30).p < 0.05);
   const r = range([1, 1, 1, 1, 1, 1, 1, 1, 1, 1], draws(10, { reps: 50 })); assert.equal(r.lo, 10); assert.equal(r.pUp, 1);
   assert.deepEqual(daily(Array.from({ length: 49 }, (_, i) => [i, i])), [24, 24]); assert.equal(maxDrawdown([[0, 100], [1, 50], [2, 120], [3, 90]]), 0.5);
+});
+
+// Made-up results of the whole contest: days of a market everybody shares, noise of each wallet's own, and a planted edge.
+function results(edge, { days = 274, farmed = 0 } = {}) {
+  const one = (g, over = 0, name = g.id) => {
+    let v = g.usd; const daily = [[0, v]], ends = MONTHS.map((m) => Math.round((m.to - MONTHS[0].from) / 86400)), months = [];
+    for (let d = 1; d <= days; d++) { v += g.usd * (0.004 * (rnd('market', d) - 0.5) + (g.idle ? 0 : 0.002 * (rnd('own', name, d) - 0.5) + over)); daily.push([d * 24, v]); if (ends.includes(d)) months.push([MONTHS[ends.indexOf(d)].id, v]); }
+    if (months.length < 9) months.push([MONTHS[8].id, v]); return { g, start: g.usd, end: v, daily, hourly: daily, months, led: {}, closed: [], blind: [] };
+  };
+  const grid = makeGrid().map((g) => { const r = one(g, edge(g)); r.blind = [1, 2, 3].map((i) => ({ id: `${g.id} blind ${i}`, values: one({ ...g, id: `${g.id} b${i}` }).months })); return r; });
+  return [...grid, ...SCENARIOS.map((g) => one(g, g.id === 'S03' ? farmed : 0)), ...PILOT10.map((g) => one({ ...g, pilot: true })), ...['ethereum', 'base'].map((c) => one({ id: `hold ETH (${c})`, chain: c, usd: 25_000, idle: true, baseline: true }, 0))];
+}
+test('the judge: a planted switch is found and named, the finalists follow the recipe; without an edge the luck test says so', () => {
+  assert.equal((MONTHS.at(-1).to - MONTHS[0].from) / 86400, 274);
+  const J = judge(results((g) => (g.group === 'est' && g.width === 2 ? 0.0005 : 0), { farmed: 0.0004 }), { reps: 400 }), w = J.est.find((x) => x.switch === 'width');
+  assert.ok(w.kept && w.best === '2' && w.wins === 3); const v = w.values.find((x) => x.value === '2'); assert.ok(v.luck < 0.02 && v.all > 40, JSON.stringify(v)); assert.equal(kept(J.est).width, 2);
+  const [e, s, f, x, l] = J.finalists; assert.deepEqual([e.id, s.id, f.id, x.id, l.id], ['E', 'S', 'F', 'X', 'L']); assert.equal(e.width, 2); assert.equal(e.usd, 25_000); assert.equal(s.usd, 5000); assert.notEqual(x.chain, e.chain);
+  assert.equal(f.pool, SCENARIOS.find((q) => q.id === 'S03').pool); assert.equal(f.width, 2); assert.equal(f.farm, 'sell'); for (const g of [e, s, x, l]) assert.ok(new Policy(toPolicy(g))); assert.ok(new Policy(scenarioPolicy(f)));
+  assert.equal(J.luck.settings, PROTOCOL.tested); assert.ok(J.luck.vsEth.p < 0.05); const best = J.grid.reduce((a, b) => (b.per1k > a.per1k ? b : a)); assert.equal(best.beats, 1);
+  const N = judge(results(() => 0), { reps: 400 }); assert.ok(N.luck.vsEth.p > 0.05, String(N.luck.vsEth.p)); assert.ok(Math.min(...N.est.flatMap((y) => y.values.map((z) => z.luck))) > 0.02);
+  const F = [J.grid[0], J.grid[1]], t = finalTable(F, J.ba, { wash: [{ ...F[0], end: F[0].end - 0.1 * F[0].start }] }); assert.ok(Math.abs(t.rows[0].gain - t.rows[0].stress.wash - 0.1) < 1e-9); assert.equal(t.rows[1].stress.wash, null); assert.ok(Math.abs(t.rows[0].thirds.reduce((a, b) => a + b, 0) / 1000 - t.rows[0].gain) < 1e-9);
 });

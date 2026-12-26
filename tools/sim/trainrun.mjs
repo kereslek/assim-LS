@@ -1,5 +1,6 @@
-// Runs wallets through the training months: node tools/sim/trainrun.mjs --chain base --who grid|scenarios|baselines|all --out DIR
+// Runs wallets through the training months: node tools/sim/trainrun.mjs --chain base --who grid|scenarios|pilot|baselines|finalists|all --out DIR
 //   --months 2025-12,2026-01   (default: all nine, in order)   --part 0/2 (every second wallet)   --twins 20   --stress KIND
+//   --judged FILE   where the finalists are written (judge.mjs)
 //   --check FILE   what the chain said about an earlier pass (traincheck.mjs): swap answers and fee corrections
 // Writes one file per wallet: a row a day, every range, every swap; blind twins and later starts as their value a month.
 import fs from 'node:fs';
@@ -34,6 +35,7 @@ function build(chain) {
   if ((who === 'scenarios' || who === 'all') && chain === 'base') out.push(...SCENARIOS);
   if (who === 'pilot' || who === 'all') out.push(...PILOT10.filter((g) => g.chain === chain).map((g) => ({ ...g, pilot: true }))); // tested before: counted in the luck test
   if (who === 'baselines' || who === 'all') out.push(...BASELINES.map((b) => ({ ...b, id: `${b.id} (${chain})`, chain })));
+  if (who === 'finalists') out.push(...JSON.parse(fs.readFileSync(arg('judged'), 'utf8')).finalists.filter((g) => g.chain === chain)); // as judge.mjs built them, from the training months alone
   const only = arg('only'); return only ? out.filter((g) => only.split(',').includes(g.id)) : out;
 }
 const [part, parts] = (arg('part') || '0/1').split('/').map(Number), chain = arg('chain'), dir = path.resolve(arg('data', process.env.SIM_DATA || 'sim-data')), outDir = path.resolve(arg('out', 'train-out'));

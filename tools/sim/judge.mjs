@@ -38,20 +38,20 @@ export function switches(rs, group, { reps = 2000 } = {}) {
 }
 export const kept = (sw) => Object.fromEntries(sw.filter((x) => x.kept).map((x) => [x.switch, JSON.parse(x.best)]));
 
-export function judge(R) {
+export function judge(R, { reps = 2000 } = {}) {
   const grid = R.filter((r) => /^W/.test(r.g.id)), sc = R.filter((r) => r.g.scenario), pi = R.filter((r) => r.g.pilot), ba = R.filter((r) => r.g.baseline), eth = (chain) => ba.find((r) => r.g.id === `hold ETH (${chain})`);
   const days = (r) => { const d = r.daily.map((x) => x[1]); return d.slice(1).map((v, i) => (v - d[i]) / r.start); };
-  const n = Math.min(...[...grid, ...sc, ...pi].map((r) => days(r).length)), B = draws(n, { reps: 2000 }), edge = (r) => { const e = days(eth(r.g.chain)); return days(r).slice(0, n).map((x, i) => x - e[i]); };
+  const n = Math.min(...[...grid, ...sc, ...pi].map((r) => days(r).length)), B = draws(n, { reps }), edge = (r) => { const e = days(eth(r.g.chain)); return days(r).slice(0, n).map((x, i) => x - e[i]); };
   const all = [...grid, ...sc, ...pi], E = all.map(edge), P = all.map((r) => days(r).slice(0, n));
   for (const [i, r] of all.entries()) { r.per1k = ((r.end - r.start) / r.start) * 1000; r.ci = range(P[i], B); r.ciEth = range(E[i], B); r.dd = maxDrawdown(r.hourly); if (r.blind?.length) { const b = r.blind.map((x) => x.values.at(-1)[1] - r.start); r.beats = b.filter((x) => x < r.end - r.start).length / b.length; r.blindMid = quantile(b, 0.5); } }
   const luck = { settings: all.length, vsEth: realityCheck(E, B), vsUsdc: realityCheck(P, B) }; for (const k of ['vsEth', 'vsUsdc']) luck[k].id = all[luck[k].which].g.id;
-  const est = switches(grid.filter((r) => r.g.group === 'est'), 'est'), small = switches(grid.filter((r) => r.g.group === 'small'), 'small');
+  const est = switches(grid.filter((r) => r.g.group === 'est'), 'est', { reps }), small = switches(grid.filter((r) => r.g.group === 'small'), 'small', { reps });
   const D0 = PROTOCOL.default, strip = ({ usd, ...x }) => x, e = { ...D0, ...strip(kept(est)), usd: D0.usd }, s = { ...D0, ...PROTOCOL.defaultSmall, ...strip(kept(small)), usd: PROTOCOL.defaultSmall.usd };
   // the farmed scenarios against their unstaked or Uniswap twin (same pair, same width)
   const twin = { S01: ['S05', 'S07'], S02: ['S05', 'S07'], S03: ['S06', 'S08'], S04: ['S06', 'S08'], S10: ['S11'], S12: ['S07'], S13: ['S08'], S14: ['S08'], S16: ['S11'] }, by = new Map(sc.map((r) => [r.g.id, r]));
   const farmed = sc.filter((r) => twin[r.g.id]).filter((r) => { const a = thirdsOf(r), b = twin[r.g.id].map((x) => thirdsOf(by.get(x))); return a.filter((x, t) => b.every((y) => x > y[t])).length >= 2; }).sort((a, b) => b.per1k - a.per1k);
   const lucky = [...grid].sort((a, b) => b.ci.lo / 1 - a.ci.lo / 1)[0];
-  return { grid, sc, pi, ba, luck, est, small, finalists: [{ id: 'E', ...e }, { id: 'S', ...s }, ...(farmed[0] ? [{ id: 'F', ...farmed[0].g }] : []), { id: 'X', ...e, chain: e.chain === 'base' ? 'ethereum' : 'base', farm: e.chain === 'base' ? 'none' : e.farm }, { id: 'L', ...lucky.g }] };
+  return { grid, sc, pi, ba, luck, est, small, finalists: [{ id: 'E', ...e }, { id: 'S', ...s }, ...(farmed[0] ? [{ ...farmed[0].g, id: 'F', from: farmed[0].g.id }] : []), { id: 'X', ...e, chain: e.chain === 'base' ? 'ethereum' : 'base', farm: e.chain === 'base' ? 'none' : e.farm }, { ...lucky.g, id: 'L', from: lucky.g.id }] };
 }
 if (import.meta.url === `file://${process.argv[1]}`) {
   const dir = process.argv[process.argv.indexOf('--out') + 1], J = judge(load(dir)), f = (x, d = 0) => (x == null || !Number.isFinite(x) ? '—' : x.toFixed(d)), pc = (x) => f(100 * x, 1) + '%';
