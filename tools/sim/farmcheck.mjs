@@ -74,4 +74,22 @@ export async function claimsCheck(D, raw, clock, hB, { windows = 24, back = [24,
   });
   return out;
 }
-export { toAddress };
+// The same for Aerodrome: a stake taken out of a gauge pays its AERO in the same transaction (one of each in it, so they belong
+// together); what it had earned some hours before comes from the gauge itself (earned).
+const GW = topic('Withdraw(address,uint256,uint128)');
+export async function gaugeClaims(D, raw, clock, hB, { windows = 24, max = 150, back = [24, 12, 6, 3, 1], log = () => {} } = {}) {
+  const T = D.T, out = [], by = new Map(D.pools.filter((p) => p.dex === 'aerodrome' && D.farm.coin[p.i] >= 0).map((p) => [raw.follow[p.i].gauge, p])), logs = [], t0 = D.hours[hB] - 86400;
+  for (let i = 0; i < windows; i++) { const t = Math.floor(t0 + ((i + 0.5) * 86400) / windows), b = clock('base', t), r = await rpc(LOGNODE.base, 'eth_getLogs', [{ address: [...by.keys()], topics: [[GW, EV.aero]], fromBlock: hx(b - 99), toBlock: hx(b) }], { at: t }); if (Array.isArray(r)) logs.push(...r.map((l) => ({ l, t }))); }
+  const tx = new Map(); for (const x of logs) { const k = x.l.transactionHash + x.l.address; if (!tx.has(k)) tx.set(k, []); tx.get(k).push(x); }
+  const S = [...tx.values()].filter((v) => v.length === 2 && v.some((x) => x.l.topics[0] === GW) && v.some((x) => x.l.topics[0] === EV.aero)).map((v) => { const w = v.find((x) => x.l.topics[0] === GW), c = v.find((x) => x.l.topics[0] === EV.aero), block = parseInt(w.l.blockNumber, 16); return { p: by.get(w.l.address.toLowerCase()), id: BigInt(w.l.topics[2]), user: toAddress(BigInt(w.l.topics[1])), reward: BigInt(c.l.data), block, t: w.t - (clock('base', w.t) - block) * 2 }; }).filter((x) => x.reward > 0n);
+  // most stakes taken out are bots' that lived for minutes: first which of them were already there hours before
+  for (const x of S) { x.hE = Math.floor((x.t - D.hours[0]) / 3600); x.f = raw.follow[x.p.i]; x.N = AERO_NFT[x.f.factory]; x.due = call(x.f.gauge, 'earned(address,uint256)', [adr(x.user), u(x.id)]); x.pos = call(x.N, 'positions(uint256)', [u(x.id)]); }
+  for (const hE of new Set(S.map((x) => x.hE))) for (const k of [...back].sort((a, b) => a - b)) { const l = S.filter((x) => x.hE === hE && (k === Math.min(...back) || x.k)), a = await many(l.flatMap((x) => [x.pos, x.due]), hE - k, D, clock); l.forEach((x, i) => { const y = readNftPos(a[2 * i]), d = a[2 * i + 1]; if (y && d && d[0] <= x.reward && (!x.k || y.L === x.y.L)) Object.assign(x, { k, y, was: d[0] }); }); }
+  const old = S.filter((x) => x.k).sort((a, b) => rnd('c', String(a.id)) - rnd('c', String(b.id))).slice(0, max); log(`${logs.length} events, ${S.length} stakes taken out and paid, ${old.length} of them hours old`);
+  await mapLimit(old, 3, async (x) => {
+    const [p0, d0] = (await multicall('base', [x.pos, x.due], x.block - 1, { at: x.t })).map(words), info = readNftPos(p0); if (!info || !d0 || info.L !== x.y.L) return; // changed in between
+    let est = 0; for (let t = x.hE - x.k + 1; t <= x.hE + 1; t++) { const g = rewardGain(D, x.p.i, t, { lo: info.lo, hi: info.hi, L: 1e-9 }); if (g == null) return; est += (g / 1e-9) * Number(info.L) * (t <= x.hE ? 1 : (x.t - D.hours[x.hE]) / 3600); }
+    out.push({ pool: x.p.name, p: x.p.i, booked: d0[0] > 0n ? Number(x.reward) / Number(d0[0]) : NaN, half: ((info.hi - info.lo) / 2) * Math.log(1.0001), hours: x.k, truth: Number(x.reward - x.was) / 1e18, est });
+  });
+  return out;
+}

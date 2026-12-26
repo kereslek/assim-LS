@@ -104,8 +104,8 @@ if (what === 'stakers') { // a farm's real stakers over whole past days
   console.log(line('coins handed out ÷ the staked liquidity seen = what the counter says a unit got (hours with a steady stake)', q));
 }
 if (what === 'claims') {
-  const { claimsCheck } = await import('./farmcheck.mjs'), rows = [];
+  const F = await import('./farmcheck.mjs'), claimsCheck = arg('only') === 'aero' ? F.gaugeClaims : F.claimsCheck, rows = [];
   for (const d of arg('days', '10,25,40,55').split(',').map(Number)) { rows.push(...await claimsCheck(D, raw, clock, d * 24, { windows: Number(arg('windows', 24)), log: console.log })); save(rows); }
-  const g = rows.filter((x) => x.hours > 0); console.log(`${rows.length} payouts; paid ÷ waiting just before: ${line('', rows.map((x) => x.booked - 1))}`); ratios('payouts against the engine', g); ratios('over 6 hours or more', g.filter((x) => x.hours >= 6));
+  const g = rows.filter((x) => x.hours > 0); console.log(`${rows.length} payouts; paid ÷ waiting just before: ${line('', rows.map((x) => x.booked - 1).filter(Number.isFinite))}`); ratios('payouts against the engine', g); ratios('over 6 hours or more', g.filter((x) => x.hours >= 6));
 }
 console.log(JSON.stringify(netStats.byHost));

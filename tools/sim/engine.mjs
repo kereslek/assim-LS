@@ -44,6 +44,7 @@ export function quoteFlat(D, p, h, side, amt) {
 // ETH 5-13% under the market to three wallets). When it is the only way out it may be used, but no swap ever comes out
 // above the market.
 export const ROUTE_OFF = 0.003;
+export const ROUTE_SHARE = 0.1; // nor is a swap sent through a pool that holds less than ten times its size: its liquidity can end one tick away
 export function offMarket(D, p, h) { const s = D.sp[p.i * D.T + h], u0 = D.usd[p.c0 * D.T + h], u1 = D.usd[p.c1 * D.T + h]; return Math.log((s * s * 10 ** (p.d0 - p.d1) * u1) / u0); }
 // The price a range is counted at: the pool's own, but never more than 3% off the market. Now and then a drained pool ends an
 // hour at an absurd price (one stood at the end of the price scale: a $1,000 wallet was "worth" 10^23 dollars for an hour). It
@@ -59,6 +60,7 @@ export function bestRoute(D, h, a, b, amt, { skip = null, via = [], anyPrice = f
     for (const p of D.pairPools.get(x < y ? `${x}-${y}` : `${y}-${x}`) || []) {
       if (skip && skip.has(p.i)) continue;
       const side = p.c0 === x ? 0 : 1; if (!anyPrice && !((side === 0 ? 1 : -1) * offMarket(D, p, h) <= feeAt(D, p, h) + ROUTE_OFF)) continue;
+      if (!anyPrice && D.tvl[p.i * D.T + h] > 0 && q * D.usd[x * D.T + h] > ROUTE_SHARE * D.tvl[p.i * D.T + h]) continue;
       const o = quotePool(D, p, h, side, q * 10 ** (side === 0 ? p.d0 : p.d1)) / 10 ** (side === 0 ? p.d1 : p.d0);
       if (o > r.out) r = { out: o, p };
     }
