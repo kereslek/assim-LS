@@ -9,7 +9,8 @@
 set -euo pipefail; WHO="${WHO:-all}"
 C="${1:?chain}"; D="--data ${SIM_DATA:?} --chain $C${MONTHS:+ --months $MONTHS}${RULE:+ --rule $RULE}"; O="${OUT:?}"; W="--who $WHO"; mkdir -p "$O/pass" "$O/final"
 K="$O/pass/check-$C.json"; [ -n "${SEED:-}" ] && [ ! -f "$K" ] && cp "$SEED/check-$C.json" "$K"; quiet() { grep --line-buffered -v -E 'Warning|trace-warnings' || true; }
-node tools/sim/trainrun.mjs $D $W --twins 0 --out "$O/pass" | quiet
+known=""; [ -f "$K" ] && known="--check $K" # answers from an earlier start or from SEED
+node tools/sim/trainrun.mjs $D $W --twins 0 $known --out "$O/pass" | quiet
 last=none
 for i in 1 2 3 4 5; do
   node tools/sim/traincheck.mjs $D --out "$O/pass" 2>&1 | quiet; now=$(md5sum < "$K"); [ "$now" = "$last" ] && break; last="$now" # nothing new was asked or corrected: settled
