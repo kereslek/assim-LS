@@ -62,6 +62,7 @@ export class Policy {
       if (o.exitDecay != null && x.opened <= q - 72 && day != null && s.fee0 != null && day < o.exitDecay * s.fee0) { acts.push({ do: 'close', id: x.id, why: 'fees dried up' }); leaving.add(x.id); continue; }
       if (o.exitDev != null && f && Math.abs(f.dev) > o.exitDev) { acts.push({ do: 'close', id: x.id, why: 'price off market' }); leaving.add(x.id); continue; }
       if (o.exitDrain != null && tick != null && inside && L < o.exitDrain * s.L0 && x.opened <= q - 6) { const m = f?.Lmed; if (m != null && m < o.exitDrain * s.L0) { acts.push({ do: 'close', id: x.id, why: 'liquidity left' }); leaving.add(x.id); continue; } }
+      if (o.farm !== 'none' && !x.staked && view.farm(x.p, q)) acts.push({ do: 'stake', id: x.id }); // the farm pays (again): a week's payment comes some hours after the last one ran out
       if (o.farm === 'sell' && x.staked && (h - x.opened) % o.harvestH === 0) acts.push({ do: 'harvest', id: x.id, sell: true });
       if (x.full || o.trigger === 'none') continue;
       // re-centring
@@ -84,7 +85,7 @@ export class Policy {
       this.st.delete(x.id); // the new range starts its own memory
     }
     const farm = (i) => o.farm !== 'none' && !!view.farm(i, q); // staked only where the farm pays now
-    for (const a of acts) { if (a.do !== 'harvest') a.sell = o.farm === 'sell'; if (a.do === 'rerange') a.stake = farm(me.pos.find((x) => x.id === a.id).p); }
+    for (const a of acts) { if (a.do !== 'harvest' && a.do !== 'stake') a.sell = o.farm === 'sell'; if (a.do === 'rerange') a.stake = farm(me.pos.find((x) => x.id === a.id).p); }
     if (!review) return acts;
     const staying = me.pos.filter((x) => !leaving.has(x.id)), total = me.value, slot = (total * (1 - o.reserve)) / o.n;
     const ranked = this.ranked(view, slot, held);
