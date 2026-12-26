@@ -9,7 +9,7 @@ import path from 'node:path';
 import { ticksInWord } from '../../lib/v3math.mjs';
 import { decodeWords, encodeCall } from '../../lib/abi.mjs';
 import { suggestRange } from '../../lib/economics.mjs';
-import { multicall, mapLimit } from './net.mjs';
+import { multicall, mapLimit, paceLine } from './net.mjs';
 import { writeGz, readGz } from './discover.mjs';
 import { CH } from './collect.mjs';
 import { HOUR, isoH } from './period.mjs';
@@ -44,7 +44,7 @@ export async function ladderStep({ dir, clock, D, from = -Infinity, tag = null, 
   const { chain, T, hours } = D, part = tag ? '-' + tag : ''; let n = 0, bad = 0, seenDays = 0; const t0 = Date.now();
   const days = []; for (let h = 0; h + 1 < T; h += 24) if (hours[h] >= from) days.push(h);
   if (tag) days.reverse();
-  await mapLimit(days, 6, async (h0) => {
+  await mapLimit(days, 8, async (h0) => {
     const d = dayDir(dir, chain, hours[h0]), pf = path.join(d, `plan${part}.json.gz`); let plan = null;
     if (fs.existsSync(pf)) plan = readGz(pf);
     else {
@@ -63,7 +63,7 @@ export async function ladderStep({ dir, clock, D, from = -Infinity, tag = null, 
       const a = await multicall(chain, by.flatMap((p) => plan[p.id].z.map((t) => tickCall(chain, p, t))), clock(chain, hours[h]), { at: hours[h] }); let k = 0; const o = {};
       if (a.filter((x) => x == null).length > 0.02 * a.length) { bad++; continue; }
       for (const p of by) o[p.id] = plan[p.id].z.map(() => { const w = words(a[k++]), o = p.dex === 'aerodrome' ? 3 : 2; return w && w[0] > 0n ? [w[o].toString(16), w[o + 1].toString(16), ...(o === 3 ? [w[5].toString(16)] : [])] : null; }); // Slipstream: the AERO growth beyond the tick too // null: not read, or no range ends there any more
-      writeGz(f, o); if (++n % 100 === 0) log(`${chain}: ladder ${n} hours read (${(n / ((Date.now() - t0) / 1000)).toFixed(2)}/s), ${bad} not read`);
+      writeGz(f, o); if (++n % 100 === 0) log(`${chain}: ladder ${n} hours read (${(n / ((Date.now() - t0) / 1000)).toFixed(2)}/s), ${bad} not read; ${paceLine()}`);
     }
     tick?.(++seenDays / days.length);
   });

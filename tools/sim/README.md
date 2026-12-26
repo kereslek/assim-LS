@@ -162,6 +162,10 @@ node tools/sim/train.mjs collect --chain base &
 node tools/sim/train.mjs status                      # percent and time left
 ```
 
+The Base samples can also be read in a hand-started job (`.github/workflows/sim-samples.yml`, `keyed-samples.mjs`: a second
+machine, with the project's Infura key and the free node); `take` compares its samples with the ones held here before it adds
+any (26 Dec 2026: 52 read both ways, all identical; 1,027 added).
+
 Newest month first; stopped at any moment, it goes on where it was. Months run from the 26th; each has its own list of pools
 (those that met the sample rule from 30 days before it to its end) and 14 days of history before it. Files, each written whole
 (a temporary name, then renamed):

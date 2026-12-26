@@ -7,9 +7,9 @@ import { assertOpen } from './period.mjs';
 export const HOSTS = Object.freeze({
   // archive state and logs of at most 100 blocks, both chains (probed Dec 2026)
   // (state reads are cheap there, log reads are not: each has its own pace)
-  'eth.drpc.org': { gap: 200, start: 350, max: 3 }, 'base.drpc.org': { gap: 200, start: 350, max: 3 },
+  'eth.drpc.org': { gap: 160, start: 220, max: 7 }, 'base.drpc.org': { gap: 200, start: 350, max: 3 },
   'eth.drpc.org#logs': { gap: 900, start: 1500, max: 2 }, 'base.drpc.org#logs': { gap: 1200, start: 2500, max: 1, rest: 15000 },
-  'mainnet.base.org': { gap: 200, start: 250, max: 5 }, // archive state, no logs
+  'mainnet.base.org': { gap: 160, start: 220, max: 8 }, // archive state, no logs
   'rpc.mevblocker.io': { gap: 350, start: 600, max: 2 }, // Ethereum archive state, and logs 1,000 blocks a call
   'coins.llama.fi': { gap: 250, start: 300, max: 2 },
 });
@@ -68,6 +68,7 @@ export async function ask(url, init = {}, { timeout = 30000, tries = 5, fetchFn 
   return null;
 }
 
+export const paceLine = () => Object.entries(netStats.byHost).map(([h, x]) => `${h} ${x.requests} asked, ${x.busy} busy, ${x.failed} failed, gap ${x.gap}`).join('; ');
 export const hx = (n) => '0x' + Math.round(n).toString(16);
 const body = (method, params) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
 // at: the moment (s) the read is about; refused when it lies in the locked exam.
@@ -87,7 +88,7 @@ export async function multicall(chain, calls, block, { at, chunk = 1100, nodes =
     let big = false;
     for (let i = 0; i < 2 * nodes.length && !big; i++) {
       const u = nodes.reduce((m, x) => (freeAt(x) < freeAt(m) ? x : m));
-      const r = await rpc(u, 'eth_call', params, { at, tries: 2 });
+      const r = await rpc(u, 'eth_call', params, { at, tries: 2, timeout: 12000 }); // a node that hangs is left for the other one
       const d = typeof r === 'string' ? decodeAggregate3(r) : null;
       if (d && d.length === q.length) return d;
       big = !!r?.tooBig;

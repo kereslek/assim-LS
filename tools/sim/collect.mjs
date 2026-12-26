@@ -126,7 +126,7 @@ async function stateStep({ dir, clock, from, to, tag = null, chains = CHAINS, ti
     for (let t = from; t <= to; t += HOUR) ts.push(t);
     if (tag) ts.reverse(); // newest first
     let done = 0, bad = 0, skipped = 0; const t0 = Date.now();
-    await mapLimit(ts, 3, async (t) => {
+    await mapLimit(ts, 5, async (t) => {
       const files = stateFiles(dir, chain, t), have = new Set();
       for (const f of files) for (const [id, r] of Object.entries(readGz(f).rows)) if (r !== null) have.add(id);
       const want = F.filter((p) => !have.has(p.id));
