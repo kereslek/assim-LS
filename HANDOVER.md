@@ -344,7 +344,7 @@ Restore in this order: **verify → code → data → D1 → secrets → Worker 
 `/vault/staging/assim-ls/<YYYY-MM-DD>/` holds: `code/latest.bundle`, `data/latest/…` (newest sealed data backup folder,
 unchanged), `archive/latest/…` (newest sealed D1 copy), `HANDOVER.md`, `MANIFEST.json` (each file's size, SHA-256, UTC time;
 code head and branch, data stamp, archive stamp). The Sunday bundles (`code/weekly-<date>.bundle`; newest 4 kept in the bucket)
-are fetched once each into `/vault/staging/assim-ls/weekly/`. `/vault/staging/assim-ls/HANDOVER.md` is the newest copy.
+are fetched once each into `/vault/staging/assim-ls/weekly/`. From the next copy of the script, `/vault/staging/assim-ls/sim/` holds the wallet simulator's data (bucket `assim-ls-sim`, each SQL file once; `tools/simstore/README.md` unpacks it): that needs the vault's read-only R2 token widened to that bucket, and the updated script on the vault (open on 26 Dec 2026); without either the rest of the night goes on as before. `/vault/staging/assim-ls/HANDOVER.md` is the newest copy.
 The nightly pull is `tools/vault/75-assim-ls.sh` in this repo, installed on the vault as `/opt/vault/jobs/75-assim-ls.sh` and
 run by the vault's own runner (systemd timer, 03:00 local time, secrets from `/etc/vault/secrets.env`). It verifies every file
 against `MANIFEST.json`, runs `git bundle verify`, fails if the backup is over 48 h old, and never deletes anything: each night

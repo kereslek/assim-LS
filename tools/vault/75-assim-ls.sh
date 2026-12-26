@@ -4,11 +4,13 @@
 #                                           archive/latest/, HANDOVER.md, MANIFEST.json)
 #   /vault/staging/assim-ls/weekly/         the Sunday bundles (code/weekly-<date>.bundle), each fetched once
 #   /vault/staging/assim-ls/HANDOVER.md     the newest handover file
+#   /vault/staging/assim-ls/sim/            the wallet simulator's data as SQL files (bucket assim-ls-sim), each fetched once
 # then verifies every file against MANIFEST.json (size + SHA-256), runs `git bundle verify` on the code bundle in a
 # temporary `git init` folder, and fails if anything doesn't match or the backup is older than 48 hours.
 # Copy-only: never deletes a vault file. A failed night's download is kept as <date>.failed-<HHMMSS> for inspection.
 # Needs: rclone, git, python3, sha256sum. Secrets (from /etc/vault/secrets.env):
-#   ASSIM_R2_ACCESS_KEY_ID, ASSIM_R2_SECRET_ACCESS_KEY (a read-only R2 token for this bucket), ASSIM_R2_ENDPOINT
+#   ASSIM_R2_ACCESS_KEY_ID, ASSIM_R2_SECRET_ACCESS_KEY (a read-only R2 token for this bucket, and
+#   for assim-ls-sim: without that one the simulator's files are left out and the line says so), ASSIM_R2_ENDPOINT
 set -euo pipefail
 
 NAME=assim-ls
@@ -132,4 +134,16 @@ mv -- "$INC" "$DEST"
 INC=""
 [ -f "$DEST/HANDOVER.md" ] && cp -f -- "$DEST/HANDOVER.md" "$BASE/HANDOVER.md"
 
-echo "$NAME: code $(numfmt --to=iec "$CODE_BYTES"), data $DATA_DATE, archive $ARCHIVE_DATE$ARCHIVE_NOTE, verified"
+# 5. the simulator's data: public market data that can be collected again, so a failure here never fails the night. Parts never
+#    change once stored: each is fetched once; one that isn't a whole gzip file is set aside and fetched again the next night
+SIM="sim data: not copied (the R2 token can't read assim-ls-sim yet)"
+if mkdir -p "$BASE/sim" && rclone copy "${S3[@]}" --include "sim-*.sqlite.gz" --include "run-*.sqlite.gz" --ignore-existing --quiet ":s3:assim-ls-sim/parts" "$BASE/sim" 2>/dev/null; then
+  BAD=0; N=0
+  for f in "$BASE"/sim/*.sqlite.gz; do
+    [ -f "$f" ] || continue
+    if gzip -t "$f" 2>/dev/null; then N=$((N + 1)); else mv -- "$f" "$f.failed-$(date +%Y%m%d%H%M%S)"; BAD=$((BAD + 1)); fi
+  done
+  SIM="sim data $N files$([ "$BAD" -gt 0 ] && echo ", $BAD damaged and set aside" || true)"
+fi
+
+echo "$NAME: code $(numfmt --to=iec "$CODE_BYTES"), data $DATA_DATE, archive $ARCHIVE_DATE$ARCHIVE_NOTE, verified; $SIM"
