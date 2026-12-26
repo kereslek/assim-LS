@@ -32,14 +32,21 @@ const kindOfPool = (p) => (p.dex === 'pancakeswap' ? 'pcs' : p.v);
 // nobody asked about, until the next answer; those hours are asked too as soon as a wallet wants to trade there.
 export function quotePool(D, p, h, side, amt) {
   const f = D.quoteFix?.get(`${p.i}:${h}:${side}`) || thin(D, p, h, side), o = quoteFlat(D, p, h, side, amt);
-  return f ? o * f[1] ** Math.min(3, amt / f[0]) : o;
+  return f ? o * answered(f, amt) : o;
+}
+// f: one answer [raw amount, chain ÷ engine] or several in order of amount. At an amount that was asked: the answer; between two:
+// in between; under the smallest: less in proportion; over the largest: more, at most three times.
+export function answered(f, amt) {
+  if (!Array.isArray(f[0])) return f[1] ** Math.min(3, amt / f[0]);
+  const i = f.findIndex((x) => x[0] >= amt); if (i < 0) return f.at(-1)[1] ** Math.min(3, amt / f.at(-1)[0]); const [b, y] = f[i];
+  if (i === 0) return y ** (amt / b); const [a, x] = f[i - 1]; return Math.exp(Math.log(x) + ((Math.log(y) - Math.log(x)) * (amt - a)) / (b - a));
 }
 function thin(D, p, h, side) {
   if (!D.quoteFix || D.askFirst === false) return null; // askFirst: the quote rule, off for the runs without it (it came after the freeze)
   if (D.thinOf !== D.quoteFix) { D.thinOf = D.quoteFix; D.thin = new Map(); for (const [k, v] of D.quoteFix) { const [i, t, s] = k.split(':'), n = i + ':' + s; if (!D.thin.has(n)) D.thin.set(n, []); D.thin.get(n).push([Number(t), v]); } }
   const l = D.thin.get(p.i + ':' + side); if (!l) return null;
   let b = null; for (const x of l) if (!b || Math.abs(x[0] - h) < Math.abs(b[0] - h)) b = x;
-  return b[1][1] < 0.98 ? b[1] : null;
+  return (Array.isArray(b[1][0]) ? b[1] : [b[1]]).some((x) => x[1] < 0.98) ? b[1] : null;
 }
 export function quoteFlat(D, p, h, side, amt) {
   const k = p.i * D.T + h, L = D.L[k], s = D.sp[k];

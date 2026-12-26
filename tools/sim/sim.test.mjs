@@ -164,6 +164,7 @@ test('a bot asks first: a pool the chain says is thin is not entered, the next o
   assert.ok(![...w.closed, ...w.pos].some((q) => q.p === first.i)); assert.ok(w.pos.length > 0); const no = w.notes.filter((x) => /not moved/.test(x.note)); assert.ok(no.length && no.every((x) => x.swaps.length)); assert.ok(no.every((x, i) => !i || x.h - no[i - 1].h >= 1));
   const dumb = run(thin, { faults: { anyPrice: true } }, o); assert.ok(dumb.led.swap > 10 * w.led.swap); // the planted fault: a bot that does not ask
   const off = run({ ...thin, askFirst: false }, {}, o); assert.ok([...off.closed, ...off.pos].some((q) => q.p === 2)); assert.equal(off.notes.filter((x) => /not moved/.test(x.note)).length, 0); // the runs without the rule
+  const many = { ...D, quoteFix: new Map([[`${first.i}:${H0}:0`, [[1e5, 0.9], [1e6, 0.5]]]]) }, at = (amt) => quotePool(many, first, H0, 0, amt) / quotePool(D, first, H0, 0, amt); assert.ok(Math.abs(at(1e5) - 0.9) < 1e-9 && Math.abs(at(1e6) - 0.5) < 1e-9 && at(5e5) < 0.9 && at(5e5) > 0.5 && at(5e4) > 0.9 && at(2e6) < 0.5); // every amount asked about gets its own answer
   const old = { ...D, thin: undefined, thinOf: undefined, quoteFix: new Map([[`${first.i}:5:0`, [1, 0.99]]]) }; assert.equal(quotePool(old, first, H0, 0, 1e6), quotePool(D, first, H0, 0, 1e6)); // a good answer says nothing about other hours
 });
 

@@ -40,18 +40,21 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const clock = makeClock(JSON.parse(fs.readFileSync(path.join(dir, 'eth-midnights.json'), 'utf8'))), f = path.join(out, `check-${chain}.json`), J = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : { quotes: {}, fix: {} }, SEEN = (J.seen ||= {}), months = MONTHS.filter((m) => !arg('months') || arg('months').split(',').includes(m.id));
   const W = fs.readdirSync(out).filter((x) => x.endsWith('.json') && !/^(audits|check|judged)/.test(x)).map((x) => JSON.parse(fs.readFileSync(path.join(out, x), 'utf8'))).filter((r) => r.g.chain === chain && !r.g.idle);
   if (!W.length) { fs.writeFileSync(f, JSON.stringify(J)); console.log('no wallets to check'); process.exit(0); }
+  // every answer is kept, in order of the amount asked about
+  for (const [k, v] of Object.entries(J.quotes)) if (!Array.isArray(v[0])) J.quotes[k] = [v];
+  const keep = (k, raw, x) => { const l = (J.quotes[k] ||= []); if (!l.some((q) => Math.abs(raw / q[0] - 1) < 0.002)) { l.push([raw, x]); l.sort((a, c) => a[0] - c[0]); } };
   // raw state rows by absolute hour, a file at a time
   const memo = new Map(), rowAt = (h, id) => { if (!memo.has(h)) { if (memo.size > 400) memo.clear(); const d = path.join(dir, 'state', chain, isoH(h * 3600).slice(0, 10)), o = {}; let l = []; try { l = fs.readdirSync(d); } catch { /* none */ } for (const x of l.filter((y) => y.startsWith(isoH(h * 3600).slice(11) + '-') && y.endsWith('.gz'))) for (const [k, r] of Object.entries(readGz(path.join(d, x)).rows)) if (Array.isArray(r)) o[k] = r; memo.set(h, o); } return memo.get(h)[id]; };
   let tot = { swaps: 0, declined: 0, usd: 0, kind: 0, refused: 0, ranges: 0, fees: 0, over: 0, under: 0, tight: 0 }; const errs = [], worst = [], fixes = {}; // by pool, edges and opening hour: the truth about a range is the same for every wallet
   for (const m of months) {
     const D = indexPairs(loadData(dir, chain, { from: Math.max(FIRST, m.from - 30 * DAY), to: m.to, tag: m.id }, { ladder: false })), raw = D.raw, b = baseH(D), pi = new Map(D.pools.map((p) => [p.id, p.i])), ci = new Map(D.coins.map((c, i) => [c.addr, i])), T = D.T, m0 = m.from / HOUR, m1 = m.to / HOUR;
-    D.askFirst = arg('rule') !== 'off'; D.quoteFix = new Map(Object.entries(J.quotes).map(([k, v]) => { const [id, h, s] = k.split(':'); return pi.has(id) ? [`${pi.get(id)}:${Number(h) - b}:${s}`, v] : null; }).filter(Boolean));
+    D.askFirst = arg('rule') !== 'off'; D.quoteFix = new Map(Object.entries(J.quotes).map(([k, v]) => { const [id, h, s] = k.split(':'); return pi.has(id) ? [`${pi.get(id)}:${Number(h) - b}:${s}`, [...v]] : null; }).filter(Boolean));
     if (what.includes('swaps')) {
       const byH = new Map(); let n = 0;
       for (const r of W) for (const t of [...r.trades, ...r.notes.flatMap((n) => n.swaps || []).map((x) => ({ ...x, refused: true }))]) if (t.h >= m0 && t.h < m1 + (m === MONTHS.at(-1) ? 1 : 0)) { let c = ci.get(t.a), amt = t.amt; for (const id of t.path) { const p = D.pools[pi.get(id)]; if (!p) break; const h = t.h - b, side = p.c0 === c ? 0 : 1, raw0 = amt * 10 ** (side === 0 ? p.d0 : p.d1); if (!(raw0 >= 1000)) break; /* nothing came out of the first leg: no question for the second */ if (!byH.has(h)) byH.set(h, []); byH.get(h).push({ p, h, side, raw: raw0, w: r.g.id, refused: !!t.refused, usd: amt * D.usd[c * T + h] }); n++; const o = quotePool(D, p, h, side, raw0); amt = o / 10 ** (side === 0 ? p.d1 : p.d0); c = side === 0 ? p.c1 : p.c0; } }
       await mapLimit([...byH], 6, async ([h, list]) => {
         // asked before at (nearly) the same size: the answer stands
-        const known = (s) => { const q = J.quotes[`${s.p.id}:${h + b}:${s.side}`]; return q && Math.abs(s.raw / q[0] - 1) < 0.002 ? q : null; }, all = list; list = all.filter((s) => !known(s));
+        const known = (s) => J.quotes[`${s.p.id}:${h + b}:${s.side}`]?.find((q) => Math.abs(s.raw / q[0] - 1) < 0.002), all = list; list = all.filter((s) => !known(s));
         for (const s of all) { const q = known(s); if (q) s.chain = quoteFlat(D, s.p, h, s.side, s.raw) * q[1]; }
         const at = D.hours[h], blk = clock(chain, at), A = list.filter((s) => s.p.dex !== 'aerodrome'), S = list.filter((s) => s.p.dex === 'aerodrome');
         const a = await multicall(chain, A.map((s) => quoteCall(chain, s.p, raw.follow[s.p.i], s.side, s.raw)), blk, { at, chunk: 60 });
@@ -59,7 +62,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         for (let i = 0; i < A.length; i++) if (a[i] == null || !a[i].ok) a[i] = (await multicall(chain, [quoteCall(chain, A[i].p, raw.follow[A[i].p.i], A[i].side, A[i].raw)], blk, { at }))[0];
         A.forEach((s, i) => { const q = words(a[i]); s.chain = q ? Number(q[0]) : null; s.no = a[i] != null && !a[i].ok; });
         if (S.length) (await walkQuotes(chain, blk, at, S, { fee: (s) => feeAt(D, s.p, h), state: (s) => ({ tick: D.tick[s.p.i * T + h], sp: D.sp[s.p.i * T + h], L: D.L[s.p.i * T + h] }) })).forEach((x, i) => { S[i].chain = x; });
-        for (const s of all) { const flat = quoteFlat(D, s.p, h, s.side, s.raw), eng = quotePool(D, s.p, h, s.side, s.raw); if (!s.refused) { tot.swaps++; tot.usd += s.usd; } else tot.declined++; if (!(s.chain > 0)) { tot.refused++; if (s.no) J.quotes[`${s.p.id}:${h + b}:${s.side}`] ||= [s.raw, 1e-6]; continue; /* the quoter itself says no: it cannot be sold there */ } const e = eng / s.chain - 1; if (!s.refused) { errs.push(Math.abs(e)); tot.kind += e * s.usd; } if (!s.refused && Math.abs(e * s.usd) > 20) worst.push([Math.abs(e * s.usd), `${s.w} ${s.p.name} $${s.usd.toFixed(0)} ${pc(e)}`]); const k = `${s.p.id}:${h + b}:${s.side}`, x = s.chain / flat; if (!(J.quotes[k] && J.quotes[k][0] >= s.raw * 0.998)) J.quotes[k] = [s.raw, x]; }
+        for (const s of all) { const flat = quoteFlat(D, s.p, h, s.side, s.raw), eng = quotePool(D, s.p, h, s.side, s.raw); if (!s.refused) { tot.swaps++; tot.usd += s.usd; } else tot.declined++; if (!(s.chain > 0)) { tot.refused++; if (s.no) keep(`${s.p.id}:${h + b}:${s.side}`, s.raw, 1e-6); continue; /* the quoter itself says no: it cannot be sold there */ } const e = eng / s.chain - 1; if (!s.refused) { errs.push(Math.abs(e)); tot.kind += e * s.usd; } if (!s.refused && Math.abs(e * s.usd) > 20) worst.push([Math.abs(e * s.usd), `${s.w} ${s.p.name} $${s.usd.toFixed(0)} ${pc(e)}`]); const k = `${s.p.id}:${h + b}:${s.side}`, x = s.chain / flat; keep(k, s.raw, x); }
       });
     }
     if (what.includes('ranges')) {
