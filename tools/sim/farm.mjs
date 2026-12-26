@@ -122,9 +122,11 @@ export function addGauges(D, raw, token) {
 // read. By time: the share of the hour the price is expected to have spent inside (fees.mjs), and there by its part of the
 // staked liquidity at the price, its own included. That liquidity is the hour's own average, coins paid ÷ coins per unit.
 // Who else shares an hour's coins: coins paid ÷ coins per unit is the stake the counter saw. But the counter also runs up when the
-// price stands for a minute where almost nobody is staked: a range near the price gets nothing of that. So never less than the
-// smaller stake seen at the hour's two ends (found on real stakers: a few pools looked several times too good without this).
-export const sharers = (F, k) => { const a = F.staked[k - 1] || 0, b = F.staked[k] || 0; return F.per[k] > 0 ? Math.max(F.paid[k] / F.per[k], Math.min(a, b)) : Math.max(a, b); };
+// price stands for a minute where almost nobody is staked: a range near the price gets nothing of that. So when it
+// says a quarter or less of the smaller stake seen at the hour's two ends, that stake counts instead (found on real stakers: one
+// pool looked ten thousand times too good without this).
+export const sharers = (F, k) => { const a = F.staked[k - 1] || 0, b = F.staked[k] || 0; const x = F.per[k] > 0 ? F.paid[k] / F.per[k] : 0, m = Math.min(a, b); return !(x > 0) ? Math.max(a, b) : x * SPIKE < m ? m : x; };
+const SPIKE = 4; // tried on 3,242 real stakes: 1 pays 8% too little, 10 lets the spikes back in, 4 is 1.6% low in all
 export function rewardGain(D, p, h, { lo, hi, L }, faults = {}) {
   const F = D.farm, k = p * D.T + h; if (!F || F.coin[p] < 0) return 0;
   if (!F.ok[k] || !D.ok[k] || D.prev[k] < 0) return null;

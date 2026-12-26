@@ -62,7 +62,7 @@ export async function ladderStep({ dir, clock, D, from = -Infinity, tag = null, 
       if (!by.length) break; const f = path.join(d, `${String(h - h0).padStart(2, '0')}${part}.json.gz`); if (fs.existsSync(f)) continue;
       const a = await multicall(chain, by.flatMap((p) => plan[p.id].z.map((t) => tickCall(chain, p, t))), clock(chain, hours[h]), { at: hours[h] }); let k = 0; const o = {};
       if (a.filter((x) => x == null).length > 0.02 * a.length) { bad++; continue; }
-      for (const p of by) o[p.id] = plan[p.id].z.map(() => { const w = words(a[k++]), o = p.dex === 'aerodrome' ? 3 : 2; return w && w[0] > 0n ? [w[o].toString(16), w[o + 1].toString(16)] : null; }); // null: not read, or no range ends there any more
+      for (const p of by) o[p.id] = plan[p.id].z.map(() => { const w = words(a[k++]), o = p.dex === 'aerodrome' ? 3 : 2; return w && w[0] > 0n ? [w[o].toString(16), w[o + 1].toString(16), ...(o === 3 ? [w[5].toString(16)] : [])] : null; }); // Slipstream: the AERO growth beyond the tick too // null: not read, or no range ends there any more
       writeGz(f, o); if (++n % 100 === 0) log(`${chain}: ladder ${n} hours read (${(n / ((Date.now() - t0) / 1000)).toFixed(2)}/s), ${bad} not read`);
     }
     tick?.(++seenDays / days.length);
