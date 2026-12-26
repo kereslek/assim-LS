@@ -87,9 +87,13 @@ const ratios = (name, r) => { // engine against truth: the middle, the spread, t
   const g = r.filter((x) => x.truth > 0); if (!g.length) { console.log(`${name}: nothing paid`); return; }
   const e = g.map((x) => x.est / x.truth - 1); console.log(`${line(name, e)}; all together ${pct(g.reduce((s, x) => s + x.est, 0) / g.reduce((s, x) => s + x.truth, 0) - 1)}; truth nothing but the engine something: ${r.filter((x) => !(x.truth > 0) && x.est > 0).length} of ${r.filter((x) => !(x.truth > 0)).length}`);
 };
+if (what === 'stakers-again') { // the saved truths against the engine as it is now
+  const { rewardGain } = await import('./farm.mjs'), idx = new Map(D.pools.map((p) => [p.id, p.i])), rows = JSON.parse(fs.readFileSync(path.join(dir, '..', 'results', `check-stakers-${chain}.json`), 'utf8')).filter((x) => idx.has(x.poolId)).map((x) => { const p = idx.get(x.poolId); let est = 0; for (let t = x.h + 1; t <= x.h + 24; t++) est += (rewardGain(D, p, t, { lo: x.lo, hi: x.hi, L: 1e-9 }) / 1e-9) * x.L; return { ...x, p, est }; });
+  for (const k of new Set(rows.map((x) => x.kind))) { const g = rows.filter((x) => x.kind === k); ratios(k, g); ratios('in range every hour', g.filter((x) => x.inside === 1)); ratios('in and out', g.filter((x) => x.inside < 1 && x.inside > 0)); for (const [a, b] of [[0, 0.005], [0.005, 0.02], [0.02, 0.1], [0.1, 99]]) ratios(`half-width ${pct(a)}-${pct(b)}`, g.filter((x) => x.half >= a && x.half < b)); for (const x of g.map((y) => ({ ...y, d: y.est - y.truth })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6)) console.log('  worst', x.pool, 'hour', x.h, 'paid', x.truth.toFixed(1), 'engine', x.est.toFixed(1), 'in range', pct(x.inside), '±' + pct(x.half)); }
+}
 if (what === 'stakers') { // a farm's real stakers over whole past days
   const { stakersCheck } = await import('./farmcheck.mjs'), rows = [];
-  for (const d of arg('days', '3,20,40,55').split(',').map(Number)) { const r = await stakersCheck(D, raw, clock, d * 24, { only: arg('only'), cap: Number(arg('cap', 4000)), perGauge: Number(arg('gauge', 60)) }); rows.push(...r); console.log(`day ${d}: ${r.length} ranges staked all day`); save(rows.map(({ L, ...x }) => x)); }
+  for (const d of arg('days', '3,20,40,55').split(',').map(Number)) { const r = await stakersCheck(D, raw, clock, d * 24, { only: arg('only'), cap: Number(arg('cap', 4000)), perGauge: Number(arg('gauge', 60)) }); rows.push(...r); console.log(`day ${d}: ${r.length} ranges staked all day`); save(rows); }
   for (const k of new Set(rows.map((x) => x.kind))) {
     const g = rows.filter((x) => x.kind === k); console.log(`${k}: ${g.length} ranges in ${new Set(g.map((x) => x.p)).size} farms; boosted above 1: ${g.filter((x) => x.boost > 1.0001).length}`);
     ratios('all', g); ratios('in range every hour', g.filter((x) => x.inside === 1)); ratios('in and out', g.filter((x) => x.inside < 1 && x.inside > 0)); ratios('out at every hour', g.filter((x) => x.inside === 0));

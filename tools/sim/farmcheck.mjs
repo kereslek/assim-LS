@@ -48,7 +48,7 @@ export async function stakersCheck(D, raw, clock, h, { hours = 24, ...o } = {}) 
     for (let t = h + 1; t <= end; t++) { // the range is part of the staked liquidity already: what one unit got, times its own
       const k = x.p * D.T + t; if (!D.farm.ok[k]) { gap++; continue; } const f = rewardGain(D, x.p, t, { lo: x.lo, hi: x.hi, L: 1e-9 }) / 1e-9; est += f * L; all += D.farm.per[k] * L; if (D.tick[k] >= x.lo && D.tick[k] < x.hi) inside++;
     }
-    if (gap) return; out.push({ kind: x.kind, p: x.p, pool: D.pools[x.p].name, h, truth, est, all, inside: inside / hours, half: ((x.hi - x.lo) / 2) * Math.log(1.0001), share: L / (D.farm.staked[x.p * D.T + h] || Infinity), boost: x.boosted != null ? Number(x.boosted) / L : 1, L });
+    if (gap) return; out.push({ kind: x.kind, p: x.p, pool: D.pools[x.p].name, h, truth, est, all, inside: inside / hours, half: ((x.hi - x.lo) / 2) * Math.log(1.0001), share: L / (D.farm.staked[x.p * D.T + h] || Infinity), boost: x.boosted != null ? Number(x.boosted) / L : 1, L, lo: x.lo, hi: x.hi, poolId: D.pools[x.p].id });
   });
   return out;
 }

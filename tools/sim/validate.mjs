@@ -21,9 +21,11 @@ const int = (v) => ({ t: 'int', v });
 const words = (r) => (r?.ok ? decodeWords(r.data) : null);
 export const quant = (a, q) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : null; };
 
-const wordOf = (tick, S) => Math.floor(Math.floor(tick / S) / 256);
-const bitmapCall = (C, p, w) => (p.v === 3 ? { target: p.id, data: encodeCall('tickBitmap(int16)', [int(w)]) } : { target: C.v4StateView, data: encodeCall('getTickBitmap(bytes32,int16)', [{ t: 'bytes32', v: p.id }, int(w)]) });
-const tickCall = (C, p, t) => (p.v === 3 ? { target: p.id, data: encodeCall('ticks(int24)', [int(t)]) } : { target: C.v4StateView, data: encodeCall('getTickInfo(bytes32,int24)', [{ t: 'bytes32', v: p.id }, int(t)]) });
+// a tick's two outside fee counters: Slipstream keeps one more figure before them
+export const outs = (p, w) => (p.dex === 'aerodrome' ? [w[3], w[4]] : [w[2], w[3]]);
+export const wordOf = (tick, S) => Math.floor(Math.floor(tick / S) / 256);
+export const bitmapCall = (C, p, w) => (p.v === 3 ? { target: p.id, data: encodeCall('tickBitmap(int16)', [int(w)]) } : { target: C.v4StateView, data: encodeCall('getTickBitmap(bytes32,int16)', [{ t: 'bytes32', v: p.id }, int(w)]) });
+export const tickCall = (C, p, t) => (p.v === 3 ? { target: p.id, data: encodeCall('ticks(int24)', [int(t)]) } : { target: C.v4StateView, data: encodeCall('getTickInfo(bytes32,int24)', [{ t: 'bytes32', v: p.id }, int(t)]) });
 // fee growth inside [lo, hi) from the global counters and the two ticks' outside counters (v3-core Tick.getFeeGrowthInside)
 export function inside(tick, fg, lo, hi, l, u) {
   return [0, 1].map((i) => { const below = tick >= lo ? l[i] : (fg[i] - l[i]) & MASK, above = tick < hi ? u[i] : (fg[i] - u[i]) & MASK; return (fg[i] - below - above) & MASK; });
@@ -47,7 +49,7 @@ export async function ticksCheck(D, raw, clock, h0, { hours = 24, wanted = [0.00
   const uniq = [...new Map(plan.flatMap((x) => [[x.p.i + ':' + x.lo, [x.p, x.lo]], [x.p.i + ':' + x.hi, [x.p, x.hi]]])).entries()], tk = new Map();
   for (let h = h0; h <= h0 + hours; h += every) {
     const b = at(h), a = await multicall(D.chain, uniq.map(([, [p, t]]) => tickCall(C, p, t)), b.block, { at: b.at });
-    uniq.forEach(([k], i) => { const q = words(a[i]); if (!tk.has(k)) tk.set(k, []); tk.get(k).push(q && q[0] > 0n ? [q[2], q[3]] : null); }); // null: not read, or the tick was cleared
+    uniq.forEach(([k], i) => { const q = words(a[i]); if (!tk.has(k)) tk.set(k, []); tk.get(k).push(q && q[0] > 0n ? outs(uniq[i][1][0], q) : null); }); // null: not read, or the tick was cleared
   }
   const out = [];
   for (const { p, lo, hi } of plan) {
@@ -86,7 +88,7 @@ export async function boundsCheck(D, raw, clock, ps, { step = 4 } = {}) {
     for (const h of q.hs) for (const [k, t] of Object.entries(q.t)) if (t != null) reads.push([h, q, k, t]);
   }
   const got = new Map(), rh = new Map(), no = new Map(ps.map((q, i) => [q, i])); for (const r of reads) { if (!rh.has(r[0])) rh.set(r[0], []); rh.get(r[0]).push(r); }
-  await mapLimit([...rh], 4, async ([h, list]) => { const a = await multicall(D.chain, list.map(([, q, , t]) => tickCall(C, D.pools[q.p], t)), at(h)[0], { at: at(h)[1] }); list.forEach(([, q, k], i) => { const v = words(a[i]); if (v && v[0] > 0n) got.set(`${no.get(q)}:${k}:${h}`, [v[2], v[3]]); }); });
+  await mapLimit([...rh], 4, async ([h, list]) => { const a = await multicall(D.chain, list.map(([, q, , t]) => tickCall(C, D.pools[q.p], t)), at(h)[0], { at: at(h)[1] }); list.forEach(([, q, k], i) => { const v = words(a[i]); if (v && v[0] > 0n) got.set(`${no.get(q)}:${k}:${h}`, outs(D.pools[q.p], v)); }); });
   ps.forEach((q, i) => {
     const p = D.pools[q.p], row = (h) => raw.states[h][p.id], g = (h) => [BigInt('0x' + row(h)[3]), BigInt('0x' + row(h)[4])], u0 = D.usd[p.c0 * T + q.closed], u1 = D.usd[p.c1 * T + q.closed];
     const val = (x) => (x[0] / 10 ** p.d0) * u0 + (x[1] / 10 ** p.d1) * u1, all = val([0, 1].map((s) => Number((g(q.closed)[s] - g(q.opened)[s]) & MASK) / Q128));

@@ -2,6 +2,7 @@
 // Each returns a list of plain sentences; empty means clean.
 import { GAS } from './engine.mjs';
 import { followed } from './samples.mjs';
+import { sharers } from './farm.mjs';
 
 // Every position's fees against what the pool's counters allow, its time in range, and the gas of every transaction.
 export function auditWallet(D, w, { slack = 1.02 } = {}) {
@@ -32,7 +33,7 @@ export function auditWallet(D, w, { slack = 1.02 } = {}) {
     const F = D.farm; let lo = 0, hi = 0; rewUsd += q.rewUsd - (q.seg?.rewUsd ?? 0); const got = q.rewAll - (q.seg?.rewAll ?? 0);
     for (let h = (q.seg?.h ?? q.opened) + 1; h <= q.closed; h++) {
       const k = q.p * T + h; if (!F.ok[k] || !D.ok[k] || D.prev[k] < 0) continue;
-      const unit = F.per[k] * q.L, paid = F.paid[k], st = Math.max(F.staked[k - 1] || 0, F.staked[k] || 0), full = !(paid > 0) ? 0 : unit > 0 ? unit / (1 + unit / paid) : (paid * q.L) / (q.L + st);
+      const paid = F.paid[k], full = paid > 0 ? (paid * q.L) / (q.L + sharers(F, k)) : 0;
       const a = D.tick[q.p * T + D.prev[k]], b = D.tick[k], pad = 6.01 * Math.sqrt(h - D.prev[k]) * hourMove(D, q.p, h);
       if (Math.max(a, b) + pad < q.lo || Math.min(a, b) - pad > q.hi) continue;
       hi += full; if (Math.min(a, b) - pad > q.lo && Math.max(a, b) + pad < q.hi) lo += full;

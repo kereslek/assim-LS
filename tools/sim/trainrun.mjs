@@ -1,6 +1,6 @@
 // Runs wallets through the training months: node tools/sim/trainrun.mjs --chain base --who grid|scenarios|baselines|all --out DIR
 //   --months 2025-12,2026-01   (default: all nine, in order)   --part 0/2 (every second wallet)   --twins 20   --stress KIND
-//   --quotes FILE --fix FILE   what the chain said about an earlier pass (check.mjs): swap answers and fee corrections
+//   --check FILE   what the chain said about an earlier pass (traincheck.mjs): swap answers and fee corrections
 // Writes one file per wallet: a row a day, every range, every swap; blind twins and later starts as their value a month.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,7 +40,7 @@ const [part, parts] = (arg('part') || '0/1').split('/').map(Number), chain = arg
 
 async function main() {
   const wanted = arg('months')?.split(','), months = MONTHS.filter((m) => !wanted || wanted.includes(m.id)), twins = Number(arg('twins', PROTOCOL.twins)), kind = arg('stress'), t0 = Date.now();
-  const G = build(chain).filter((_, i) => i % parts === part), Q = arg('quotes') ? JSON.parse(fs.readFileSync(arg('quotes'), 'utf8')) : null, FIX = arg('fix') ? JSON.parse(fs.readFileSync(arg('fix'), 'utf8')) : {}, base = arg('normal');
+  const G = build(chain).filter((_, i) => i % parts === part), K = arg('check') ? JSON.parse(fs.readFileSync(arg('check'), 'utf8')) : null, Q = K?.quotes || null, FIX = K?.fix || {}, base = arg('normal');
   fs.mkdirSync(outDir, { recursive: true }); let runs = null; const bad = [];
   const load = (m) => {
     const t = Date.now(), D = indexPairs(loadData(dir, chain, { from: Math.max(FIRST, m.from - 30 * DAY), to: m.to, tag: arg('tag') === 'none' ? null : m.id })), b = baseH(D), pi = new Map(D.pools.map((p) => [p.id, p.i])); D.raw = null;

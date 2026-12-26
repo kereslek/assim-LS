@@ -5,6 +5,8 @@
 //   comes back within the hour is allowed for in both directions. 'ends' is the plain version (a straight line between the
 //   two reads), kept to measure what the bridge adds (validate.mjs).
 export const LN_TICK = Math.log(1.0001);
+// the price as a tick with its fraction: a range one tick wide holds the price or not by where in the tick it stands
+export const fineTick = (D, k) => (D.sp[k] > 0 ? (2 * Math.log(D.sp[k])) / LN_TICK : D.tick[k]);
 
 export function lineShare(a, b, lo, hi) {
   if (a === b) return a >= lo && a < hi ? 1 : 0;
@@ -65,7 +67,7 @@ export function inZones(D, k, a, b, lo, hi, s) {
 export function accrue(D, p, h, { lo, hi, L }, { method = 'zones', dilute = true } = {}) {
   const k = p * D.T + h;
   if (!D.ok[k] || D.prev[k] < 0) return null;
-  const kq = p * D.T + D.prev[k], a = D.tick[kq], b = D.tick[k], Lp = Math.min(D.L[kq], D.L[k]), dil = dilute ? Lp / (Lp + L) : 1; // no other liquidity seen: nothing is claimed
+  const kq = p * D.T + D.prev[k], a = fineTick(D, kq), b = fineTick(D, k), Lp = Math.min(D.L[kq], D.L[k]), dil = dilute ? Lp / (Lp + L) : 1; // no other liquidity seen: nothing is claimed
   if (method === 'ends') { const f = lineShare(a, b, lo, hi); return [D.g0[k] * L * f * dil, D.g1[k] * L * f * dil]; }
   const s = hourTicks(D, p, h) * Math.sqrt(h - D.prev[k]);
   if (method === 'zones' && D.zones?.[k]) { const g = inZones(D, k, a, b, lo, hi, s); return [g[0] * L * dil, g[1] * L * dil]; }

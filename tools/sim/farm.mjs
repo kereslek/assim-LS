@@ -15,7 +15,7 @@ import { MULTICALL3 } from '../../lib/multicall.mjs';
 import { multicall, mapLimit } from './net.mjs';
 import { writeGz, readGz } from './discover.mjs';
 import { DAY, HOUR, isoH } from './period.mjs';
-import { bridgeShare, hourTicks } from './fees.mjs';
+import { bridgeShare, hourTicks, fineTick } from './fees.mjs';
 
 export const FARM = Object.freeze({ base: Object.freeze({ chef: '0xc6a2db661d5a5690172d8eb0a7dea2d3008665a3', cake: '0x3055913c90fcc1a6ce9a358911721eeb942013a1', nft: '0x46a15b0b27311cedf172ab29e4f4766fbe7f4364' }) });
 const Q128 = 2 ** 128, MASK = (1n << 256n) - 1n;
@@ -121,14 +121,17 @@ export function addGauges(D, raw, token) {
 // Coins a staked range of liquidity L over [lo, hi) was paid between the last hour's read and hour h; null when the farm was not
 // read. By time: the share of the hour the price is expected to have spent inside (fees.mjs), and there by its part of the
 // staked liquidity at the price, its own included. That liquidity is the hour's own average, coins paid ÷ coins per unit.
+// Who else shares an hour's coins: coins paid ÷ coins per unit is the stake the counter saw. But the counter also runs up when the
+// price stands for a minute where almost nobody is staked: a range near the price gets nothing of that. So never less than the
+// smaller stake seen at the hour's two ends (found on real stakers: a few pools looked several times too good without this).
+export const sharers = (F, k) => { const a = F.staked[k - 1] || 0, b = F.staked[k] || 0; return F.per[k] > 0 ? Math.max(F.paid[k] / F.per[k], Math.min(a, b)) : Math.max(a, b); };
 export function rewardGain(D, p, h, { lo, hi, L }, faults = {}) {
   const F = D.farm, k = p * D.T + h; if (!F || F.coin[p] < 0) return 0;
   if (!F.ok[k] || !D.ok[k] || D.prev[k] < 0) return null;
-  const st = Math.max(F.staked[k - 1] || 0, F.staked[k] || 0); // when the counter stood still though coins were due, what was staked at either end shares them
-  let paid = F.paid[k], others = F.per[k] > 0 ? paid / F.per[k] : st;
+  let paid = F.paid[k], others = sharers(F, k); const st = Math.max(F.staked[k - 1] || 0, F.staked[k] || 0);
   if (faults.wholePool) others = D.L[k]; // planted faults (sim.test.mjs)
   if (faults.constantRate || faults.pastEnd) { let r = 0; for (let x = 0; x < h && !(r > 0); x++) r = F.paid[p * D.T + x] || 0; if (faults.constantRate || !(paid > 0)) { paid = r; others = st; } }
   if (!(paid > 0)) return 0;
-  const f = faults.rewardOutOfRange ? 1 : bridgeShare(D.tick[p * D.T + D.prev[k]], D.tick[k], lo, hi, hourTicks(D, p, h) * Math.sqrt(h - D.prev[k]));
+  const f = faults.rewardOutOfRange ? 1 : bridgeShare(fineTick(D, p * D.T + D.prev[k]), fineTick(D, k), lo, hi, hourTicks(D, p, h) * Math.sqrt(h - D.prev[k]));
   return (paid * f * L) / (L + others);
 }

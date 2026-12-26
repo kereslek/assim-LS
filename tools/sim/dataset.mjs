@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { isoH, HOUR, DAY, assertOpen } from './period.mjs';
 import { KNOWN, USDC, WETH, ZERO, coinKey } from './coins.mjs';
 import { SAMPLE } from './discover.mjs';
-import { inZones, hourTicks, RUNGS, ZONES, LN_TICK } from './fees.mjs';
+import { inZones, hourTicks, fineTick, RUNGS, ZONES, LN_TICK } from './fees.mjs';
 import { loadLadder, zones } from './ladder.mjs';
 import { addCake, addGauges, loadFarm, FARM } from './farm.mjs';
 import { AERO } from './aero.mjs';
@@ -169,8 +169,8 @@ function addZones(D, raw) {
     for (let h = 1; h < T; h++) {
       const k = o + h, u0 = usd[p.c0 * T + h], u1 = usd[p.c1 * T + h], val = (g) => (g[0] / 10 ** p.d0) * u0 + (g[1] / 10 ** p.d1) * u1;
       if (D.zones[k] && u0 > 0 && u1 > 0) {
-        const a = tick[o + prev[k]], w = D.dayR[k] / LN_TICK, s = hourTicks(D, p.i, h), all = val([g0[k], g1[k]]);
-        WIDTHS.forEach((x, i) => { sum[i] += val(inZones(D, k, a, tick[k], a - x * w, a + x * w, s)); }); sum[3] += all; cz += all; cn++;
+        const a = fineTick(D, o + prev[k]), w = D.dayR[k] / LN_TICK, s = hourTicks(D, p.i, h), all = val([g0[k], g1[k]]);
+        WIDTHS.forEach((x, i) => { sum[i] += val(inZones(D, k, a, fineTick(D, k), a - x * w, a + x * w, s)); }); sum[3] += all; cz += all; cn++;
       }
       for (let i = 0; i < 4; i++) D.cumIn[i][k] = sum[i]; D.cumZ[k] = cz; D.cumZn[k] = cn;
     }
