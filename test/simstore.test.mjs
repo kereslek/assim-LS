@@ -124,7 +124,7 @@ test('store: no way to delete, no answer that can be cached or that tells a stra
   assert.equal(touched(s), 0);
   // a guard file somebody spoiled only loses its notes
   s.SIM.m.set('guard.json', { body: Buffer.from('not json'), etag: 'x', at: T0 }); assert.equal((await s.send()).word, 'ok');
-  assert.ok(SRC.includes('maxPart: 90_000_000') && SRC.includes('cap: 4_000_000_000'));
+  assert.ok(SRC.includes('maxPart: 90_000_000') && SRC.includes('cap: 1_500_000_000'));
 });
 
 test('client: parts go in once and come back the same; a lost answer, a busy store and a damaged copy', async () => {

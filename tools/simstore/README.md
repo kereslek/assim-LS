@@ -54,7 +54,7 @@ ladder's counters, which are written only when they change (the view `tick_hour`
 
 ## The store's rules
 
-The Worker keeps them, whoever has the key: 90 MB a part, 4 GB in all, a request a second, 60 a minute and 2,000 a day; each
+The Worker keeps them, whoever has the key: 90 MB a part, 1.5 GB in all, a request a second, 60 a minute and 2,000 a day; each
 request signed (Ed25519: method, name, size, SHA-256, time), good for two minutes and once; a part that exists is never
 replaced; nothing can be deleted through it; nothing is told without a signature. An upload that failed keeps its room for a
 week, unless the same name arrives (or `guard.json` in the bucket is deleted: it holds only such notes). R2 is free up to 10 GB for the whole

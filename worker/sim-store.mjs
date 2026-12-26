@@ -8,13 +8,13 @@
 // key never leaves the machine that uploads. Signed: method, name, size, SHA-256 and time, so nothing in a request can be
 // changed. Without a good signature the bucket is never touched and nothing is told.
 // What the Worker holds to, whoever has the key (R2 is free up to 10 GB, shared with the account's other buckets, so a
-// stolen key must not be able to run up a bill): 90 MB a part, 4 GB in all, 2,000 signed requests a UTC day (and 60 a minute
+// stolen key must not be able to run up a bill): 90 MB a part, 1.5 GB in all, 2,000 signed requests a UTC day (and 60 a minute
 // in one place); a request counts once and within 2 minutes; a part that exists is never replaced; there is no way to delete one.
 // Requests are kept apart by one small object, guard.json, changed only by compare-and-swap: the requests seen in the last
 // minutes, the uploads under way (their sizes count before they arrive, and for a week, longer than any connection lasts, so
 // neither many at once nor very slow ones can pass the cap) and the day's count. Losing it loses only that. R2 takes one change a second of one object: quicker requests answer 503 'busy', and the
 // client waits (tools/simstore/client.mjs).
-export const STORE = Object.freeze({ maxPart: 90_000_000, cap: 4_000_000_000, skewMs: 120_000, perDay: 2_000, perMinute: 60, pendingMs: 7 * 86400_000 });
+export const STORE = Object.freeze({ maxPart: 90_000_000, cap: 1_500_000_000, skewMs: 120_000, perDay: 2_000, perMinute: 60, pendingMs: 7 * 86400_000 });
 export const NAME_RE = /^(?:sim-(?:ethereum|base)-(?:20\d\d-(?:0[1-9]|1[0-2])|lists)|run-[a-z0-9]{1,16}-20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))-\d\d\.sqlite\.gz$/;
 export const EMPTY_SHA = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 // What is signed. name: '' for the list; size 0 and EMPTY_SHA when the request has no body; time: unix ms.

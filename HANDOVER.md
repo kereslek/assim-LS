@@ -181,7 +181,7 @@ the next loop run and the Worker's next cron read it; nothing to deploy). The se
 | `assim-ls-live` | R2 bucket (made by `worker.yml` deploy) | The live mirror: the `data` branch's sealed files (and `keys.json`, `lock.json`, `status.json`), newest copy wins, at most 25 MB a file |
 | `assim-ls-auth` | KV namespace | SHA-256 hashes of API tokens with role and end; its id recorded in D1 `meta` |
 | `assim-ls-backups` | R2 bucket (new, 12 Dec 2026) | Off-site copies (section 5) |
-| `assim-ls-sim` | R2 bucket (made by `sim-store.yml` deploy) | The wallet simulator's data as SQLite parts (section 2.7), at most 4 GB (the Worker's own limit), under `parts/`; `guard.json` beside them holds only the last minutes' request notes. Not public |
+| `assim-ls-sim` | R2 bucket (made by `sim-store.yml` deploy) | The wallet simulator's data as SQLite parts (section 2.7), at most 1.5 GB (the Worker's own limit), under `parts/`; `guard.json` beside them holds only the last minutes' request notes. Not public |
 | `assim-ls-sim-store` | Worker on the account's `workers.dev` subdomain (`worker/sim-store.mjs`; bindings `SIM` = that bucket, `PUBLIC_KEY`, `BUILD`; no secret, no cron) | Takes in, lists and hands back those parts, for requests signed with the simulator's upload key only |
 | `assim-ls` | Pages project (made by `mirror.yml` on its first run, 13 Dec 2026) | The dashboard's mirror at `assim-ls.pages.dev`: direct upload, production branch `main`, no Git connection, no custom domain |
 
