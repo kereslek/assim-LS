@@ -159,11 +159,11 @@ test('B: the 24 h window counts the swap replay where the counters read 30% low 
   if (V != null) assert.ok(near((last.feesPer1k * (V + CONFIG.ticket)) / 1000, truth(s.swaps, s.replay.from - 1, NOW), 0.002));
   // the 7d window: its exact days, then the replay from the last one's end (no moment twice); the counters only before
   const w7 = run(s, '7d', { pool: { exact: s.exact, replay: s.replay } }), w7x = run(s, '7d', { pool: { exact: s.exact } });
-  const first7 = s.series.h.filter((r) => r.t >= NOW - 7 * DAY - HOUR)[0].t, tr7 = truth(s.swaps, first7, NOW);
+  const first7 = NOW - 7 * DAY, tr7 = truth(s.swaps, first7, NOW);
   assert.ok(near(w7.lpFeesUsd, tr7, 0.004), `7d ${(w7.lpFeesUsd / tr7).toFixed(4)} of the swaps`);
   assert.ok(w7x.lpFeesUsd < 0.98 * tr7, `precondition: the counters after the last exact day read ${(w7x.lpFeesUsd / tr7).toFixed(4)}`);
   assert.ok(Math.abs(w7.feeSrc.s - (6 + 18 / 24 + 40 / 1440)) < 0.02, JSON.stringify(w7.feeSrc));
-  const w30 = run(s, '30d', { pool: { exact: s.exact, replay: s.replay } }), first30 = s.series.d.filter((r) => r.t >= NOW - 31 * DAY)[0].t;
+  const w30 = run(s, '30d', { pool: { exact: s.exact, replay: s.replay } }), first30 = NOW - 30 * DAY;
   assert.ok(near(w30.lpFeesUsd, truth(s.swaps, first30, NOW), 0.004));
   // a replay that does not end at this state (3 hours stale) is not counted; none at all: the counters, never 0
   assert.equal(run(s, '24h', { pool: { exact: s.exact, replay: { ...s.replay, to: NOW - 3 * HOUR } } }).lpFeesUsd, plain.lpFeesUsd);

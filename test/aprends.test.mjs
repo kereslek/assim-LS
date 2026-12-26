@@ -63,11 +63,11 @@ test('pools that agree everywhere: every end confirmed; the remade 24 hours are 
   for (const L of r.J) for (const s of ['top', 'bottom', 'zeros', 'middle']) for (const i of L[s]) assert.equal(i.verdict, 'confirmed', `${L.fig} ${L.k} ${s}: ${i.verdict} ${i.why}`);
   assert.equal(at(r, 'feeApr', '30d').top.length, 10); assert.match(r.text, /feeApr 30d: 40 pools ranked; top 10: 10 \/ 0 \/ 0 \/ 0; bottom 10: 10 \/ 0 \/ 0 \/ 0/);
   for (const v of r.views) { const a = v.w['24h'], b = all.find((x) => x.p.id === v.p.id).p.w['24h']; assert.ok(Math.abs(a.lpFeesUsd / a.days / (b.lpFeesUsd / b.days) - 1) < 0.01, `${a.lpFeesUsd / a.days / b.lpFeesUsd}`); }
-  // the same when the hourly row before the window holds a burst: the published figure has that hour once, and so has the remake
+  // a burst in the hour before the window: a figure published before 26 Dec 2026 has that hour in it (25 hours), the remake has not
   const x = make(1), usd = x.vol * 0.00225, h = x.series.h, i = h.findIndex((q) => q.t >= T - DAY - H); for (let j = i + 1; j < h.length; j++) h[j] = { ...h[j], fg1: h[j].fg1 + (BigInt(Math.round(usd)) * 10n ** 18n << 128n) / L0 };
   x.d.set(D0 - DAY, x.d.get(D0 - DAY).map((q, j) => (j === 0 || j === 2 || j === 4 || j === 6 ? q * 2 : q)));
   x.p.w['24h'].lpFeesUsd = usd * 2; x.p.w['24h'].days = 25 / 24; const w = remake(data([x]), LIBS).out.get(x.p.id).w['24h'].now;
-  assert.ok(Math.abs(w.lpFeesUsd / (usd * 2) - 1) < 0.05, `${w.lpFeesUsd / usd}`);
+  assert.ok(Math.abs(w.lpFeesUsd / usd - 1) < 0.05 && w.days === 1, `${w.lpFeesUsd / usd}`);
 });
 
 test('planted: a 30-day fee APR 29 times too high is called wrong in the top 10%', () => {
@@ -77,6 +77,15 @@ test('planted: a 30-day fee APR 29 times too high is called wrong in the top 10%
   for (const fig of ['feeApr', 'aggApr', 'net']) { const e = J.find((x) => x.fig === fig && x.k === '30d').top.find((i) => i.v === b); assert.ok(e, fig); assert.equal(e.verdict, 'wrong', `${fig} ${e.why}`); assert.match(e.why, /our own settled swap days|contradicted/); }
   // contradicted from outside alone, too (the days from the counters)
   b.memo = {}; w.feeSrc = { s: 5, x: 25 }; b.R['days-30d'] = { ok: null }; assert.equal(judge(b, 'feeApr', '30d', 'top').verdict, 'wrong');
+});
+
+test('cents on a dead pool: two figures under a dollar a day are the same whatever their ratio; a dollar more and they are not', () => {
+  for (const [vol, seen, want] of [[60, 80, 'confirmed'], [60, 400, 'confirmed'], [60, 1000, 'wrong'], [1000, 60, 'wrong']]) { // LP fee 0.225%: $1 of fees = $444 traded
+    const v = views([...many(12), make(99, { vol, swaps: 2 })]), x = v.at(-1);
+    for (const c of x.p.checks) if (/aggregator/.test(c.id)) c.ok = false;
+    x.X.ds = { ...x.X.ds, volumeUsd24h: seen }; x.X.hour = { gt24: seen }; x.memo = {};
+    for (const fig of ['fees', 'vol']) assert.equal(judge(x, fig, '24h', 'middle').verdict === 'wrong' ? 'wrong' : 'confirmed', want, `${fig}: ${vol} against ${seen}: ${judge(x, fig, '24h', 'middle').why}`);
+  }
 });
 
 test('before and after: the published window 29 times too high is wrong, the new code\'s is not', async () => {

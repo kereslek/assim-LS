@@ -324,10 +324,10 @@ export function remake(D, L) {
     const w24 = p.w?.['24h'], px1 = (t) => (usdHist?.[1] ? W.marketAt(usdHist[1], t, W.DAYPX) : null) ?? p.t1.usd;
     // the day's fees hour by hour as the counters grew (evenly where they did not): the store keeps the replay's sum only
     const all = feeRows(series, cur), sp = W.counterSpans(all, W.PARTS), usdOver = (x, y) => { const [a, b] = W.countersOver(sp, x, y).raw; return (a / 10 ** dec.d0) * (p.t0.usd ?? 0) + (b / 10 ** dec.d1) * (p.t1.usd ?? 0); };
-    // The published figure is a day's fees over its own length. The window made here can start up to an hour before the replay
-    // (the hourly row before it) or after it: the replay is scaled so the old rules give the published figure a day, that extra
-    // hour, which the counters fill, counted once.
-    const st = all.find((x) => x.t >= now - DAY - H)?.t ?? now - DAY, early = w24?.lpFeesUsd > 0 && w24.days > 0 ? Math.max(0, (now - st) / DAY / w24.days - (st < now - DAY ? usdOver(st, now - DAY) / w24.lpFeesUsd : 0)) : 1;
+    // The published figure is a day's fees over its own length. Until 26 Dec 2026 a window started at the hourly row up to an
+    // hour before the last 24 hours (days over 1), which the counters filled: that part is taken out here, so the replay holds the
+    // last 24 hours alone, as the window made here does (lib/windows.mjs feesFrom).
+    const st = all.find((x) => x.t >= now - DAY - H)?.t ?? now - DAY, early = w24?.lpFeesUsd > 0 && w24.days > 1.005 && st < now - DAY ? Math.max(0, 1 - usdOver(st, now - DAY) / w24.lpFeesUsd) : 1;
     const hr = Array.from({ length: 24 }, (_, k) => usdOver(Math.max(st, now - DAY + k * H), Math.max(st, now - DAY + (k + 1) * H))), tot = sum(hr);
     const replay = w24?.feeSrc?.s >= 0.5 && isNum(w24.lpFeesUsd) && p.t1.usd > 0 ? { from: now - DAY, to: now, swaps: Array.from({ length: 24 }, (_, k) => { const t = now - DAY + (k + 0.5) * H, q = (10 ** dec.d1 / px1(t)) * (tot > 0 ? hr[k] / tot : 1 / 24); return { t, raw: [0, w24.lpFeesUsd * early * q], ...(isNum(w24.volUsd) ? { vol: [0, w24.volUsd * early * q] } : {}) }; }) } : null;
     const volumes = p.dynamicFee || !gt || isNum(gt.miss) ? null : new Map([...(gt.days || [])].filter(([d, v]) => isNum(v[0]) && d >= from).map(([d, v]) => [d, v[0]]));

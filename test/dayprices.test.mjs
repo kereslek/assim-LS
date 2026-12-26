@@ -57,8 +57,8 @@ const capAt = (s, t, range, at0 = s.u0(t)) => { const sp = Math.sqrt(s.u0(t) * 1
 const per1k = (s, t, usd, range, at0) => (usd * 1000) / (capAt(s, t, range, at0) + CONFIG.ticket);
 const poolOf = (s, extra = {}) => ({ feeTier: 0.01, lpKeeps: 1, d0: D0, d1: D1, usd0: s.u0(NOW), usd1: 1, tvlUsd: 5e5, gasUsd: 0.06, inRangeUsd: () => 50000, flow: FLOW, ...extra });
 const run = (s, w, pool, parts) => W.windowMetrics({ window: w, series: s.series, cur: s.cur, pool, config: CONFIG, chain: 'ethereum' }, parts ? { parts: { ...W.PARTS, ...parts } } : undefined);
-// where a window's fees start: its first row with the counters (the window's own rule: the tier's rows from one step before)
-const firstRow = (s, wk) => { const Wm = W.windowMs(wk), tier = tierFor(Wm); return rowsIn(W.PARTS.view(s.series, NOW, Wm), tier, NOW - Wm - TIERS[tier].step, NOW - 1)[0].t; };
+// where a window's fees start: its own start, or its first row with the counters where that is later (the tier's rows from one step before)
+const firstRow = (s, wk) => { const Wm = W.windowMs(wk), tier = tierFor(Wm); return Math.max(NOW - Wm, rowsIn(W.PARTS.view(s.series, NOW, Wm), tier, NOW - Wm - TIERS[tier].step, NOW - 1)[0].t); };
 
 // ---- 1. a token that halved: the window's fees at the prices they were earned at ---------------------------------------
 test('day prices: a token that halved over 30 days reads its 30-day fees at the prices they were earned at, from the counters, the exact days and the replay alike; today\'s prices read 18% low (planted fault: today\'s price)', () => {

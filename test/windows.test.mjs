@@ -57,8 +57,11 @@ function startRow(series, w, now) {
   const W = windowMs(w), tier = W <= 7 * DAY ? 'h' : 'd', step = tier === 'h' ? HOUR : DAY;
   return rowsIn(series, tier, now - W - step, now - 1).find((r) => r.fg0 != null && r.fg1 != null && r.L != null);
 }
-const run = (sim, w, { pool = POOL, config = CONFIG, cur = sim.cur, series = sim.series, parts } = {}) =>
+// Where its fees start: its own start, or that row's moment where it is later (26 Dec 2026).
+const startAt = (series, w, now) => Math.max(startRow(series, w, now).t, now - windowMs(w));
+const runWindow = (sim, w, { pool = POOL, config = CONFIG, cur = sim.cur, series = sim.series, parts } = {}) =>
   windowMetrics({ window: w, series, cur, pool, config, chain: 'ethereum' }, parts ? { parts: { ...PARTS, ...parts } } : undefined);
+const run = runWindow;
 const near = (a, b, rel) => a != null && b != null && (a === b || Math.abs(a / b - 1) <= rel);
 // Every number in a window is finite or null: no NaN, no Infinity, and no undefined field.
 function clean(x) {
@@ -75,15 +78,15 @@ const FIELDS = ['days', 'partial', 'volUsd', 'lpFeesUsd', 'protocolFeesUsd', 'sw
 // Liquidity changes three times at odd moments (mints and burns between snapshots).
 const steppedL = (t) => (t < NOW - 20.3 * HOUR ? 10n ** 18n : t < NOW - 11.1 * HOUR ? 112n * 10n ** 16n : t < NOW - 3.7 * HOUR ? 97n * 10n ** 16n : 105n * 10n ** 16n);
 const wobble = (t) => 2.5 * Math.exp(0.004 * Math.sin(t / 3.1e6) + 0.002 * Math.cos(t / 0.7e6));
-const feesMatch = (w, tr) => near(w?.lpFeesUsd, tr.lp, 0.01) && near(w?.volUsd, tr.vol, 0.01) && near(w?.protocolFeesUsd, tr.proto, 0.01);
+const feesMatch = (w, tr, tol = 0.01) => near(w?.lpFeesUsd, tr.lp, tol) && near(w?.volUsd, tr.vol, tol) && near(w?.protocolFeesUsd, tr.proto, tol);
 
-test('24h fees from fee growth agree with the made-up swap list within 1%', () => {
+test('24h fees from fee growth agree with the made-up swap list within 1.5% (the hour across the window\'s start counts by time, not swap by swap)', () => {
   const sim = simulate({ from: NOW - 2 * DAY, L: steppedL, price: wobble, seed: 11 });
-  const w = run(sim, '24h'), tr = truth(sim.swaps, startRow(sim.series, '24h', NOW).t, NOW);
+  const w = run(sim, '24h'), tr = truth(sim.swaps, startAt(sim.series, '24h', NOW), NOW);
   assert.ok(tr.n > 200 && tr.proto > 0);
-  assert.ok(feesMatch(w, tr), `lp ${w.lpFeesUsd / tr.lp}, vol ${w.volUsd / tr.vol}, proto ${w.protocolFeesUsd / tr.proto}`);
+  assert.ok(feesMatch(w, tr, 0.015), `lp ${w.lpFeesUsd / tr.lp}, vol ${w.volUsd / tr.vol}, proto ${w.protocolFeesUsd / tr.proto}`);
   assert.equal(w.partial, false);
-  assert.ok(w.days >= 1 && w.days < 1.05);
+  assert.equal(w.days, 1);
   assert.ok(clean(w) && FIELDS.every((k) => k in w));
   assert.equal(w.spark.px.length, 24);
   assert.ok(near(w.spark.fees.reduce((a, x) => a + (x ?? 0), 0), w.lpFeesUsd, 0.01), 'the fee sparkline adds up to the window');
@@ -99,7 +102,8 @@ test('24h fees from fee growth agree with the made-up swap list within 1%', () =
 // ---- sole LP and dilution --------------------------------------------------------------------------
 test('a sole LP: pool fees are its L × Δfg; a ticket as big as the pool earns half; a huge one nearly all', () => {
   const L = 10n ** 18n, sim = simulate({ from: NOW - 3 * DAY, L: () => L, price: wobble, seed: 5 });
-  const s = startRow(sim.series, '24h', NOW), tr = truth(sim.swaps, s.t, NOW);
+  // from its first row on, whole intervals only: the counters' own sums to the last digit (a window's start inside one: below)
+  const s = startRow(sim.series, '24h', NOW), tr = truth(sim.swaps, s.t, NOW), run = (x, w, o = {}) => runWindow(x, w, { ...o, parts: { feesFrom: (row) => row, ...o.parts } });
   const w0 = run(sim, '24h');
   // the sole LP holds all of L: its fees by its own position maths
   const own = [0, 1].reduce((a, i) => a + usdRaw((BigInt.asUintN(256, sim.cur[`fg${i}`] - s[`fg${i}`]) * L) >> 128n, i), 0);
@@ -119,6 +123,35 @@ test('a sole LP: pool fees are its L × Δfg; a ticket as big as the pool earns 
   // the same by today's map (feeAprMap)
   const map = (parts) => { const w = run(sim, '24h', { config: { ...CONFIG, ticket: same }, parts }); return (w.feeAprMap * same * feeDays) / 365 / w.lpFeesUsd; };
   assert.ok(Math.abs(map() - 0.5) < 1e-4 && Math.abs(map({ dilution: () => 1 }) - 0.5) > 0.1);
+});
+
+// ---- the window's own start (26 Dec 2026) -----------------------------------------------------------
+// The rows are hourly, so the first one sits up to an hour before the window's start, and that whole hour used to count. Four of
+// the five pools of the ends check of 26 Dec (run 51958070976) had their busiest hour there: 1.6 to 2.4 times the last 24 hours.
+test('a busy hour across the window\'s start counts for the part of it inside: the last 24 hours are 24 hours, from the counters alone and beside a swap replay (planted fault: from the row before)', () => {
+  const L = 10n ** 18n, end = Math.floor(NOW / HOUR) * HOUR + 51 * 60e3, rows = [], swaps = [], fg = [0n, 0n]; // the pass at :51, the rows at :05
+  const put = (t) => rows.push({ t, block: 1 + Math.round((t - end) / 12e3) + 1e6, sqrtPriceX96: sqrtX96(2.5), tick: tickOf(2.5), L, fg0: fg[0], fg1: fg[1], parked: 0.3 });
+  for (let t = end - 3 * DAY - 46 * 60e3; t <= end; t += 60e3) { // $100 of LP fees every 30 minutes; $20,000 more 30 minutes before the window starts
+    if (Math.round((t % HOUR) / 60e3) === 5 || t === end) put(t);
+    const usd = Math.round((t - end) / 60e3) % 30 === -7 ? 100 : 0, big = t === end - DAY - 30 * 60e3 ? 20000 : 0;
+    if (usd + big) { const lp = BigInt(usd + big) * 10n ** BigInt(D1); fg[1] += (lp << 128n) / L; swaps.push({ t: t + 1, usd: usd + big, raw: [0, Number(lp)] }); }
+  }
+  const sim = { rows, cur: rows.at(-1), series: merge(emptySeries(), rows, { now: end }) }, sum = (a, b) => swaps.filter((x) => x.t > a && x.t <= b).reduce((x, y) => x + y.usd, 0), last = sum(end - DAY, end);
+  assert.equal(last, 4800);
+  const w = runWindow(sim, '24h'), old = runWindow(sim, '24h', { parts: { feesFrom: (row) => row } });
+  assert.ok(old.lpFeesUsd > 5 * last && old.days > 1.02, `precondition: from the row before ${old.lpFeesUsd} over ${old.days} days`);
+  // the counters know the hour's sum, not when in it the fees came: 14 of its 60 minutes are inside
+  const hour = sum(end - DAY - 46 * 60e3, end - DAY + 14 * 60e3), want = (hour * 14) / 60 + sum(end - DAY + 14 * 60e3, end);
+  assert.ok(near(w.lpFeesUsd, want, 1e-6) && w.days === 1, `${w.lpFeesUsd} of ${want}`);
+  assert.ok(near(w.daily.at(-1).feesPer1k * 1, runWindow(sim, '7d').daily.at(-1).feesPer1k, 1e-9) && w.daily.at(-1).feesPer1k < 0.4 * runWindow(sim, '7d', { parts: { feesFrom: (row) => row } }).daily.at(-1).feesPer1k, 'the record\'s last 24 hours too');
+  // with the day's swaps read, the window is the replay and nothing else: the busy hour before it is not a last-24-hours fee
+  const replay = { from: end - DAY, to: end, swaps: swaps.filter((x) => x.t > end - DAY).map(({ t, raw }) => ({ t, raw })) }, pool = { ...POOL, replay };
+  const r = runWindow(sim, '24h', { pool });
+  assert.ok(near(r.lpFeesUsd, last, 1e-6) && r.feeSrc.s === 1 && r.feeSrc.x === 0, JSON.stringify([r.lpFeesUsd, r.feeSrc]));
+  assert.ok(runWindow(sim, '24h', { pool, parts: { feesFrom: (row) => row } }).lpFeesUsd > 4 * last, 'the replay alone did not keep it out');
+  // rows that start inside the window: it starts there, as before
+  const late = { h: sim.series.h.filter((x) => x.t > end - DAY), d: [] };
+  assert.equal(runWindow({ ...sim, series: late }, '24h').lpFeesUsd, runWindow({ ...sim, series: late }, '24h', { parts: { feesFrom: (row) => row } }).lpFeesUsd);
 });
 
 // ---- a flat price ------------------------------------------------------------------------------------
@@ -154,7 +187,7 @@ test('a one-way move: fees on one side only, σ from the move, and the big-move 
   const climb = (t) => 2.5 * Math.exp(0.004 * (Math.min(t, stall) - T) / HOUR);  // +0.4% an hour for 6 days, then flat
   const sim = simulate({ from: NOW - 8 * DAY, passMin: 10, price: (t) => (t < T ? 2.5 : climb(t)), side0: 0, seed: 9 });
   assert.equal(sim.cur.fg0, sim.rows[0].fg0, 'nobody paid in token0');
-  const w7 = run(sim, '7d'), tr = truth(sim.swaps, startRow(sim.series, '7d', NOW).t, NOW);
+  const w7 = run(sim, '7d'), tr = truth(sim.swaps, startAt(sim.series, '7d', NOW), NOW);
   assert.ok(feesMatch(w7, tr), `lp ${w7.lpFeesUsd / tr.lp}`);
   assert.ok(w7.sigma > 0.01, `sigma ${w7.sigma}`);
   assert.ok(w7.lenses.includes('bigmove'), JSON.stringify(w7.lenses));
@@ -212,7 +245,7 @@ test('unread rows are bridged by the counters, never read as zero; missing input
   const rnd = mulberry32(99);
   const holes = sim.rows.map((r, i) => (i === sim.rows.length - 1 || rnd() > 0.35 ? r : rnd() < 0.5 ? { t: r.t } : { ...r, fg0: null, fg1: null, L: null }));
   const series = merge(emptySeries(), holes, { now: NOW });
-  const w = run({ ...sim, series }, '24h'), tr = truth(sim.swaps, startRow(series, '24h', NOW).t, NOW);
+  const w = run({ ...sim, series }, '24h'), tr = truth(sim.swaps, startAt(series, '24h', NOW), NOW);
   assert.ok(feesMatch(w, tr), `lp ${w.lpFeesUsd / tr.lp}`);
   // planted fault: an unread counter read as 0 is caught
   const zeros = merge(emptySeries(), sim.rows.map((r, i) => (i % 7 === 3 ? { ...r, fg0: 0n, fg1: 0n } : r)), { now: NOW });
