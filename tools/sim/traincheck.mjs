@@ -54,7 +54,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const known = (s) => { const q = J.quotes[`${s.p.id}:${h + b}:${s.side}`]; return q && Math.abs(s.raw / q[0] - 1) < 0.002 ? q : null; }, all = list; list = all.filter((s) => !known(s));
         for (const s of all) { const q = known(s); if (q) s.chain = quoteFlat(D, s.p, h, s.side, s.raw) * q[1]; }
         const at = D.hours[h], blk = clock(chain, at), A = list.filter((s) => s.p.dex !== 'aerodrome'), S = list.filter((s) => s.p.dex === 'aerodrome');
-        const a = await multicall(chain, A.map((s) => quoteCall(chain, s.p, raw.follow[s.p.i], s.side, s.raw)), blk, { at, chunk: 60 }); A.forEach((s, i) => { const q = words(a[i]); s.chain = q ? Number(q[0]) : null; s.no = a[i] != null && !a[i].ok; });
+        const a = await multicall(chain, A.map((s) => quoteCall(chain, s.p, raw.follow[s.p.i], s.side, s.raw)), blk, { at, chunk: 60 });
+        // many quotes in one call can run out of gas, and the rest then look refused: every "no" is asked again by itself
+        for (let i = 0; i < A.length; i++) if (a[i] == null || !a[i].ok) a[i] = (await multicall(chain, [quoteCall(chain, A[i].p, raw.follow[A[i].p.i], A[i].side, A[i].raw)], blk, { at }))[0];
+        A.forEach((s, i) => { const q = words(a[i]); s.chain = q ? Number(q[0]) : null; s.no = a[i] != null && !a[i].ok; });
         if (S.length) (await walkQuotes(chain, blk, at, S, { fee: (s) => feeAt(D, s.p, h), state: (s) => ({ tick: D.tick[s.p.i * T + h], sp: D.sp[s.p.i * T + h], L: D.L[s.p.i * T + h] }) })).forEach((x, i) => { S[i].chain = x; });
         for (const s of all) { const flat = quoteFlat(D, s.p, h, s.side, s.raw), eng = quotePool(D, s.p, h, s.side, s.raw); if (!s.refused) { tot.swaps++; tot.usd += s.usd; } else tot.declined++; if (!(s.chain > 0)) { tot.refused++; if (s.no) J.quotes[`${s.p.id}:${h + b}:${s.side}`] ||= [s.raw, 1e-6]; continue; /* the quoter itself says no: it cannot be sold there */ } const e = eng / s.chain - 1; if (!s.refused) { errs.push(Math.abs(e)); tot.kind += e * s.usd; } if (!s.refused && Math.abs(e * s.usd) > 20) worst.push([Math.abs(e * s.usd), `${s.w} ${s.p.name} $${s.usd.toFixed(0)} ${pc(e)}`]); const k = `${s.p.id}:${h + b}:${s.side}`, x = s.chain / flat; if (!(J.quotes[k] && J.quotes[k][0] >= s.raw * 0.998)) J.quotes[k] = [s.raw, x]; }
       });
