@@ -12,7 +12,7 @@ export const DEFAULT = Object.freeze({
   exitDecay: 0.25, exitDev: 0.05, exitDrain: 0.3,          // leave when fees fall below this share of what they were at entry; price off market; liquidity left
   better: 1.5, minHoldD: 3, reviewH: 24,                   // move when another pool scores this much better, after so many days, and the move pays
   payback: 14,                                             // a pool must be expected to earn back getting in and out within so many days (null: not asked)
-  farm: 'none', harvestH: 24,                              // farms (CAKE, AERO): none | sell (at every harvest, once a day and at each re-centring) | hold (kept to the end)
+  fine: false, farm: 'none', harvestH: 24,                              // farms (CAKE, AERO): none | sell (at every harvest, once a day and at each re-centring) | hold (kept to the end)
   reserve: 0.01, minScore: 0, minTvl: CLASS.minTvl, poolAgeD: CLASS.poolAgeD, pick: null, seed: 1,
 });
 // a small seeded hash → 0..1, for the random baselines
@@ -20,7 +20,8 @@ export function rnd(...xs) { let h = 2166136261; for (const c of xs.join('|')) {
 
 export class Policy {
   constructor(o, feat = null) { this.o = { ...DEFAULT, ...o }; feat ||= new Features({ farm: this.o.farm !== 'none' }); this.w = this.o.full ? 3 : this.o.k < 0.75 ? 0 : this.o.k < 1.5 ? 1 : 2; this.feat = feat; this.st = new Map(); this.why = {}; this.start = null; this.log = []; }
-  range(f) { return this.o.full ? null : Math.max(0.0005, f.r * this.o.k); }
+  // fine: for pairs of like coins the range follows their own small moves, down to ±0.05%, instead of the scanner's ±1% floor
+  range(f) { const o = this.o; if (o.full) return null; const like = o.fine && (f.cls === 'stable' || f.cls === 'peg'); return Math.max(0.0005, (like ? f.sigma * Math.sqrt(f.hold) : f.r) * o.k); }
   eligible(view, f, usd) {
     const o = this.o; if (!f) return false;
     if (!o.classes.includes(f.cls)) return false;

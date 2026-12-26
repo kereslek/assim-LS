@@ -9,8 +9,9 @@ export function auditWallet(D, w, { slack = 1.02 } = {}) {
   let txs = 0, fees = 0;
   for (const q of all) {
     const p = D.pools[q.p]; let most = 0, near = false;
-    txs += q.open ? 1 : 2; fees += q.feeUsd;
-    for (let h = q.opened + 1; h <= q.closed; h++) {
+    const since = q.seg?.h ?? q.opened, feeUsd = q.feeUsd - (q.seg?.fee ?? 0); // a range carried over from the month before counts from the month's start
+    txs += (q.open ? 1 : 2) - (q.seg ? 1 : 0); fees += feeUsd;
+    for (let h = since + 1; h <= q.closed; h++) {
       const k = q.p * T + h; if (!D.ok[k] || D.prev[k] < 0) continue;
       const a = D.tick[q.p * T + D.prev[k]], b = D.tick[k], pad = 6.01 * Math.sqrt(h - D.prev[k]) * hourMove(D, q.p, h); // far outside at both ends: nothing can have been earned
       if (Math.max(a, b) + pad < q.lo || Math.min(a, b) - pad > q.hi) continue;
@@ -18,30 +19,31 @@ export function auditWallet(D, w, { slack = 1.02 } = {}) {
       const Lp = Math.min(D.L[q.p * T + D.prev[k]], D.L[k]), u0 = D.usd[p.c0 * T + h] || 0, u1 = D.usd[p.c1 * T + h] || 0;
       most += ((D.g0[k] / 10 ** p.d0) * u0 + (D.g1[k] / 10 ** p.d1) * u1) * ((q.L * Lp) / (Lp + q.L)); // the whole hour in range, own liquidity in the pool
     }
-    if (q.staked && p.dex === 'aerodrome') { if (q.feeUsd > 0) bad.push(`position ${q.id} is staked on Aerodrome and yet was paid swap fees`); most = 0; }
-    if (!near && q.feeUsd > 0) bad.push(`position ${q.id} earned fees though the price was never near its range`);
-    if (q.feeUsd > most * slack + 1e-9) bad.push(`position ${q.id} earned more than the pool's counters allow (${q.feeUsd.toFixed(4)} against ${most.toFixed(4)})`);
+    if (q.staked && p.dex === 'aerodrome') { if (feeUsd > 0) bad.push(`position ${q.id} is staked on Aerodrome and yet was paid swap fees`); most = 0; }
+    if (!near && feeUsd > 0) bad.push(`position ${q.id} earned fees though the price was never near its range`);
+    if (feeUsd > most * slack + 1e-9) bad.push(`position ${q.id} earned more than the pool's counters allow (${feeUsd.toFixed(4)} against ${most.toFixed(4)})`);
   }
-  if (Math.abs(fees - w.led.fees) > 1e-6 * Math.max(1, w.start)) bad.push(`fees in the books (${w.led.fees.toFixed(4)}) are not the sum of the positions' (${fees.toFixed(4)})`);
+  const L0 = w.seg?.led || { fees: 0, reward: 0, gas: 0 };
+  if (Math.abs(fees - (w.led.fees - L0.fees)) > 1e-6 * Math.max(1, w.start)) bad.push(`fees in the books (${(w.led.fees - L0.fees).toFixed(4)}) are not the sum of the positions' (${fees.toFixed(4)})`);
   // rewards: what the farm's own counter gave a unit of staked liquidity each hour (thinned by this range's own part) is owed in
   // full while the price was well inside, nothing while it was well outside, and at most that near an edge
   let rewUsd = 0;
   for (const q of all.filter((x) => x.staked)) {
-    const F = D.farm; let lo = 0, hi = 0; rewUsd += q.rewUsd;
-    for (let h = q.opened + 1; h <= q.closed; h++) {
+    const F = D.farm; let lo = 0, hi = 0; rewUsd += q.rewUsd - (q.seg?.rewUsd ?? 0); const got = q.rewAll - (q.seg?.rewAll ?? 0);
+    for (let h = (q.seg?.h ?? q.opened) + 1; h <= q.closed; h++) {
       const k = q.p * T + h; if (!F.ok[k] || !D.ok[k] || D.prev[k] < 0) continue;
       const unit = F.per[k] * q.L, paid = F.paid[k], st = Math.max(F.staked[k - 1] || 0, F.staked[k] || 0), full = !(paid > 0) ? 0 : unit > 0 ? unit / (1 + unit / paid) : (paid * q.L) / (q.L + st);
       const a = D.tick[q.p * T + D.prev[k]], b = D.tick[k], pad = 6.01 * Math.sqrt(h - D.prev[k]) * hourMove(D, q.p, h);
       if (Math.max(a, b) + pad < q.lo || Math.min(a, b) - pad > q.hi) continue;
       hi += full; if (Math.min(a, b) - pad > q.lo && Math.max(a, b) + pad < q.hi) lo += full;
     }
-    if (q.rewAll > hi * 1.001 + 1e-12) bad.push(`position ${q.id} was paid more reward than the farm had for it (${q.rewAll.toFixed(6)} against ${hi.toFixed(6)})`);
-    if (q.rewAll < lo * 0.999 - 1e-12) bad.push(`position ${q.id} was paid less reward than the farm owed it (${q.rewAll.toFixed(6)} against ${lo.toFixed(6)})`);
+    if (got > hi * 1.001 + 1e-12) bad.push(`position ${q.id} was paid more reward than the farm had for it (${got.toFixed(6)} against ${hi.toFixed(6)})`);
+    if (got < lo * 0.999 - 1e-12) bad.push(`position ${q.id} was paid less reward than the farm owed it (${got.toFixed(6)} against ${lo.toFixed(6)})`);
   }
-  if (Math.abs(rewUsd - w.led.reward) > 1e-6 * Math.max(1, w.start)) bad.push('reward in the books is not the sum of the positions\'');
+  if (Math.abs(rewUsd - (w.led.reward - L0.reward)) > 1e-6 * Math.max(1, w.start)) bad.push('reward in the books is not the sum of the positions\'');
   txs += w.trades.length;
   const lo = Math.min(...[...D.gasWei].filter((x) => x > 0)), ethLo = Math.min(...[...D.usd.subarray(D.eth * T, D.eth * T + T)].filter((x) => x > 0)), floor = (txs * GAS.swap * 0.9 * lo * ethLo) / 1e18;
-  if (txs && !(w.led.gas >= floor)) bad.push(`${txs} transactions cost ${w.led.gas.toFixed(6)} in gas, under the least possible ${floor.toFixed(6)}`);
+  if (txs && !(w.led.gas - L0.gas >= floor)) bad.push(`${txs} transactions cost ${(w.led.gas - L0.gas).toFixed(6)} in gas, under the least possible ${floor.toFixed(6)}`);
   for (const t of w.trades) if (t.cost < -1e-6 * t.inV - 1e-9) { bad.push(`a swap at hour ${t.h} came out ${((-100 * t.cost) / t.inV).toFixed(2)}% above the market`); break; }
   if (w.series.some(([, v]) => !Number.isFinite(v))) bad.push('an hour without a value');
   for (const [h, v, f, p, d, g, s, c, cp, cs] of w.series) if (Math.abs(v - (w.start + f + p + d - g - s + c + cp - cs)) > 1e-6 * Math.max(1, w.start)) { bad.push(`the books do not add up at hour ${h}`); break; }

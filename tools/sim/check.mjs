@@ -11,7 +11,7 @@ import { rnd } from './policies.mjs';
 
 const what = process.argv[2], arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const dir = path.resolve(arg('data', 'sim-data')), chain = arg('chain', 'ethereum'), from = PILOT.from - WARMUP_DAYS * DAY, to = arg('to') ? from + Number(arg('to')) * HOUR : PILOT.to;
-const D = indexPairs(loadData(dir, chain, { from, to }, { ladder: !process.argv.includes('--no-ladder') })), raw = D.raw, clock = makeClock(JSON.parse(fs.readFileSync(path.join(dir, 'eth-midnights.json'), 'utf8')));
+const D = indexPairs(loadData(dir, chain, { from: arg('from') ? Date.parse(arg('from')) / 1000 : from, to: arg('until') ? Date.parse(arg('until')) / 1000 : to, tag: arg('tag') }, { ladder: !process.argv.includes('--no-ladder') })), raw = D.raw, clock = makeClock(JSON.parse(fs.readFileSync(path.join(dir, 'eth-midnights.json'), 'utf8')));
 const pct = (x) => (x == null ? '—' : (100 * x).toFixed(1) + '%'), save = (o) => { const f = arg('out') || path.join(dir, '..', 'results', `check-${what}-${chain}.json`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(o)); };
 var line = (name, e) => `${name}: ${e.length} cases, median error ${pct(quant(e.map(Math.abs), 0.5))}, nine in ten within ${pct(quant(e.map(Math.abs), 0.9))}, middle ${pct(quant(e, 0.5))}`;
 
@@ -82,5 +82,26 @@ if (what === 'trades') { // every swap the pilot's wallets made, asked of the ch
   save(r.map(({ p, ...x }) => ({ pool: p.i, name: p.name, ...x })));
   console.log(line(`${sw.length} swap legs`, ok.map(e)), `; refused ${r.filter((x) => x.chain == null).length}; dollars the engine was too kind by: ${ok.reduce((s, x) => s + e(x) * x.usd, 0).toFixed(2)} of ${ok.reduce((s, x) => s + x.usd, 0).toFixed(0)} swapped`);
   for (const x of ok.sort((a, b) => Math.abs(e(b)) * b.usd - Math.abs(e(a)) * a.usd).slice(0, 10)) console.log('  ', x.w, x.p.name, '$' + x.usd.toFixed(0), pct(e(x)));
+}
+const ratios = (name, r) => { // engine against truth: the middle, the spread, the sum
+  const g = r.filter((x) => x.truth > 0); if (!g.length) { console.log(`${name}: nothing paid`); return; }
+  const e = g.map((x) => x.est / x.truth - 1); console.log(`${line(name, e)}; all together ${pct(g.reduce((s, x) => s + x.est, 0) / g.reduce((s, x) => s + x.truth, 0) - 1)}; truth nothing but the engine something: ${r.filter((x) => !(x.truth > 0) && x.est > 0).length} of ${r.filter((x) => !(x.truth > 0)).length}`);
+};
+if (what === 'stakers') { // a farm's real stakers over whole past days
+  const { stakersCheck } = await import('./farmcheck.mjs'), rows = [];
+  for (const d of arg('days', '3,20,40,55').split(',').map(Number)) { const r = await stakersCheck(D, raw, clock, d * 24, { only: arg('only'), cap: Number(arg('cap', 4000)), perGauge: Number(arg('gauge', 60)) }); rows.push(...r); console.log(`day ${d}: ${r.length} ranges staked all day`); save(rows.map(({ L, ...x }) => x)); }
+  for (const k of new Set(rows.map((x) => x.kind))) {
+    const g = rows.filter((x) => x.kind === k); console.log(`${k}: ${g.length} ranges in ${new Set(g.map((x) => x.p)).size} farms; boosted above 1: ${g.filter((x) => x.boost > 1.0001).length}`);
+    ratios('all', g); ratios('in range every hour', g.filter((x) => x.inside === 1)); ratios('in and out', g.filter((x) => x.inside < 1 && x.inside > 0)); ratios('out at every hour', g.filter((x) => x.inside === 0));
+    for (const [a, b] of [[0, 0.005], [0.005, 0.02], [0.02, 0.1], [0.1, 99]]) ratios(`half-width ${pct(a)}-${pct(b)}`, g.filter((x) => x.half >= a && x.half < b));
+    ratios('over 5% of the stake', g.filter((x) => x.share > 0.05)); const top = new Map(); for (const x of g) top.set(x.pool, (top.get(x.pool) || 0) + 1); for (const [n] of [...top].sort((a, b) => b[1] - a[1]).slice(0, 5)) ratios('  ' + n, g.filter((x) => x.pool === n));
+  }
+  const F = D.farm, q = []; for (let k = 1; k < F.ok.length; k++) if (F.ok[k] && F.per[k] > 0 && F.paid[k] > 0) { const m = (F.staked[k] + F.staked[k - 1]) / 2; if (m > 0 && Math.abs(F.staked[k] / F.staked[k - 1] - 1) < 0.05) q.push(F.paid[k] / F.per[k] / m - 1); }
+  console.log(line('coins handed out ÷ the staked liquidity seen = what the counter says a unit got (hours with a steady stake)', q));
+}
+if (what === 'claims') {
+  const { claimsCheck } = await import('./farmcheck.mjs'), rows = [];
+  for (const d of arg('days', '10,25,40,55').split(',').map(Number)) { rows.push(...await claimsCheck(D, raw, clock, d * 24, { windows: Number(arg('windows', 24)), log: console.log })); save(rows); }
+  const g = rows.filter((x) => x.hours > 0); console.log(`${rows.length} payouts; paid ÷ waiting just before: ${line('', rows.map((x) => x.booked - 1))}`); ratios('payouts against the engine', g); ratios('over 6 hours or more', g.filter((x) => x.hours >= 6));
 }
 console.log(JSON.stringify(netStats.byHost));

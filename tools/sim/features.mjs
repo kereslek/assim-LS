@@ -53,7 +53,7 @@ export class Features {
     });
     if (w[1].f24 == null) return null;
     const dev = Math.log((sp * sp * 10 ** (p.d0 - p.d1) * u1) / u0);
-    return { i, p, q, sigma, sp, L, Lmed: median(Ls), u0, u1, dev, tvl: view.pool('tvl', i, q), age: view.poolAge(i, q), cls: classOf(view, p, q), w, farm: this.farm ? view.farm(i, q) : null, fee: view.fee(i, q), r: suggestRange(sigma, HOLD[view.chain]) };
+    return { i, p, q, sigma, sp, L, Lmed: median(Ls), u0, u1, dev, tvl: view.pool('tvl', i, q), age: view.poolAge(i, q), cls: classOf(view, p, q), w, farm: this.farm ? view.farm(i, q) : null, fee: view.fee(i, q), r: suggestRange(sigma, HOLD[view.chain]), hold: HOLD[view.chain] };
   }
 }
 export const gasUsdOf = (view, p, units = null) => { const q = view.last, w = view.gasWei(q), k = p.dex === 'pancakeswap' ? 'pcs' : p.v, u = units ?? GAS.close[k] + GAS.swap + GAS.mint[k]; return ((u * w + (view.chain === 'base' ? 3 * (view.l1Wei(q) || 0) : 0)) / 1e18) * view.usd(view.eth, q); };

@@ -120,7 +120,7 @@ export class Wallet {
       const g = mute ? (D.ok[q.p * D.T + h] ? [0, 0] : null) : accrue(D, q.p, h, q, { dilute: !F.noDilution, ...(F.feesOutOfRange ? { method: 'all' } : {}) });
       const got = F.feesOutOfRange && g && !mute ? [D.g0[q.p * D.T + h] * q.L, D.g1[q.p * D.T + h] * q.L] : g;
       if (got) {
-        const fix = this.fix?.get(q.id) ?? 1, a = (got[0] / 10 ** p.d0) * fix, b = (got[1] / 10 ** p.d1) * fix, v = a * u0 + b * u1;
+        const fix = (this.fix?.get(q.id) ?? 1) * (this.stress?.wash?.(D.pools[q.p].id) ?? 1), a = (got[0] / 10 ** p.d0) * fix, b = (got[1] / 10 ** p.d1) * fix, v = a * u0 + b * u1;
         const bare = mute ? null : accrue(D, q.p, h, { lo: q.lo, hi: q.hi, L: 1 }, { dilute: false }); if (bare) { q.g0 += bare[0]; q.g1 += bare[1]; } // as estimated, before any correction
         q.f0 += a; q.f1 += b; q.feeUsd += v; l.fees += v; q.h = h;
       } else { q.gaps++; if (F.missingAsZero) q.h = h; }
@@ -149,6 +149,7 @@ export class Wallet {
   swap(a, b, amt, h, why, { skip, via } = {}) {
     if (a === b || !(amt * this.usd(a, h) > 0.01)) return 0;
     const r = bestRoute(this.D, h, a, b, amt, { skip, via, anyPrice: !!this.faults.anyPrice });
+    if (this.stress?.slip) r.out *= 1 - this.stress.slip;
     if (!(r.out > 0)) { this.notes.push({ h, note: 'no way to sell', coin: this.D.coins[a].sym }); return 0; }
     const inV = amt * this.usd(a, h), outV = r.out * this.usd(b, h);
     this.add(a, -amt); this.add(b, r.out); this.led.swap += inV - outV;
@@ -217,7 +218,7 @@ export class Wallet {
     const out = [p.c0, a + q.f0 * (F.feesTwice ? 2 : 1), p.c1, b + q.f1 * (F.feesTwice ? 2 : 1)];
     this.pos.splice(this.pos.indexOf(q), 1);
     this.add(out[0], out[1]); this.add(out[2], out[3]); // the divergence so far stays in the books: it is real now
-    this.closed.push({ id: q.id, p: q.p, opened: q.opened, closed: h, why, lo: q.lo, hi: q.hi, usd0: q.usd0, feeUsd: q.feeUsd, div: q.div, inH: q.inH, hours: q.hours, gaps: q.gaps, L: q.L, g0: q.g0, g1: q.g1, fix: this.fix?.get(q.id) ?? 1, staked: q.staked, rc: q.rc, rewAll: q.rewAll, rewUsd: q.rewUsd, rewGaps: q.rewGaps, end: this.D.sp[k] });
+    this.closed.push({ id: q.id, p: q.p, opened: q.opened, closed: h, why, lo: q.lo, hi: q.hi, usd0: q.usd0, feeUsd: q.feeUsd, div: q.div, inH: q.inH, hours: q.hours, gaps: q.gaps, L: q.L, g0: q.g0, g1: q.g1, fix: this.fix?.get(q.id) ?? 1, staked: q.staked, rc: q.rc, rewAll: q.rewAll, rewUsd: q.rewUsd, rewGaps: q.rewGaps, ...(q.seg ? { seg: q.seg } : {}), end: this.D.sp[k] });
     this.payGas(GAS.close[kindOfPool(p)], 1, h);
     if (sell) this.sellRewards(h);
     return true;
@@ -234,29 +235,32 @@ export class Wallet {
   }
 }
 
+// One hour of one wallet: what it holds moves, then its policy decides on the hour before, then the actions are carried out.
+// stress (stress.mjs) can refuse, delay or worsen what the wallet does; none by default.
+export function hour(w, policy, v, me, h) {
+  const D = w.D; w.step(h); v.setClock(h);
+  let acts = policy.decide(v, me, h) || []; if (w.stress) acts = w.stress.filter(w, acts, h);
+  for (const a of acts) {
+    const q = a.id != null ? w.pos.find((x) => x.id === a.id) : null;
+    if (a.do === 'close' && q) { const p = D.pools[q.p]; if (w.close(q, h, a.why, { sell: a.sell })) w.toCash(h, a.why || 'close', [p.c0, p.c1]); }
+    else if (a.do === 'rerange' && q) {
+      const p = D.pools[q.p], worth = w.posValue(q, h) + (a.compound === false ? 0 : q.f0 * w.usd(p.c0, h) + q.f1 * w.usd(p.c1, h)), fees = [q.f0, q.f1], tag = q.tag;
+      if (!w.close(q, h, a.why || 'rerange', { sell: a.sell })) continue;
+      if (a.compound === false) { for (const [c, x] of [[p.c0, fees[0]], [p.c1, fees[1]]]) w.swap(c, w.home, Math.min(x, w.bal.get(c) || 0), h, 'fees to cash'); }
+      const n = w.open(q.p, { r: a.r, usd: worth, h, why: 'rerange', stake: a.stake }); if (n) n.tag = tag;
+      else w.toCash(h, 'rerange failed');
+    } else if (a.do === 'harvest' && q) w.harvest(q, h, { sell: a.sell });
+    else if (a.do === 'open') { const n = w.open(a.pool, { r: a.r, full: a.full, usd: a.usd, h, stake: a.stake }); if (n) n.tag = a.tag; }
+  }
+  w.record(h);
+  return w.snapshot(h);
+}
 // One wallet over [h0, h1]. policy.decide(view, me, h) → [{ do: 'open', pool, usd, r | full } | { do: 'close', id } | { do: 'rerange', id, r }].
-export function simulate(D, { id, start, home = 'usdc', policy, h0, h1, faults = {}, view = null, fix = null }) {
+export function simulate(D, { id, start, home = 'usdc', policy, h0, h1, faults = {}, view = null, fix = null, stress = null }) {
   if (!D.pairPools) indexPairs(D);
-  const w = new Wallet(D, { id, start, home, h0, faults, fix }), v = view || new View(D, h0);
+  const w = new Wallet(D, { id, start, home, h0, faults, fix }), v = view || new View(D, h0); w.stress = stress;
   w.record(h0);
   let me = w.snapshot(h0);
-  for (let h = h0 + 1; h <= h1; h++) {
-    w.step(h);
-    v.setClock(h);
-    for (const a of policy.decide(v, me, h) || []) {
-      const q = a.id != null ? w.pos.find((x) => x.id === a.id) : null;
-      if (a.do === 'close' && q) { const p = D.pools[q.p]; if (w.close(q, h, a.why, { sell: a.sell })) w.toCash(h, a.why || 'close', [p.c0, p.c1]); }
-      else if (a.do === 'rerange' && q) {
-        const p = D.pools[q.p], worth = w.posValue(q, h) + (a.compound === false ? 0 : q.f0 * w.usd(p.c0, h) + q.f1 * w.usd(p.c1, h)), fees = [q.f0, q.f1], tag = q.tag;
-        if (!w.close(q, h, a.why || 'rerange', { sell: a.sell })) continue;
-        if (a.compound === false) { for (const [c, x] of [[p.c0, fees[0]], [p.c1, fees[1]]]) w.swap(c, w.home, Math.min(x, w.bal.get(c) || 0), h, 'fees to cash'); }
-        const n = w.open(q.p, { r: a.r, usd: worth, h, why: 'rerange', stake: a.stake }); if (n) n.tag = tag;
-        else w.toCash(h, 'rerange failed');
-      } else if (a.do === 'harvest' && q) w.harvest(q, h, { sell: a.sell });
-      else if (a.do === 'open') { const n = w.open(a.pool, { r: a.r, full: a.full, usd: a.usd, h, stake: a.stake }); if (n) n.tag = a.tag; }
-    }
-    w.record(h);
-    me = w.snapshot(h);
-  }
+  for (let h = h0 + 1; h <= h1; h++) me = hour(w, policy, v, me, h);
   return w;
 }

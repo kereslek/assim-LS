@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { View, LookAhead } from './view.mjs';
-import { assertOpen, ExamLocked, EXAM_FROM, PILOT, HOUR } from './period.mjs';
+import { assertOpen, ExamLocked, EXAM_FROM, PILOT, HOUR, MONTHS } from './period.mjs';
 import { rpc, NODE } from './net.mjs';
 import { growth, build, wMedian } from './dataset.mjs';
 import { bridgeShare, lineShare, accrue, cdf, inZones } from './fees.mjs';
@@ -12,12 +12,15 @@ import { Policy, rnd } from './policies.mjs';
 import { hold, halfHalf, randomPicks } from './baselines.mjs';
 import { auditWallet, auditGaps, auditUniverse } from './audit.mjs';
 import { followed } from './samples.mjs';
-import { makeGrid, FACTORS, imbalance, PILOT10, toPolicy } from './grid.mjs';
+import { makeGrid, FACTORS, imbalance, PILOT10, SCENARIOS, scenarioPolicy, toPolicy } from './grid.mjs';
+import { sandwiched, refused, blackout, wash, worstDay, bestPool } from './stress.mjs';
 import { draws, range, realityCheck, daily, maxDrawdown, mean } from './stats.mjs';
 import { inside } from './validate.mjs';
 import { fakeRaw, fakeData, COIN, CAKE } from './fake.mjs';
 import { paidBetween, rewardGain, gaugeAt } from './farm.mjs';
 import { USDC, WETH } from './coins.mjs';
+import { fingerprint, PROTOCOL } from './protocol.mjs';
+import { start as startMonths, runTo, carry, flush } from './months.mjs';
 
 const T = 24 * 20, H0 = 24 * 8, H1 = T - 1;
 const { raw: RAW, D } = fakeData({ T });
@@ -192,13 +195,38 @@ test('Aerodrome gauges: the week\'s coins until they run out; staked, the swap f
   assert.ok(auditWallet(d, go({}, { bothPaid: true })).some((x) => /staked on Aerodrome/.test(x))); // planted: fees and AERO both
 });
 
+test('months: a wallet carried from one month\'s data to the next ends where one long run does', () => {
+  const farm = { change: H0 + 80, end: H0 + 160, again: H0 + 200 }, raw = fakeRaw({ T, farm }), cut = H0 + 120, d = build(raw), from = cut - 168; // the second month knows the week before it
+  const part = (a, b, drop = null) => build({ ...raw, hours: raw.hours.slice(a, b), states: raw.states.slice(a, b), farm: { ...raw.farm, hours: raw.farm.hours.slice(a, b) }, follow: raw.follow.filter((p) => p.id !== drop).reverse() }); // other pool and coin numbers
+  const o = { classes: ['major', 'est'], minTvl: 1, rank: 'fees', minScore: -Infinity, payback: null, farm: 'hold', n: 2, k: 0.5, better: null, exitDecay: null, maxShare: 1 }, S = { id: 'm', start: 20_000, home: 'usdc', h0: H0 };
+  const one = simulate(d, { ...S, h1: H1, policy: new Policy(o) }), r = runTo(startMonths(part(0, cut + 1), { ...S, policy: new Policy(o) }), cut); assert.deepEqual(auditWallet(r.w.D, r.w), []); const held = r.w.pos.length; assert.ok(held > 0);
+  const N = part(from, T); carry(r, N); assert.equal(r.w.pos.length, held); runTo(r, H1 - from); assert.deepEqual(auditWallet(N, r.w), []); flush(r);
+  assert.equal(r.out.series.length, one.series.length); assert.ok(Math.abs(r.out.series.at(-1)[1] / one.series.at(-1)[1] - 1) < 0.02, `${r.out.series.at(-1)[1]} ${one.series.at(-1)[1]}`); assert.ok(Math.abs(r.out.seams[0][1]) < 20);
+  // a pool the next month no longer follows is left before the crossing
+  const g = runTo(startMonths(part(0, cut + 1), { ...S, policy: new Policy(o) }), cut), gone = g.w.D.pools[g.w.pos[0].p].id; carry(g, part(from, T, gone)); assert.ok(g.out.closed.some((q) => q.p === gone && q.why === 'no longer followed')); runTo(g, 200); assert.deepEqual(auditWallet(g.w.D, g.w), []);
+});
+
+test('stress: worse swaps, refused and late transactions, a day off, wash trading each cost what they should', () => {
+  const o = {}, p = { trigger: 'exit', k: 0.5, better: null }, n = run(D, o, p), go = (stress) => { const w = run(D, { stress }, p); assert.deepEqual(auditWallet(D, w), []); return w; }, sw = n.trades.reduce((s, t) => s + t.inV, 0);
+  const a = go(sandwiched()); assert.ok(a.led.swap - n.led.swap > 0.007 * sw && a.led.swap - n.led.swap < 0.013 * sw, `${a.led.swap - n.led.swap} of ${sw}`);
+  const b = go(refused(3, 1)); assert.ok(b.series.at(-1)[1] !== n.series.at(-1)[1]);
+  const base = Math.round(D.hours[0] / 3600), at = worstDay(n.series), c = go(blackout(at + base)); assert.ok(at > 0); assert.ok(c.trades.every((t) => t.h < at || t.h >= at + 24)); assert.ok(n.trades.length > 0);
+  const best = bestPool(n.closed.map((q) => ({ ...q, p: D.pools[q.p].id }))), d = go(wash(best)); assert.ok(d.led.fees < 0.7 * n.led.fees);
+});
+
+test('the contest is frozen: the grid, the rules and the limits are those written down before the first result', () => {
+  assert.equal(fingerprint(), '7aa56ed9be61eaa6', 'something the results depend on was changed after the freeze'); assert.equal(PROTOCOL.tested, 126); assert.ok(PROTOCOL.finalists.length <= 5); assert.equal(PROTOCOL.thirds.flat().length, MONTHS.length);
+});
+
 test('the grid: 100 wallets, every value about equally often, pairs evenly mixed', () => {
   const g = makeGrid(); assert.equal(g.length, 100); assert.deepEqual(g, makeGrid());
-  for (const [k, f] of Object.entries(FACTORS)) {
-    const rows = g.filter((x) => x.group === k); assert.equal(rows.length, f.count);
-    for (const [n, lv] of Object.entries(f.levels)) for (const v of lv) { const c = rows.filter((r) => JSON.stringify(r[n]) === JSON.stringify(v)).length; assert.ok(Math.abs(c - f.count / lv.length) < 1, `${k} ${n}`); }
+  for (const [k, f0] of Object.entries(FACTORS)) {
+    const { farm, fine, ...levels } = f0.levels, f = { ...f0, levels }, rows = g.filter((x) => x.group === k); assert.equal(rows.length, f.count);
+    for (const [n, lv] of Object.entries(f.levels)) for (const v of lv) { if (n === 'farm' || n === 'fine') continue; const c = rows.filter((r) => JSON.stringify(r[n]) === JSON.stringify(v)).length; assert.ok(Math.abs(c - f.count / lv.length) < 1, `${k} ${n}`); }
     const names = Object.keys(f.levels), lines = rows.map((r, i) => Object.fromEntries(names.map((n) => [n, f.levels[n][Math.floor((i * f.levels[n].length) / f.count)]]))); assert.ok(imbalance(rows, names) < 0.2 * imbalance(lines, names));
   }
+  const farms = ['none', 'sell', 'hold'].map((x) => g.filter((r) => r.chain === 'base' && r.farm === x).length); assert.ok(Math.max(...farms) - Math.min(...farms) <= 5, String(farms)); assert.ok(g.every((r) => r.chain === 'base' || r.farm === 'none')); assert.ok(g.filter((r) => r.fine).length >= 5 && g.filter((r) => r.fine).every((r) => r.classes.includes('like')));
+  assert.equal(new Set(SCENARIOS.map((x) => x.id)).size, 16); for (const x of SCENARIOS) assert.ok(new Policy(scenarioPolicy(x)));
   assert.equal(PILOT10.length, 10); for (const p of PILOT10) assert.ok(new Policy(toPolicy(p)));
 });
 

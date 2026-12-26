@@ -79,6 +79,26 @@ How close it is (28 July to 26 Sept 2026, both chains, dead and thin pools inclu
 | Swap-by-swap replay with own liquidity, $1,000 to $100,000, about 100 pool-days | median error 0.3-1.6%, nine in ten within 9-23%, all together -2.5% to +4.9% | three of the wallets' best ranges: +0.6% to +2.3% |
 | Swap costs against the chain's quoter | median 0.0%, nine in ten within 0.2% up to $5,000; at $50,000 one in ten is over 18% off, hence the passes | the same method |
 
+## Farms on Base (`farm.mjs`, `aero.mjs`)
+
+**PancakeSwap (CAKE).** Read every hour from MasterChefV3 as it stood: each farm's points, the CAKE a second, the period's end,
+the staked liquidity at the price and the farm's own counter of CAKE per unit. A staked range earns CAKE by time in range, by its
+part of the staked (not the whole) liquidity, on top of its swap fees; a period that ran out pays nothing. Nobody has a boost
+(0 of 5,830 ranges). The protocol's cut of the swap fees (a third at the time) is inside the fee counters, hour by hour.
+
+**Aerodrome Slipstream (AERO).** Three factories, a fee that moves, a gauge per pool. Staked liquidity gives up its swap fees and
+gets AERO, a weekly amount that runs out on Thursday 00:00 UTC until the next payment. Unstaked liquidity keeps its fees less
+10% (5% on some): the pool's counters already have that taken off. The newest gauges void the reward of a stake under 10
+seconds old. Gauges the Voter does not know (copies) are left out.
+
+The simulator stakes only where the farm pays at that hour, books rewards, their coin's price moves and the cost of selling them
+under three heads of their own, and either sells once a day and at each re-centring, or keeps the coins to the end.
+
+| Check against people who really staked (`farmcheck.mjs`, ratios only) | CAKE |
+|---|---|
+| Ranges staked through a whole past day (3 days, 22 farms, 1,091 that were paid) | median error 0.3%, all together +1.0%; in range all day: nine in ten within 0.5% |
+| Real payouts (75 on 4 days), the coins less what was waiting hours before | median error 0.8%, all together -0.3% |
+
 ## The engine (`engine.mjs`)
 
 Hour by hour: prices and fees, then the wallet's decision, then its actions at that hour's price. A decision sees only the
@@ -117,20 +137,41 @@ map of the past are not in the hourly reads.
 - `realityCheck`: the best of many wallets leads by chance; its lead counts only against the best lead chance alone gives.
 - The same rules begun 2 to 22 hours later show how much hangs on a few decisions: in the pilot, a lot.
 - Every wallet also runs beside "blind twins": the same rules, pools picked at random among those it could have had.
-- Choice of finalists, fixed now, before any 12-month result: (1) judge switches, not wallets: a value is kept only if it
-  beats the others on average over the grid in at least two of the three 3-month thirds of training; (2) build at most 5
-  finalists from the kept values, plus holding ETH and the blind twins; (3) open the exam once, all finalists together;
-  (4) a finalist passes if it beats holding ETH *and* its blind twins' median in the exam, with p < 0.05 in the reality check over the
-  finalists; (5) nothing is tuned afterwards: a change means a new exam period (the live forward run).
-- One exam detail: Base went from 2 s to 0.2 s blocks on 5 Nov 2026, so its samples need ten log reads from then on.
+- **The contest's rules are frozen in `protocol.mjs`**, committed before any training result was looked at; a test holds the
+  fingerprint of the grid, the scenarios, every default and limit. In short: switches are judged, not wallets; a value is kept
+  only if it is the best of its switch in two of the three training thirds and over all of them; at most five finalists, built
+  by a fixed recipe; the luck test counts every setting ever tried (100 grid wallets, 16 scenarios, the pilot's 10); the exam is
+  opened once. Three facts from the exam months were known beforehand and are named there; nothing uses them.
 
 ## Always check both ends
 
 The best and the worst tenth of wallets, positions and days are checked against the chain after every run (`bounds`,
 `trades`, `replay`), before any number is used.
 
-## Before the full run (12 months, 100 wallets)
+## The training year (`train.mjs`): collecting it again
 
-Measured on the pilot's 60 days: about 20,000 requests, 360 MB on disk, 2 to 2.5 hours with both chains side by side; 30 days
-of one wallet take 0.05 to 0.2 seconds, loading a chain 20 seconds and 1.2 GB of memory. Still to build: stop following a
-pool 30 days after it was last visible and nobody holds it (else the list only grows), and load the data month by month.
+```
+export NODE_USE_ENV_PROXY=1 SIM_DATA=/some/dir
+node tools/sim/train.mjs discover &                  # swap samples; log reads have their own pace
+node tools/sim/train.mjs collect --chain ethereum &
+node tools/sim/train.mjs collect --chain base &
+node tools/sim/train.mjs status                      # percent and time left
+```
+
+Newest month first; stopped at any moment, it goes on where it was. Months run from the 26th; each has its own list of pools
+(those that met the sample rule from 30 days before it to its end) and 14 days of history before it. Files, each written whole
+(a temporary name, then renamed):
+
+| Where | What |
+|---|---|
+| `discover/<chain>/<second>.json.gz` | one sample: per pool swaps, amounts in, last price |
+| `state/<chain>/<day>/<hour>-<n>.json.gz` | hourly pool states, in parts (each part other pools); Slipstream rows carry the gauge |
+| `ladder/<chain>/<day>/plan*.json.gz`, `<hour>*.json.gz` | the day's ticks per pool, and their counters every hour |
+| `farm/base/<day>.json.gz`, `daily/…`, `gas/…` | the CAKE farms; holdings and supply; base fee and tip |
+| `follow-<chain>-<month>.json` | the month's pools, with every moment each was visible |
+| `done/<chain>-<month>.json` | the marker: this month is complete, its day files no longer change |
+| `meta-*`, `births-*`, `farm-base.json`, `llama/` | who the pools and coins are, their ages, market prices: these keep growing |
+
+A wallet lives through all months: `months.mjs` carries it from one month's data to the next at the same hour.
+Beside the normal run, `stress.mjs` runs a wallet again with every swap 1% worse, a tenth of its transactions refused or an hour
+late, a day unable to act at its worst moment, or its best pool's volume turning out to be wash trading.

@@ -7,11 +7,11 @@ export const FACTORS = Object.freeze({
   // 70 on established coins
   est: { count: 70, levels: {
     chain: ['ethereum', 'base'], classes: [['major'], ['major', 'est'], ['est'], ['like']], rank: ['net', 'gem', 'fees', 'steady', 'hot'], width: [0.5, 1, 2, 'full'],
-    trigger: ['exit', 'exit+12h', 'exit+24h', 'drift50', 'cost'], n: [1, 3], home: ['usdc', 'eth'], better: [1.5, null], compound: [true, false], usd: [1000, 5000, 25_000, 100_000] } },
+    trigger: ['exit', 'exit+12h', 'exit+24h', 'drift50', 'cost'], n: [1, 3], home: ['usdc', 'eth'], better: [1.5, null], compound: [true, false], usd: [1000, 5000, 25_000, 100_000], farm: ['none', 'sell', 'hold'], fine: [true, false] } },
   // 30 on small coins: the same switches, sizes a small pool can take
   small: { count: 30, levels: {
     chain: ['ethereum', 'base'], classes: [['small'], ['small', 'est']], rank: ['net', 'gem', 'fees', 'steady', 'hot'], width: [1, 2, 'full'],
-    trigger: ['exit', 'exit+24h', 'cost'], n: [1, 3, 5], home: ['usdc', 'eth'], better: [1.5, null], compound: [true, false], usd: [1000, 5000, 25_000] } },
+    trigger: ['exit', 'exit+24h', 'cost'], n: [1, 3, 5], home: ['usdc', 'eth'], better: [1.5, null], compound: [true, false], usd: [1000, 5000, 25_000], farm: ['none', 'sell', 'hold'] } },
 });
 const key = (x) => JSON.stringify(x);
 function shuffled(a, ...seed) { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(rnd(...seed, i) * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
@@ -37,11 +37,12 @@ export function makeGrid({ seed = 7, tries = 4000 } = {}) {
     }
     out.push(...rows);
   }
-  return out.map((r, i) => ({ id: `W${String(i + 1).padStart(3, '0')}`, ...r }));
+  // farms are read on Base only, and ranges under ±1% are for pairs of like coins only: elsewhere the switch says nothing
+  return out.map((r, i) => ({ id: `W${String(i + 1).padStart(3, '0')}`, ...r, farm: r.chain === 'base' ? r.farm : 'none', ...(r.fine != null ? { fine: r.fine && r.classes.includes('like') } : {}) }));
 }
 // 'like': pairs of two like coins that keep the cash coin's price: dollar pairs for a wallet kept in USDC, ETH pairs for one kept
 // in ETH (the pilot showed that mixing them hands a dollar wallet an ETH bet it never chose)
-export const toPolicy = (g) => ({ classes: g.classes.flatMap((c) => (c === 'like' ? [g.home === 'eth' ? 'peg' : 'stable'] : [c])), rank: g.rank, k: g.width === 'full' ? 1 : g.width, full: g.width === 'full', trigger: g.width === 'full' ? 'none' : g.trigger, n: g.n, home: g.home, better: g.better, compound: g.compound });
+export const toPolicy = (g) => ({ classes: g.classes.flatMap((c) => (c === 'like' ? [g.home === 'eth' ? 'peg' : 'stable'] : [c])), rank: g.rank, k: g.width === 'full' ? 1 : g.width, full: g.width === 'full', trigger: g.width === 'full' ? 'none' : g.trigger, n: g.n, home: g.home, better: g.better, compound: g.compound, farm: g.farm ?? 'none', fine: !!g.fine });
 
 // The pilot's ten: chosen before any result was seen, to span the grid (7 on established coins, 3 on small ones).
 export const PILOT10 = Object.freeze([
@@ -56,3 +57,24 @@ export const PILOT10 = Object.freeze([
   { id: 'P09', chain: 'ethereum', classes: ['small', 'est'], rank: 'gem', width: 2, trigger: 'exit+24h', n: 5, home: 'usdc', better: 1.5, compound: true, usd: 25_000, note: 'small and established, gem score, five pools' },
   { id: 'P10', chain: 'base', classes: ['small'], rank: 'steady', width: 2, trigger: 'cost', n: 1, home: 'eth', better: null, compound: true, usd: 1000, note: 'one steady small pool, cost-aware' },
 ]);
+
+// Named scenarios beside the grid (they are not part of the 70/30 split): one pair, one place, managed by re-centring alone.
+// Narrow is half the scanner's range, wide twice it. The pair on Aerodrome is whichever of its pools there should earn most.
+const ETHBTC = { chain: 'base', pair: ['eth', 'cbbtc'] }, ETHUSD = { chain: 'base', pair: ['eth', 'usdc'] };
+const PCS_BTC = '0xc211e1f853a898bd1302385ccde55f33a8c4b3f3', PCS_USD = '0x72ab388e2e2f6facef59e3c3fa2c4e29011c2d38', UNI_BTC = '0x7aea2e8a3843516afa07293a10ac8e49906dabd1', UNI_USD = '0xd0b53d9277642d899df5c87a3966a349a798f224';
+const S = (id, o, width, farm, note) => ({ id, ...o, width, farm, usd: 25_000, home: 'usdc', scenario: true, note });
+export const SCENARIOS = Object.freeze([
+  S('S01', { ...ETHBTC, pool: PCS_BTC }, 0.5, 'sell', 'BTC/ETH PancakeSwap 0.01%, staked, narrow, CAKE sold'), S('S02', { ...ETHBTC, pool: PCS_BTC }, 0.5, 'hold', 'the same, CAKE kept'),
+  S('S03', { ...ETHBTC, pool: PCS_BTC }, 2, 'sell', 'BTC/ETH PancakeSwap 0.01%, staked, wide, CAKE sold'), S('S04', { ...ETHBTC, pool: PCS_BTC }, 2, 'hold', 'the same, CAKE kept'),
+  S('S05', { ...ETHBTC, pool: PCS_BTC }, 0.5, 'none', 'BTC/ETH PancakeSwap 0.01%, not staked, narrow'), S('S06', { ...ETHBTC, pool: PCS_BTC }, 2, 'none', 'not staked, wide'),
+  S('S07', { ...ETHBTC, pool: UNI_BTC }, 0.5, 'none', 'BTC/ETH Uniswap 0.05%, narrow'), S('S08', { ...ETHBTC, pool: UNI_BTC }, 2, 'none', 'BTC/ETH Uniswap 0.05%, wide'),
+  S('S09', { ...ETHUSD, pool: PCS_USD }, 0.5, 'sell', 'ETH/USDC PancakeSwap 0.01%, staked, narrow, CAKE sold'), S('S10', { ...ETHUSD, pool: PCS_USD }, 2, 'sell', 'ETH/USDC PancakeSwap 0.01%, staked, wide, CAKE sold'),
+  S('S11', { ...ETHUSD, pool: UNI_USD }, 2, 'none', 'ETH/USDC Uniswap 0.05%, wide'),
+  S('S12', { ...ETHBTC, dex: 'aerodrome' }, 0.5, 'sell', 'BTC/ETH Aerodrome, staked, narrow, AERO sold'), S('S13', { ...ETHBTC, dex: 'aerodrome' }, 2, 'sell', 'BTC/ETH Aerodrome, staked, wide, AERO sold'), S('S14', { ...ETHBTC, dex: 'aerodrome' }, 2, 'hold', 'the same, AERO kept'),
+  S('S15', { ...ETHUSD, dex: 'aerodrome' }, 0.5, 'sell', 'ETH/USDC Aerodrome, staked, narrow, AERO sold'), S('S16', { ...ETHUSD, dex: 'aerodrome' }, 2, 'sell', 'ETH/USDC Aerodrome, staked, wide, AERO sold'),
+]);
+const CBBTC = '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf';
+export function scenarioPolicy(g) {
+  const other = (view) => (g.pair[1] === 'usdc' ? view.usdc : view.coins.findIndex((c) => c.addr === CBBTC)), pick = g.pool ? (view, f) => f.p.id === g.pool : (view, f) => f.p.dex === g.dex && [f.p.c0, f.p.c1].includes(view.eth) && [f.p.c0, f.p.c1].includes(other(view));
+  return { classes: ['major'], rank: 'net', k: g.width, trigger: 'exit', n: 1, home: g.home, farm: g.farm, pick, better: g.pool ? null : 1.5, payback: g.pool ? null : 14, minScore: -Infinity, exitDecay: null, exitDrain: null, exitDev: null, maxShare: 0.5, minTvl: 0 };
+}

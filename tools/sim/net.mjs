@@ -9,13 +9,13 @@ export const HOSTS = Object.freeze({
   // (state reads are cheap there, log reads are not: each has its own pace)
   'eth.drpc.org': { gap: 200, start: 350, max: 3 }, 'base.drpc.org': { gap: 200, start: 350, max: 3 },
   'eth.drpc.org#logs': { gap: 900, start: 1500, max: 2 }, 'base.drpc.org#logs': { gap: 1200, start: 2500, max: 1, rest: 15000 },
-  'mainnet.base.org': { gap: 220, start: 300, max: 4 }, // archive state, no logs
+  'mainnet.base.org': { gap: 200, start: 250, max: 5 }, // archive state, no logs
   'rpc.mevblocker.io': { gap: 350, start: 600, max: 2 }, // Ethereum archive state, and logs 1,000 blocks a call
   'coins.llama.fi': { gap: 250, start: 300, max: 2 },
 });
 export const NODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://mainnet.base.org' }); // state
 // archive state: every node that serves it; each request goes to the one that is free first
-export const STATE_NODES = Object.freeze({ ethereum: ['https://eth.drpc.org', 'https://rpc.mevblocker.io'], base: ['https://mainnet.base.org', 'https://base.drpc.org'] });
+export const STATE_NODES = Object.freeze({ ethereum: ['https://eth.drpc.org', 'https://rpc.mevblocker.io'], base: ['https://mainnet.base.org'] }); // base.drpc.org times out on long reads ("free plan"): kept for logs
 export const LOGNODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://base.drpc.org' }); // logs of at most 100 blocks
 export const LOGS = Object.freeze({ ethereum: { url: 'https://rpc.mevblocker.io', step: 1000 }, base: { url: 'https://base.drpc.org', step: 100 } });
 
