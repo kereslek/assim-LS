@@ -192,6 +192,12 @@ Faults found in one-month tests, put right:
 size; farm counters that ran up away from the price are guarded; one-tick ranges use the exact price; a range opened while the
 week's farm payment was missing is staked when it comes; the scenarios on Aerodrome enter on the first day like the others.
 
+Found when the best tenth of the first Ethereum training pass was replayed (before any profit of a switch or a group was looked
+at): a full range was paid for spikes far outside the price, where its own liquidity would have thinned the fees to nothing (one
+was booked eighty times its real fees). Such far fees now count only when the price could be expected there, in the books and in
+the ranking. That understates a full range a little in thin 0.01% pools. Also: every amount asked of the quoter keeps its own
+answer; a refusal inside a big batch is asked again alone; a correction follows the range, not its number.
+
 **One rule was added, after the freeze and after a look at how wallets behaved in two training months (a rehearsal on Base, July
 and August 2026; not at what they earned).** A wallet asks for a quote before it moves, as any bot does: a move whose swaps would lose over 3%
 is not made, that pool is left alone for a week and the next one is asked an hour later; leaving for good still sells at whatever is paid (the rehearsal on two

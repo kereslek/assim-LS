@@ -84,7 +84,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         (q.miss ? now : SEEN)[key(q)] = [least, most, loose, all, u0 / 10 ** p.d0, u1 / 10 ** p.d1];
       }
       for (const q of ps) {
-        const s = SEEN[key(q)] || now[key(q)]; if (!s) continue; const [least, most, loose, all, v0, v1] = s, est = q.g0 * v0 + q.g1 * v1, fac = est > most * 1.0001 ? most / est : est < least * 0.9999 && est > 0 ? least / est : 1, off = fac / (q.fix ?? 1);
+        const s = SEEN[key(q)] || now[key(q)]; if (!s) continue; const [least, most, loose, all, v0, v1] = s, est = q.g0 * v0 + q.g1 * v1, full = q.lo < -880000 && q.hi > 880000, /* its least holds the far spikes that its own liquidity would thin away (fees.mjs) */ fac = est > most * 1.0001 ? most / est : !full && est < least * 0.9999 && est > 0 ? least / est : 1, off = fac / (q.fix ?? 1);
         tot.ranges++; tot.fees += q.feeUsd; if (loose < 0.05 * all) tot.tight++; if (off < 1) tot.over += q.feeUsd * (1 - off); if (off > 1) tot.under += q.feeUsd * (off - 1); if (Math.abs(q.feeUsd * (1 - off)) > 20) worst.push([Math.abs(q.feeUsd * (1 - off)), `${q.w} ${q.pool} range ${q.id} fees $${q.feeUsd.toFixed(0)} should be ${pc(off)}`]);
         if (Math.abs(fac - 1) > 1e-4) fixes[q.key] = fac;
       }

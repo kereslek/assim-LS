@@ -39,20 +39,23 @@ export function hourTicks(D, p, h, back = 24) {
 }
 
 // The zones of an hour (ladder.mjs), packed: per pool and hour up to 8 rungs and the growth in the 9 zones around them.
-export const RUNGS = 8, ZONES = 9, FAR = 887272;
+export const RUNGS = 8, ZONES = 9, FAR = 887272; // FAR: the ticks of a full range end at or just inside it
 // The hour's growth of one unit of liquidity over [lo, hi). A zone wholly inside counts in full and one wholly outside not
 // at all, both exactly; only a zone the range cuts through is shared out, by the expected path there or, when the path was
-// a spike nobody could expect, by its length (and not at all in the open-ended outermost zones).
+// a spike nobody could expect, by its length. The two open-ended outermost zones count only when the price could be expected
+// there, for a full range too: out where hardly anybody has liquidity the counter runs up on a trickle of fees, and a full range
+// standing there would have thinned it to nothing (found by replaying the best ranges of the first training pass: one full
+// range was booked eighty times its real fees).
 export function inZones(D, k, a, b, lo, hi, s) {
   const n = D.zn[k], o = [0, 0];
   for (let i = 0; i <= n; i++) {
     const x0 = D.zg0[k * ZONES + i], x1 = D.zg1[k * ZONES + i]; if (!(x0 > 0) && !(x1 > 0)) continue;
     const za = i === 0 ? -FAR : D.zt[k * RUNGS + i - 1], zb = i === n ? FAR : D.zt[k * RUNGS + i], l = Math.max(lo, za), r = Math.min(hi, zb);
     if (r <= l) continue;
-    let f = 1;
-    if (!((lo <= za || (i === 0 && lo < -880000)) && (hi >= zb || (i === n && hi > 880000)))) {
+    const whole = (lo <= za || (i === 0 && lo < -880000)) && (hi >= zb || (i === n && hi > 880000)), outer = i === 0 || i === n; let f = 1;
+    if (outer || !whole) {
       const pz = bridgeShare(a, b, za, zb, s);
-      f = pz > 0.02 ? Math.min(1, bridgeShare(a, b, l, r, s) / pz) : i === 0 || i === n ? 0 : (r - l) / (zb - za);
+      f = whole ? (pz > 0.02 ? 1 : 0) : pz > 0.02 ? Math.min(1, bridgeShare(a, b, l, r, s) / pz) : i === 0 || i === n ? 0 : (r - l) / (zb - za);
     }
     o[0] += x0 * f; o[1] += x1 * f;
   }

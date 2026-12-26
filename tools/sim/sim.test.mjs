@@ -184,6 +184,8 @@ test('zones: fees of a spike far from the price are not given to a range near it
   const z = zones(ts, a, b, r0, r1), sum = (lo, hi) => [...real].filter(([t]) => t >= lo && t < hi).reduce((s, x) => s + x[1], 0), edge = [-1e9, ...ts, 1e9];
   assert.deepEqual(z.z, ts); z.g0.forEach((x, i) => assert.ok(Math.abs(x - sum(edge[i], edge[i + 1])) < 1e-9, `zone ${i}`));
   const E = { zn: [z.z.length], zt: Int32Array.from([...z.z, 0, 0]), zg0: Float64Array.from([...z.g0, 0, 0]), zg1: new Float64Array(9) };
+  assert.ok(sum(2500, 1e9) > 300); assert.equal(inZones(E, 0, -20, 10, -887200, 887200, 40)[0], sum(-3000, 2500)); // a full range is not paid for the far spike either: its own liquidity would have thinned it away
+  assert.equal(inZones(E, 0, -20, 2600, -887200, 887200, 40)[0], sum(-3000, 1e9)); // unless the price ends there
   assert.equal(inZones(E, 0, -20, 10, -100, 500, 40)[0], sum(-100, 500)); // edges on rungs: exact
   const all = sum(-1e9, 1e9), near = inZones(E, 0, -20, 10, -200, 200, 40)[0]; assert.ok(all / sum(-200, 200) > 5, 'the counter alone would give over five times too much'); assert.ok(near / sum(-200, 200) > 0.6 && near / sum(-200, 200) < 1.6, String(near / sum(-200, 200)));
   // a rung cleared or set anew within the hour is dropped, its zones joined, nothing invented
