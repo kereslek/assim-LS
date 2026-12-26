@@ -114,8 +114,8 @@ test('a sole LP: pool fees are its L × Δfg; a ticket as big as the pool earns 
   assert.ok(Math.abs(half() - 0.5) < 1e-3, `half ${half()}`); // each hour's price is its own
   assert.ok(Math.abs(all() - 1) < 1e-4, `all ${all()}`);
   // planted faults: the dilution term dropped, or the shares swapped (the pool's share credited to the ticket)
-  assert.ok(Math.abs(half({ ownShareRows: () => 1 }) - 0.5) > 0.1);
-  assert.ok(Math.abs(all({ ownShareRows: (S) => S / (S + same) }) - 1) > 0.1);
+  assert.ok(Math.abs(half({ ownShare: () => 1 }) - 0.5) > 0.1);
+  assert.ok(Math.abs(all({ ownShare: (S) => S / (S + same) }) - 1) > 0.1);
   // the same by today's map (feeAprMap)
   const map = (parts) => { const w = run(sim, '24h', { config: { ...CONFIG, ticket: same }, parts }); return (w.feeAprMap * same * feeDays) / 365 / w.lpFeesUsd; };
   assert.ok(Math.abs(map() - 0.5) < 1e-4 && Math.abs(map({ dilution: () => 1 }) - 0.5) > 0.1);

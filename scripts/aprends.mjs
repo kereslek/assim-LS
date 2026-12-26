@@ -48,7 +48,7 @@ export function viewOf(p, r, X, config = {}, kind = 'now') {
   const w = {}, gem = {};
   for (const k of WK) {
     const o = p.w?.[k] ?? null, n = r?.w?.[k]?.[kind] ?? null, old = r?.w?.[k]?.[baseOf(o)] ?? null;
-    w[k] = !o ? null : !n ? o : { ...o, ...Object.fromEntries(['days', 'partial', 'lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'feeSrc', 'priceSrc', 'aggApr', 'feeApr', 'net', 'edge', 'oneOff', 'unproven', 'inRangeUsd'].map((f) => [f, n[f] ?? null])), ...(kind === 'now' ? Object.fromEntries(['feeAprMap', 'mapGap', 'metUsd', 'inShare', 'feeOnce'].map((f) => [f, n[f] ?? null])) : {}) };
+    w[k] = !o ? null : !n ? o : { ...o, ...Object.fromEntries(['days', 'partial', 'lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'feeSrc', 'priceSrc', 'aggApr', 'feeApr', 'net', 'edge', 'oneOff', 'unproven', 'inRangeUsd'].map((f) => [f, n[f] ?? null])), ...(kind === 'now' ? Object.fromEntries(['feeAprMap', 'mapGap', 'metUsd', 'inShare', 'feeOnce', 'doubt'].map((f) => [f, n[f] ?? null])) : {}) };
     const a = o?.gem?.total, b = old?.gem?.total, c = n?.gem?.total;
     gem[k] = p.verified === false || !isNum(a) ? null : !r ? a : !isNum(c) ? null : isNum(b) ? Math.min(100, Math.max(0, a + c - b)) : c;
   }
@@ -168,6 +168,7 @@ export const yieldOk = (v, k) => memo(v, `y${k}`, () => {
     else for (const [d, a] of r?.newDays || []) { const c = countersOver(sp, d, d + DAY); if (d >= T - DAYS[k] * DAY && c.fine && c.ms > 0.9 * DAY && usd(a) >= 1) l.push(usd(c.raw) / usd(a)); }
   }
   const m = med(l);
+  if (w.doubt > 0 && c0?.apr > 0 && w.feeApr < 0.8 * c0.apr) return nil('a floor: on some days the fees do not bear out the counters');
   if (c0?.apr > 0 && w.feeApr < 0.5 * c0.apr * (w.inShare ?? 1) * (1 - Math.min(1, w.oneOff && w.lpFeesUsd > 0 ? w.oneOff.usd / w.lpFeesUsd : 0))) return nil('the counters, read a second way, give twice the figure');
   if (id === true) return ok('the swaps reproduce the counters');
   if (m > 0 && Math.abs(m - 1) <= 0.25) return ok('swaps and counters agree');

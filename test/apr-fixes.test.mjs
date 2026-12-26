@@ -165,6 +165,8 @@ test('fix 2: the 30-day window counts the exact swap days: within 2% of the swap
   assert.ok(near(ex.volUsd, tr / 0.01, 0.02), 'volume follows');
   assert.ok(ex.feeSrc.s >= 29 && ex.feeSrc.x <= 2, JSON.stringify(ex.feeSrc));
   // the daily record: each settled day its exact fees (src 's'), the last 24 hours the counters' (src 'x')
+  // (by today's map, where a day's figure is its fees over one capital; the position's own also follows the liquidity: test/ownfees.test.mjs)
+  ex.daily = run(s, '30d', { pool: { exact: s.exact }, parts: { byMap: () => true } }).daily;
   const V = ex.inRangeUsd ?? null, k = (CONFIG.ticket + (V ?? 0)) / 1000;
   assert.equal(ex.daily.at(-1).src, 'x');
   const sDays = ex.daily.filter((d) => d.src === 's');

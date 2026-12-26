@@ -54,7 +54,7 @@ test('own liquidity: a ticket as big as the pool, in a pool whose liquidity swin
     const x = against(s, w);
     assert.ok(x.t.share > 0.3 && x.t.share < 0.95, `precondition: the ticket keeps ${x.t.share.toFixed(2)} of the pool's fees`);
     assert.ok(near(x.own, 1, 0.05), `${w}: ${x.own.toFixed(3)}`);
-    assert.ok(against(s, w, { parts: { ownShare: () => 1, ownShareRows: () => 1 } }).own > 1.4, `${w}: the fault`);
+    assert.ok(against(s, w, { parts: { ownShare: () => 1 } }).own > 1.4, `${w}: the fault`);
   }
   // never more than the pool's own fees, however big the ticket
   const big = { ...CONFIG, ticket: 1e7 };
@@ -151,21 +151,31 @@ test('missing is never zero: fees held back, no volatility, a token without a pr
   // fees paid over liquidity no row shows: not a guess
   const sp = ownSpans(s.series.h.map((x) => ({ ...x, L: 0n })), { half: R, usdAt: (a, b) => (a + b) / 1e6, deltaFg: W.deltaFg, intervalL: W.PARTS.intervalL });
   assert.equal(ownOver(sp, [], T, NOW - 2 * DAY, NOW), null);
-  assert.ok(readKnown(sp, [{ a: NOW - 60 * DAY, b: NOW - 59 * DAY, usd: 5, z: 0 }])[0].y === null, 'a day the counters do not cover sizes nothing');
+  assert.ok(readKnown(sp, [{ a: NOW - 60 * DAY, b: NOW - 59 * DAY, usd: 5, z: 0 }])[0].k === null, 'a day the counters do not cover is borne out by nothing');
   assert.ok(OWN.gap === 2);
 });
 
 // ---- the diagnosis that sets the figure beside the pools' real swaps (scripts/aprown.mjs) ------------------------------------
 const word = (x) => BigInt.asUintN(256, BigInt(x)).toString(16).padStart(64, '0');
-test('a moment the pool stood almost empty: dust carried the price far, the counters grew, no position could have earned it (planted fault: counted)', () => {
-  // four times in the week the LP takes its liquidity out for ten minutes and trades of cents carry the price 9% either way
-  const on = [1.2, 3.3, 5.2, 6.1], at = (t, min) => on.some((d) => t > NOW - d * DAY && t < NOW - d * DAY + min * 60e3);
-  const s = makePool({ L: (t) => (at(t, 20) ? 0.05 : 20000), path: (t, u = 0.5) => (at(t, 14) ? 0.09 * (Math.floor(t / 240e3) % 2 ? 1 : -1) : at(t, 20) ? 0 : 0.0002 * (2 * u - 1)), everyMin: 2 });
-  const x = against(s, '7d'), f = against(s, '7d', { parts: { count: () => 1 } });
-  assert.ok(f.own > 1.5, `the fault ${f.own.toFixed(2)}`); assert.ok(near(x.own, 1, 0.2), `${x.own.toFixed(3)}`);
-  // a pool whose rows always meet a deeper tick than its swaps is no such moment: every day alike, nothing cut
-  const even = makePool(), e29 = { series: { h: even.series.h.map((r) => ({ ...r, L: r.L * 29n })), d: even.series.d.map((r) => ({ ...r, L: r.L * 29n })) }, cur: { ...even.cur, L: even.cur.L * 29n } };
-  assert.ok(near(run(even, '7d', e29).feeApr, run(even, '7d').feeApr, 0.02));
+test('moments the pool stood almost empty: dust carried the price far, the counters grew, no position could have earned it: a floor on one such day in seven, no figure on four (planted fault: counted in full)', () => {
+  // at each the LP takes its liquidity out for twenty minutes, trades of cents carry the price 9% either way, and it comes back
+  const empty = (on) => { const at = (t, min) => on.some((d) => t > NOW - d * DAY && t < NOW - d * DAY + min * 60e3);
+    return makePool({ L: (t) => (at(t, 20) ? 0.05 : 20000), path: (t, u = 0.5) => (at(t, 14) ? 0.09 * (Math.floor(t / 240e3) % 2 ? 1 : -1) : at(t, 20) ? 0 : 0.0002 * (2 * u - 1)), everyMin: 2 }); };
+  const one = empty([5.2]), x = against(one, '7d'), f = against(one, '7d', { parts: { borne: () => 1 } });
+  assert.ok(near(x.own, 1, 0.05) && near(x.m.doubt, 1, 0.01), `one day: ${x.own.toFixed(3)}, doubt ${x.m.doubt}`); assert.ok(f.own > 1.3, `the fault ${f.own.toFixed(2)}`);
+  const four = empty([1.2, 2.2, 5.2, 6.1]), m = run(four, '7d'), g = run(four, '7d', { parts: { borne: () => 1, doubtful: () => false } });
+  for (const k of ['feeApr', 'net', 'edge', 'metUsd', 'inShare']) assert.equal(m[k], null, k); assert.ok(near(m.doubt, 4, 0.01) && m.feeAprMap > 0 && m.lpFeesUsd > 0, 'and why'); assert.ok(g.feeApr > 2 * four.truth(7 * DAY, R, T).apr, 'the fault');
+  // small change: whatever the days, a gap of under 2% of the ticket a year blanks nothing
+  assert.ok(near(run(four, '7d', { parts: { doubtful: ({ days, of, rate }) => W.PARTS.doubtful({ days, of, rate, gap: 0.019 }) } }).feeApr, four.truth(7 * DAY, R, T).apr, 0.05));
+  // such a day with no fees known for it (its swaps not read, no volume): at most the best known day's yield, never the counters whole
+  const d0 = Math.floor((NOW - 5.2 * DAY) / DAY) * DAY, un = new Map([...one.exact].filter(([d]) => d !== d0)), q = run(one, '7d', { pool: { exact: un } }), qf = run(one, '7d', { pool: { exact: un }, parts: { borne: () => 1 } });
+  assert.ok(near(q.feeApr / one.truth(7 * DAY, R, T).apr, 1, 0.06) && q.doubt > 0.9 && qf.feeApr > 1.3 * q.feeApr, `${(q.feeApr / one.truth(7 * DAY, R, T).apr).toFixed(3)}, doubt ${q.doubt}`);
+  // a day the swaps say paid nothing earned nothing, whatever a row at its edge leaks into it: known, not a doubt
+  const sp = ownSpans(one.series.h, { half: R, usdAt: (a, b) => (a + b) / 1e6, deltaFg: W.deltaFg, intervalL: W.PARTS.intervalL }), zero = ownOver(sp, readKnown(sp, [{ a: d0 + DAY, b: d0 + 2 * DAY, usd: 0, z: 0 }]), T, d0 + DAY, d0 + 2 * DAY);
+  assert.ok(zero.usd === 0 && zero.doubt.ms === 0);
+  // rows that meet a thinner tick than the swaps (k over 1) take nothing off
+  const even = makePool(), thin = (r) => ({ ...r, L: r.L / 29n }), t29 = { series: { h: even.series.h.map(thin), d: even.series.d.map(thin) }, cur: thin(even.cur) };
+  assert.ok(near(run(even, '7d', t29).feeApr, run(even, '7d').feeApr, 0.02));
 });
 
 test('against the pool\'s own swaps, read from the chain and replayed: the check agrees with the figure, and catches a share 8× too high', async () => {
@@ -177,7 +187,7 @@ test('against the pool\'s own swaps, read from the chain and replayed: the check
   const p = { id, chain: 'ethereum', dex: 'uniswap', v: 3, t0: { sym: 'AAA', dec: D, usd: px }, t1: { sym: 'USDC', dec: D, usd: 1 }, feeTier: FEE / 1e6, lpKeeps: 1, lpFeePct: 0.3, w: { '24h': { swaps: 288, days: 1, lpFeesUsd: run(s, '24h').lpFeesUsd, feeSrc: { s: 1 } } } };
   const v = { p, w: { '24h': p.w['24h'], '7d': m, '30d': run(s, '30d') }, usdHist: s.usdHist, r: { series: s.series, cur: s.cur, now: NOW, newDays: s.exact, one: s.oneOff } }, L = { windows: W, chains: CHAINS }, live = { t: NOW, ticket: T };
   const [x] = await againstSwaps([v], { live }, L, { name: () => 'AAA/USDC', say: () => {}, make });
-  assert.ok(asked > 0 && x && near(x.own, 1, 0.05) && near(x.raw, 1, 0.05) && x.map > 5, JSON.stringify({ own: x?.own, map: x?.map }));
+  assert.ok(asked > 0 && x && near(x.own, 1, 0.05) && near(x.full, 1, 0.05) && x.map > 5, JSON.stringify({ own: x?.own, map: x?.map }));
   assert.ok(near(ownRate(v, W, { range: m.range, ticket: T, t0: NOW - 7 * DAY, t1: NOW }).rate * 365, m.feeApr, 0.02), 'the check makes the figure the window shows');
   assert.ok(ownRate(v, W, { range: m.range, ticket: T, t0: NOW - 7 * DAY, t1: NOW, how: { ...OWN_PARTS, cost: (h, q, usd) => OWN_PARTS.cost(h, q, usd) / 8 } }).rate * 365 > 7 * m.feeApr);
   assert.deepEqual(await againstSwaps([v], { live }, L, { name: () => 'a pool', say: () => {}, make }), [], 'a pool that may not be named is not read');

@@ -60,8 +60,9 @@ test('1: the counters read a day 29 times its fees when the rows meet a deeper t
   const g = w.daily.filter((d) => d.src === 'g');
   assert.ok(g.length >= 15 && g.every((d) => near(d.feesPer1k, w.daily.find((x) => x.src === 's').feesPer1k, 0.01)), `${g.length} days`);
   assert.ok(run(s, '30d', { exact: half }, { ...OLD, byMap: () => true }).daily.some((d) => d.feesPer1k > 20 * g[0].feesPer1k), 'as it was');
-  // the position's own fees (26 Dec 2026, lib/ownfees.mjs) never read that liquidity: the misread days are right even under the old rules
-  assert.ok(run(s, '30d', { exact: half }, OLD).daily.every((d) => near(d.feesPer1k, g[0].feesPer1k, 0.02)) && near(old.feeApr, w.feeApr, 0.02) && old.feeAprMap > 10 * w.feeAprMap);
+  // the position's own fees (26 Dec 2026, lib/ownfees.mjs): the days' fees do not bear out what the counters grew by at the rows'
+  // liquidity (1 in 29): in doubt, so no figure, and the record holds the floor, the day's fees over that liquidity
+  assert.ok(w.feeApr === null && w.net === null && w.doubt > 25 && w.feeAprMap > 0, JSON.stringify({ a: w.feeApr, d: w.doubt }));
   // planted faults: the volume never judged, and the counters always believed
   assert.ok(run(s, '30d', now30, { agrees: () => true }).lpFeesUsd > 5 * w.lpFeesUsd);
 });

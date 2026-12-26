@@ -81,7 +81,7 @@ test('the rows: the page\'s figures and flags; null stays null; the leak-sensiti
   assert.deepEqual([b.gem_30d, b.fee_apr_30d, b.days_30d, b.flags_30d], [null, null, null, null], 'no window: null, its flags too');
   assert.deepEqual([c.stale_at, c.gem_24h, c.flags_24h, c.flags_7d], [D0 / 1000 + 1, 40, FLAGS.unchecked + FLAGS.oneOff, FLAGS.unconfirmed]);
   const gap = (g) => scoreRows([{ ...world().find((p) => p.id.toLowerCase() === P1), w: { '7d': { days: 7, feeApr: 0.2, ...g } } }], { t: D0 + 5 * HOUR, code: CODE })[0].flags_7d;
-  assert.deepEqual([gap({ mapGap: 7.8 }), gap({ mapGap: 0.3 }), gap({ feeAprMap: 0.21 })], [FLAGS.mapGap, FLAGS.mapGap, 0], 'the fee APR by the day\'s map 2x or more off');
+  assert.deepEqual([gap({ mapGap: 7.8 }), gap({ mapGap: 0.3 }), gap({ feeAprMap: 0.21 }), gap({ feeApr: null, doubt: 4 })], [FLAGS.mapGap, FLAGS.mapGap, 0, FLAGS.doubt], 'the fee APR by the day\'s map 2x or more off');
   assert.ok(!SCORE_COLS.some((x) => /watch|owner|wallet|amount/.test(x)) && !('watch' in b), 'the watch flag is not a column');
   assert.deepEqual(scoreRows(world(), { exclude: EXCLUDE }), [], 'no scan time: no rows');
   const f = await ready();
