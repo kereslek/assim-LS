@@ -10,11 +10,11 @@ set -euo pipefail; WHO="${WHO:-all}"
 C="${1:?chain}"; D="--data ${SIM_DATA:?} --chain $C${MONTHS:+ --months $MONTHS}${RULE:+ --rule $RULE}"; O="${OUT:?}"; W="--who $WHO"; mkdir -p "$O/pass" "$O/final"
 K="$O/pass/check-$C.json"; [ -n "${SEED:-}" ] && [ ! -f "$K" ] && cp "$SEED/check-$C.json" "$K"; quiet() { grep -v -E 'Warning|trace-warnings' || true; }
 node tools/sim/trainrun.mjs $D $W --twins 0 --out "$O/pass" | quiet
-for i in 1 2 3 4; do
-  node tools/sim/traincheck.mjs $D --out "$O/pass" 2>&1 | quiet
-  node tools/sim/trainrun.mjs $D $W --twins 0 --check "$K" --out "$O/pass" | quiet
+last=none
+for i in 1 2 3 4 5; do
+  node tools/sim/traincheck.mjs $D --out "$O/pass" 2>&1 | quiet; now=$(md5sum < "$K"); [ "$now" = "$last" ] && break; last="$now" # nothing new was asked or corrected: settled
+  [ $i = 5 ] || node tools/sim/trainrun.mjs $D $W --twins 0 --check "$K" --out "$O/pass" | quiet
 done
-node tools/sim/traincheck.mjs $D --out "$O/pass" 2>&1 | quiet
 node tools/sim/trainrun.mjs $D $W --check "$K" --out "$O/final" | quiet
 [ "${WHO%% *}" = twins ] && { echo "$C: the finalists' blind twins done"; exit 0; }
 for s in sandwiched refused blackout wash; do node tools/sim/trainrun.mjs $D $W --twins 0 --check "$K" --normal "$O/final" --stress $s --out "$O/stress-$s" | quiet | tail -1; done
