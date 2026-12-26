@@ -1,7 +1,7 @@
 name: watchdog
 # The fallback for the scans' clock (the Worker's own cron, worker/api.mjs), half an hour after each scan's time: if no loop run is queued or in
-# progress and the readable t of live.json on the data branch is over 5 hours old (economy pace: this slot's scan did not come; 20 minutes at full pace:
-# loop/PACE, loop/pace.mjs STALE_MIN) or the file is missing, start the loop in live mode on BRANCH (the default branch), with
+# progress and the readable t of live.json on the data branch is older than the current slot (economy pace: this slot's scan did not come, however late this look runs; 20 minutes at full pace:
+# loop/PACE, loop/pace.mjs staleMin) or the file is missing, start the loop in live mode on BRANCH (the default branch), with
 # by=watchdog: the loop then records that start as health.loop.watchdogLast in the sealed live.json (scripts/loop.mjs).
 # Scheduled runs act for real; a manual dispatch is a dry run unless dry_run is unticked.
 # The primary lease first (docs/DATA.md "Primary lease and live data mirror"): a live lease held by the server means the

@@ -135,11 +135,11 @@ test('the Worker keeps the same switch and slots as loop/pace.mjs, with a longer
 });
 
 // ---- every way a loop run starts, over a week of made-up time ------------------------------------------------------------------
-// The Worker every 10 minutes (its lease rule and slotDue), watchdog.yml at 05:29, 13:29 and 21:29 (watchdogDecision with STALE_MIN), and
+// The Worker every 10 minutes (its lease rule and slotDue), watchdog.yml at 05:29, 13:29 and 21:29 (watchdogDecision with staleMin; lookLate: GitHub's cron late by so much), and
 // a successor where loop.yml would dispatch one. Each run bills ceil(minutes): 1 when it stands down, 11 for a scan, 25 when the
 // scan rebuilds the list (every 6th). server(t): the home server holds the lease (and publishes). rules: planted faults.
 function week({ pace = 'economy', server = () => false, days = 7, starts = [], over = false, scanMin = 11, rules = {} } = {}) {
-  const R = { slotDue: W.slotDue, idleMs: W.LIVE.idleMs, decide: P.decide, staleMin: P.STALE_MIN[pace], successor: (p) => p === 'full', ...rules };
+  const R = { slotDue: W.slotDue, idleMs: W.LIVE.idleMs, decide: P.decide, staleMin: null, lookLate: 0, successor: (p) => p === 'full', ...rules };
   const t0 = at('2027-01-04T00:00'), runs = [], queue = starts.map((s) => ({ ...s }));
   let live = t0 - 3 * H, leaseEnd = t0 - 3 * H, busy = 0, sent = -Infinity;
   const start = (t, by) => {
@@ -158,7 +158,7 @@ function week({ pace = 'economy', server = () => false, days = 7, starts = [], o
       if (pace === 'full' || R.slotDue(t, last)) { sent = t; start(t, 'cf-schedule'); continue; }
     }
     const day = (t - t0) % D;
-    if ([5, 13, 21].some((h) => day === h * H + 29 * MIN) && !server(t) && watchdogDecision({ active: 0, live: 'present', t: live, now: t, staleMin: R.staleMin }).dispatch) start(t, 'watchdog');
+    if ([5, 13, 21].some((h) => day === ((h * H + 29 * MIN + R.lookLate) % D)) && !server(t) && watchdogDecision({ active: 0, live: 'present', t: live, now: t, staleMin: R.staleMin ?? P.staleMin(pace, t) }).dispatch) start(t, 'watchdog');
   }
   const scans = runs.filter((r) => r.go), month = (runs.reduce((a, r) => a + r.min, 0) / days) * 30;
   let gap = 0;
@@ -181,6 +181,15 @@ test('a week of starters: three evenly spaced scans a day, no wasted run; a succ
   const lost = week({ rules: { idleMs: Infinity } });
   assert.ok(lost.scans >= 2.8 && lost.scans <= 3, String(lost.scans)); assert.ok(lost.gap <= 8.2, String(lost.gap)); // all three, half an hour late
   assert.ok(week({ rules: { idleMs: Infinity, staleMin: 600 } }).gap > 8.2, 'planted: the limit of 10 hours skipped slots');
+  // GitHub's cron hours late (26 Dec 2026: the 05:29 look came at 11:48): no run without a scan, and the Worker still makes every slot
+  for (let l = 0; l < 8 * H; l += 20 * MIN) {
+    const late = week({ rules: { lookLate: l } });
+    assert.ok(late.idle === 0 && late.scans === 3 && late.gap <= 8.2, `${l / H} h late: ${late.idle} idle, gap ${late.gap}`);
+    const alone = week({ rules: { lookLate: l, idleMs: Infinity } });
+    assert.ok(alone.idle === 0 && alone.scans >= 2.7, `${l / H} h late, the Worker lost: ${alone.idle} idle, ${alone.scans} scans`);
+  }
+  const old300 = week({ rules: { lookLate: 6 * H + 19 * MIN, staleMin: 300 } });
+  assert.ok(old300.idle > 0 && old300.gap > 8.5, `planted: the fixed 300 minutes, ${old300.idle} idle, gap ${old300.gap}`);
   // over the budget: one scan a day
   const slow = week({ over: true });
   assert.ok(slow.scans <= 1.2 && slow.month < 560, /* the looks after the two skipped slots bill a minute each */ `${slow.scans}, ${slow.month}`);
@@ -356,11 +365,13 @@ test('watchdog.yml: after each slot, its stale limit from the pace, the copies\'
   assert.deepEqual(ch.split(',').map(Number), [...P.ECONOMY.slots], 'one look after each slot'); assert.ok(Number(cm) >= 20 && Number(cm) <= 45, 'after the Worker had its chance');
   assert.match(y, /stale=\$\(node loop\/pace\.mjs stale-min\)/); assert.match(y, /STALE_MIN: \$\{\{ steps\.pin\.outputs\.stale \}\}/);
   assert.ok(steps.some((s) => /pace\.mjs copies --dry-run/.test(s.run || '')));
-  // the look comes half an hour after a slot: that slot's own scan is young then, also when GitHub runs the look 4 hours late; the one
-  // before it is about 8 hours old, 7 with a scan that came an hour late
-  const fits = (min) => min > 4.5 * 60 && min < 24 / P.ECONOMY.slots.length * 60 - 60;
-  assert.ok(fits(P.STALE_MIN.economy), 'a slot that had its scan never starts a run, a missed slot does');
-  assert.equal(fits(600), false, 'planted: 10 hours would skip a missed slot'); assert.equal(fits(20), false, 'planted: the full pace\'s 20 minutes');
+  // whenever GitHub makes the look: a slot that had its scan (up to an hour into it) never starts a run, a missed slot does
+  const fits = (limit) => { for (let l = 25 * MIN; l < 8 * H; l += 5 * MIN) for (const h of P.ECONOMY.slots) {
+    const slot = at('2026-12-27T00:00') + h * H, now = slot + l, stale = (scan) => (now - scan) / MIN > limit(now);
+    if ([0, 20, 60].some((m) => m * MIN <= l && stale(slot + m * MIN)) || ![8, 7].every((g) => stale(slot - g * H))) return false;
+  } return true; };
+  assert.ok(fits((now) => P.staleMin('economy', now))); assert.equal(P.staleMin('full', at('2026-12-27T14:00')), 20);
+  for (const m of [600, 300, 20]) assert.equal(fits(() => m), false, `planted: a fixed ${m} minutes`);
 });
 
 // ---- the server, and the scan at 8-hour gaps ---------------------------------------------------------------------------------

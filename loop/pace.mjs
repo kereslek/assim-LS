@@ -4,7 +4,8 @@
 //
 //   node loop/pace.mjs plan        at the start of every loop run: the pace, this month's minutes, and whether to scan now
 //                                  (GITHUB_OUTPUT: go, pace, why, every_h, next_s, list_skip; GITHUB_ENV: GO, PACE)
-//   node loop/pace.mjs stale-min   watchdog.yml: how old live.json may be before the watchdog starts the loop
+//   node loop/pace.mjs stale-min   watchdog.yml: how old live.json may be, now, before the watchdog starts the loop (economy: older
+//                                  than the current slot, so a look that GitHub makes hours late, between two slots, starts nothing)
 //   node loop/pace.mjs copies [--dry-run]   watchdog.yml: starts a sealed copy when none was made for 26 hours (and the off-site
 //                                  copy likewise)
 //
@@ -31,7 +32,11 @@ export const ECONOMY = Object.freeze({
   listMaxAgeMs: 44 * H,               // the pool list is rebuilt from this age (every 6th scan: 48 hours; loop/lists.mjs)
   listSkip: 'gecko',                  // a rebuild leaves out the pool list's GeckoTerminal sample (8 of its 19 minutes, a cross-check)
 });
-export const STALE_MIN = Object.freeze({ economy: 300, full: 20 });
+export const STALE_MIN = Object.freeze({ full: 20 });
+// Minutes live.json may be old at `now` before the fallback starts a run. Economy: the same rule as decide(): the slot has no scan
+// and the last is not under 3.5 hours old. A fixed 300 (26 Dec 2026) let a look 6 hours late start a run that had nothing to do,
+// and the Worker, which counts runs, then left the 13:00 slot alone.
+export const staleMin = (pace, now) => (pace === 'full' ? STALE_MIN.full : Math.ceil(Math.max(now - slotStart(now), ECONOMY.scanGapMs) / MIN));
 export const BUDGET = Object.freeze({
   month: 2000,                        // GitHub Free's Actions minutes a month
   perDay: 55,                         // the plan's pace (1,650 a month), for the days before `from`
@@ -183,7 +188,7 @@ export async function copies({ gh, ref, now = Date.now(), dryRun = false, say = 
 
 async function main(argv, env = process.env) {
   const pace = (() => { try { return readPace(fs.readFileSync(fileURLToPath(new URL('./PACE', import.meta.url)), 'utf8')); } catch { return 'economy'; } })();
-  if (argv[0] === 'stale-min') { console.log(STALE_MIN[pace]); return; }
+  if (argv[0] === 'stale-min') { console.log(staleMin(pace, Date.now())); return; }
   const gh = api({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY });
   if (argv[0] === 'copies') { await copies({ gh, ref: env.BRANCH, dryRun: argv.includes('--dry-run') }); return; }
   if (argv[0] !== 'plan') { console.log('usage: pace.mjs plan | stale-min | copies'); process.exitCode = 2; return; }
