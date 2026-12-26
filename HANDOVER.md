@@ -475,7 +475,7 @@ encryption protects the data.
 | Which machine runs the scanner (25 Dec 2026) | **Plan: the owner's own always-on Linux machine first**, once it is on a wired network and has had a week of clean nights; Oracle Always Free is parked as a later add-on (no free capacity; stack saved); a paid EU server (about 6-8 EUR a month) is the fallback and needs the owner's yes. Until then GitHub Actions runs the loop. The kit for it is built (`install.sh --shared`, `preflight.sh`, `uninstall.sh`, section 4.1; 25 Dec 2026): the owner installs it when the preflight says GO |
 | Move the watchdog to a Cloudflare scheduled Worker | Would survive GitHub cron gaps; not built |
 | Spike alerts | Proposed design "O + (a)" (mockup on 28 Nov 2026); awaiting the owner's pick; not built |
-| ntfy | Phone alerts via ntfy: awaiting the owner's set-up ("ntfy done"); not wired into the code (no ntfy host in it) |
+| ntfy | Phone alerts: **parked by the owner on 26 Dec 2026** ("no need for notifications yet"); later system issues first, general ones after; not wired into the code (no ntfy host in it) |
 | Infura | **Wired 20 Dec 2026** (`lib/keyrpc.mjs`; the owner added the secret `INFURA_KEY` the same day): first among the Ethereum and Base nodes, the public nodes the fallback, within its free plan's guard; Alchemy (`ALCHEMY_KEY`) the same way, first when both are set. Live in the loop once `loop/PIN` names 8b233a0 or later; open: that promotion |
 | Solana expansion | Owner wants it eventually (20 Dec 2026): Raydium CLMM, Orca Whirlpools, Meteora DLMM readers; keyed RPC Helius (free plan) first, public nodes as fallback, reads run in Actions; plan + mockups before building; not built |
 | D1 copy past the read cap | (a) or (b) above, before early April 2027 |
