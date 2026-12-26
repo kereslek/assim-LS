@@ -3,7 +3,13 @@
 //   node scripts/d1.mjs setup    create assim-ls-archive if missing; apply db/schema.sql's migrations not applied yet
 //   node scripts/d1.mjs import   the sweep over the restored history.json (publish-data --restore first): every pool's days
 //                                and settled hours D1 lacks or holds from a worse source, within the day's write budget
-//   node scripts/d1.mjs verify   row counts and date ranges per table; N random pool-days of history.json against D1; the daily
+//   node scripts/d1.mjs import-check  the same sweep, read-only: how many day rows it would write now, and why (new, a better
+//                                source, a better close, a null filled)
+//   node scripts/d1.mjs revalue-check, revalue
+//                                the days of pools that left history.json and were frozen at a neighbour day's close (lib/d1revalue.mjs),
+//                                worked out again from D1's own raw tables: counted, or written (only on the owner's yes)
+//   node scripts/d1.mjs verify   row counts and date ranges per table; N random pool-days of history.json against D1, and whether the
+//                                days still waiting for a sweep are only waiting (lib/d1.mjs waitingOf); the daily
 //                                scores (lib/d1score.mjs, migration 4): each row's scan in its own day, and the rows of the newest
 //                                live.json's scan against that file
 //   node scripts/d1.mjs audit    the history's sanity gates (lib/sanity.mjs) on the archive: how many rows hold a figure the
@@ -40,7 +46,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines } from '../lib/d1.mjs';
+import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines, waitingOf } from '../lib/d1.mjs';
+import { revalue, revalueLines } from '../lib/d1revalue.mjs';
 import { RAW, RAW_TABLES, KINDS, makeRawSession } from '../lib/d1raw.mjs';
 import { SCORE_SCHEMA, SCORE_TABLE, accuracy, accuracyLines, accuracySql, verifyScores } from '../lib/d1score.mjs';
 import { BACKUP, D1_DIR, D1_FILE, checkArchive, compareLive, exportArchive, openArchive, restoreArchive, sealArchive } from '../lib/d1backup.mjs';
@@ -263,6 +270,23 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     say(`groups done ${r.groupsDone} of ${r.groups}${r.cut ? `; stopped by the ${r.cut} cap: run import again${r.cut === 'budget' ? ' after 00:00 UTC (the day\'s write budget)' : ''}, it resumes` : '; complete'}; ${Math.round((Date.now() - t0) / 1000)} s, ${c.stats.calls} calls`);
     return 0;
   }
+  if (mode === 'import-check') { // what the import (or the loop's next daily sweep) would write now: read-only
+    const db = await dbOf(c, say);
+    if (!db) return 1;
+    const m = await load(), t0 = Date.now();
+    const r = await sync(c, db, { ...m, now, sweep: true, fromGroup: 0, deadline: t0 + 25 * 60e3, dry: true });
+    say(`${fmt(r.pools)} pools; a sweep would send ${fmt(r.daysSent)} day rows: ${fmt(r.why.fresh)} new, ${fmt(r.why.source)} from a better source, ${fmt(r.why.close)} valued at a better close (the day's settled one in place of a neighbour day's, or a pass's prices), ${fmt(r.why.filled)} a null filled; and ${fmt(r.hoursSent)} hour rows`);
+    say(`groups read ${r.groupsDone} of ${r.groups}${r.cut ? `; stopped by the ${r.cut} cap` : ''}; the day's write budget left ${fmt(r.left)}; ${Math.round((Date.now() - t0) / 1000)} s; nothing written`);
+    return 0;
+  }
+  if (mode === 'revalue-check' || mode === 'revalue') { // the days of pools that left the list, frozen at a neighbour day's close
+    const db = await dbOf(c, say);
+    if (!db) return 1;
+    const m = await load(), write = mode === 'revalue';
+    const r = await revalue(c, db, { held: new Set(Object.keys(m.history).map((x) => x.toLowerCase())), write, now });
+    for (const l of revalueLines(r, { write })) say(l);
+    return 0;
+  }
   if (mode === 'verify') {
     const db = await dbOf(c, say);
     if (!db) return 1;
@@ -272,13 +296,14 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     const [pools, days, dMin, dMax, hours, hMin, hMax, revised, ds, dx, de, wToday] = q;
     say(`pools ${fmt(pools)}; pool_day ${fmt(days)} rows (${dMin ?? '—'} to ${dMax ?? '—'}; fees from swaps ${fmt(ds)}, counters ${fmt(dx)}, estimated ${fmt(de)}, unread ${fmt(days - ds - dx - de)}; revised ${fmt(revised)}); `
       + `pool_hour ${fmt(hours)} rows (${hourText(hMin)} to ${hourText(hMax)}); written today ${fmt(wToday ?? 0)} of the ${fmt(LIMITS.daily)} budget`);
-    // the cross-check: random pool-days over 4 days old (a newer day may still gain its candle's prices), D1 against history.json
+    // the cross-check: random pool-days over 4 days old (a newer day's candle is often still to come), D1 against history.json
     // over the pools D1 holds days of (an import a budget cut leaves the rest to its next run; coverage says how far it is)
     const m = await load();
     const sc = await verifyScores(c, db, { live: m.liveT != null ? m.live : null, t: m.liveT, exclude: m.exclude });
     for (const l of sc.lines) say(l);
     const cutoff = Math.floor(now / DAY) * DAY - 4 * DAY;
-    const held = new Set((await c.raw(db, 'SELECT pool_id FROM pool_day GROUP BY pool_id')).rows.map((x) => x[0]));
+    const held = new Map((await c.raw(db, 'SELECT pool_id, MIN(day_utc), MAX(day_utc) FROM pool_day GROUP BY pool_id')).rows.map((x) => [x[0], [x[1], x[2]]]));
+    const sweptS = Number((await c.raw(db, "SELECT n FROM meta WHERE k = 'swept'")).rows[0]?.[0]) || null;
     const ps = archivePools(m.history, m.live, m.exclude, m.gt);
     say(`coverage: D1 holds days of ${fmt(ps.filter((p) => held.has(p.id)).length)} of the ${fmt(ps.length)} pools in history.json${ps.every((p) => held.has(p.id)) ? '' : ' (the import resumes with its next run or the loop\'s daily sweep)'}`);
     const cand = ps.filter((p) => held.has(p.id)).flatMap((p) => dayRows(p.id, p.hp, p.rate, p.valuedAt, p.dyn)).filter((r) => Date.parse(r.day_utc) < cutoff);
@@ -290,12 +315,14 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
         + part.map((r) => `(pool_id = ${sqlStr(r.pool_id, 66)} AND day_utc = ${sqlStr(r.day_utc)})`).join(' OR ');
       for (const x of (await c.raw(db, sql)).rows) got.set(`${x[0]}|${x[1]}`, x);
     }
-    const st = compareDays(pick, got, { now });
+    const closeOf = m.gt instanceof Map ? (id, t) => m.gt.get(id)?.days?.get(t)?.[1] ?? null : null;
+    const st = compareDays(pick, got, { now, closeOf, range: held });
     for (const l of compareLines(st)) say(l);
-    const { match, revalued, behind, differ, missing } = st;
+    const { match, revalued, behind, differ, missing } = st, wait = waitingOf(st, { sweptT: sweptS == null ? null : sweptS * 1000, histT: m.t ?? null });
+    say(wait.line);
     say(`cross-check: ${pick.length} random pool-days of those pools (of ${fmt(cand.length)} over 4 days old): ${match} match, ${revalued} revalued consistently (D1 keeps the first figure at a pass's prices), `
-      + `${behind} behind (a better source or the day's close since: the next sweep), ${differ} differ, ${missing} missing${m.gt ? '' : ' (no candle cache: every day counted as valued at a pass\'s prices)'}`);
-    const ok = pick.length > 0 && differ === 0 && missing === 0 && sc.ok;
+      + `${behind} behind (a better source or the day's settled close since: the next sweep), ${differ} differ, ${missing} missing${m.gt ? '' : ' (no candle cache: every day counted as valued at a pass\'s prices)'}`);
+    const ok = pick.length > 0 && differ === 0 && wait.ok && sc.ok;
     say(ok ? 'PASS' : 'FAIL');
     return ok ? 0 : 1;
   }
@@ -350,7 +377,7 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     for (const l of sanityLines(r, { write })) say(l);
     return write && r.cut ? 1 : 0;
   }
-  say('mode is check, setup, import, verify, score-check, audit, fix, raw-backfill, backup, restore-check or restore: no');
+  say('mode is check, setup, import, import-check, revalue-check, revalue, verify, score-check, audit, fix, raw-backfill, backup, restore-check or restore: no');
   return 1;
 }
 

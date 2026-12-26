@@ -217,7 +217,7 @@ test('dayUpgrade and hourUpgrade say exactly what the SQL guard writes (random r
     const fs = [null, 'e', 'x', 's'][rnd(4)], vs = [null, 'g', 's'][rnd(3)], ts = [null, 'r', 'b'][rnd(3)];
     return day({ fees_usd: fs ? rnd(3) : null, fees_src: fs, fees_rank: fs ? RANK.fees[fs] : 0, fees_unconfirmed: fs ? rnd(2) : null, volume_usd: vs ? rnd(3) : null, volume_src: vs,
       volume_rank: vs ? RANK.volume[vs] : 0, tvl_usd: ts ? rnd(3) : null, tvl_src: ts, tvl_rank: ts ? 1 : 0, price: rnd(2) ? null : 1 + rnd(5), lp_fee_rate: rnd(2) ? null : 0.003,
-      valued: [null, 0, 1][rnd(3)] });
+      valued: [null, 0, 1, 2][rnd(4)] });
   };
   for (let i = 0; i < 600; i++) {
     const id = '0x' + i.toString(16).padStart(40, '0'), a = { ...rand(), pool_id: id }, b = { ...rand(), pool_id: id };
@@ -435,7 +435,7 @@ test('migration 2: valued; a day-close figure replaces a pass-priced one of the 
   assert.equal(write(f, [x(10.07, 0, 5.035e5)]), 0);            // history revalued it at a later pass's prices: the first stays
   assert.equal(write(f, [x(9.8, 1, 4.9e5)]), 1);                 // the day's own close arrived: it replaces the pass-priced figures
   assert.deepEqual(row(), { fees_usd: 9.8, fees_src: 'x', tvl_usd: 4.9e5, valued: 1, revisions: 1 });
-  assert.equal(write(f, [x(9.9, 1)]), 0);                        // at the day's close: frozen
+  assert.equal(write(f, [x(9.9, 1)]), 0);                        // at a close: no other unsettled one replaces it
   assert.equal(write(f, [x(11, 0)]), 0);                         // a pass's prices never replace the day's close
   assert.equal(write(f, [day({ ...fee('s', 9.7), valued: 0 })]), 1); // a better source still does
   assert.deepEqual(row(), { fees_usd: 9.7, fees_src: 's', tvl_usd: 4.9e5, valued: 0, revisions: 2 });
@@ -450,8 +450,9 @@ test('migration 2: valued; a day-close figure replaces a pass-priced one of the 
   // planted faults: each guard taken out lets a figure move that must not
   const plant = (from, to) => (rows, n) => dayStatements(rows, n).map((st) => ({ ...st, sql: st.sql.replaceAll(from, to) }));
   for (const [from, to, seq] of [
-    ['excluded.valued = 1', 'excluded.valued >= 0', [x(10, 0), x(10.07, 0)]], // pass over pass: history's drift would follow
-    ['COALESCE(pool_day.valued, 0) = 0', '1 = 1', [x(10, 1), x(10.07, 1)]],   // a day-close figure would move
+    ['COALESCE(excluded.valued, 0) > COALESCE(pool_day.valued, 0)', '1 = 1', [x(10, 0), x(10.07, 0)]], // pass over pass: history's drift would follow
+    ['COALESCE(excluded.valued, 0) > COALESCE(pool_day.valued, 0)', 'excluded.valued >= 1', [x(10, 2), x(10.07, 2)]], // a settled figure would move
+    ['COALESCE(excluded.valued, 0) > COALESCE(pool_day.valued, 0)', 'excluded.valued >= 1', [x(10, 2), x(10.07, 1)]], // and give way to an unsettled one
   ]) {
     const h = await ready();
     for (const r of seq) write(h, [r], plant(from, to));

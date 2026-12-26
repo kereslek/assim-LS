@@ -4,6 +4,9 @@ name: d1
 #   setup   create assim-ls-archive if missing; apply db/schema.sql's migrations (idempotent)
 #   import  the history the loop keeps (the sealed history.json, opened here only) into D1: the rows D1 lacks or holds
 #           from a worse source, within the day's write budget; run it again to resume (idempotent)
+#   import-check  the same sweep, read-only: how many day rows it would write now, and why
+#   revalue-check, revalue  the days of pools that left the history, frozen at a neighbour day's close until 26 Dec 2026
+#           (lib/d1revalue.mjs): counted, or made again from D1's own raw tables within the day's write budget (only on the owner's yes)
 #   verify  row counts and date ranges; random pool-days of history.json against D1; the daily scores against the newest
 #           live.json (pass/fail counts)
 #   score-check  were a past day's shown APRs and scores right (lib/d1score.mjs, migration 4): the day's saved figures against the
@@ -27,9 +30,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'check, setup, import, verify, score-check, audit, fix, restore-check, restore or raw-backfill'
+        description: 'check, setup, import, import-check, revalue-check, revalue, verify, score-check, audit, fix, restore-check, restore or raw-backfill'
         type: choice
-        options: [check, setup, import, verify, score-check, audit, fix, restore-check, restore, raw-backfill]
+        options: [check, setup, import, import-check, revalue-check, revalue, verify, score-check, audit, fix, restore-check, restore, raw-backfill]
         default: check
       sample:
         description: 'verify: how many random pool-days to cross-check (up to 2000)'
@@ -62,9 +65,9 @@ jobs:
         with:
           node-version: 22
       - name: D1 tests first (the SQL rules on SQLite, planted faults; the archive's copy; the raw facts; the daily scores)
-        run: node --test test/d1.test.mjs test/d1backup.test.mjs test/d1raw.test.mjs test/d1score.test.mjs
+        run: node --test test/d1.test.mjs test/d1settled.test.mjs test/d1backup.test.mjs test/d1raw.test.mjs test/d1score.test.mjs
       - name: Restore the sealed data (import and verify only; opened inside this job, never printed)
-        if: inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix' || inputs.mode == 'raw-backfill'
+        if: contains(fromJSON('["import", "import-check", "revalue-check", "revalue", "verify", "audit", "fix", "raw-backfill"]'), inputs.mode)
         env:
           LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
         run: node scripts/publish-data.mjs --restore
@@ -127,7 +130,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          LOCK_PASSPHRASE: ${{ (inputs.mode == 'import' || inputs.mode == 'verify' || inputs.mode == 'audit' || inputs.mode == 'fix' || inputs.mode == 'restore-check' || inputs.mode == 'restore' || inputs.mode == 'raw-backfill') && secrets.LOCK_PASSPHRASE || '' }}
+          LOCK_PASSPHRASE: ${{ contains(fromJSON('["import", "import-check", "revalue-check", "revalue", "verify", "audit", "fix", "restore-check", "restore", "raw-backfill"]'), inputs.mode) && secrets.LOCK_PASSPHRASE || '' }}
         run: |
           set +x
           if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ]; then echo "d1 $MODE: secrets present: no"; exit 1; fi
