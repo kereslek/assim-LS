@@ -343,6 +343,15 @@ export function reportEnds(views, { say, name, each = 5 } = {}) {
   return J;
 }
 
+// The pools whose last 24 hours of swaps the pass could not read (its own check swaps-read, not run): their 24h figures rest on the
+// fee counters alone. How many, where, and what the outside volumes say of them: counts only.
+export function sayUnread(views, say) {
+  const l = views.filter((v) => !v.p.stale && (v.p.checks || []).some((c) => c.id === 'swaps-read' && c.ok == null)), by = new Map();
+  for (const v of l) { const k = `${v.p.chain} v${v.p.v}`; by.set(k, (by.get(k) || 0) + 1); }
+  const o = l.map((v) => outside(v, '24h', 'fees')), no = o.filter((x) => x.no.length).length, yes = o.filter((x) => !x.no.length && x.yes.length).length;
+  say(`the last 24 hours' swaps unread in the pass: ${l.length} of ${views.length} pools${l.length ? ` (${[...by].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')}); their 24h fees against the outside volumes: ${yes} agree, ${no} contradicted, ${l.length - yes - no} without one` : ''}`);
+}
+
 // ---- the run -----------------------------------------------------------------------------------------------------------------
 // D, L: as aprround's section F; ctx: (p) → its X. The 24 h figures at the ends that no outside source has judged over the pass's
 // own hours are asked of GeckoTerminal, those at most ends first, within hourMs. On 25 Dec 2026 it refused two in three calls from
@@ -363,7 +372,7 @@ export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gt
     if (clock() - t0 > hourMs || refused >= 2) break;
     asked++; let j = null;
     try { j = await getJson(`https://api.geckoterminal.com/api/v2/networks/${gecko(p)}/pools/${String(p.id).toLowerCase()}/ohlcv/hour?aggregate=1&limit=72&currency=usd`, { headers: { accept: 'application/json' } }, 15000); } catch (e) { if (/429/.test(String(e?.message))) { refused++; await pause(gtMs * 4); } }
-    const h = hours24(j?.data?.attributes?.ohlcv_list, D.live.t); if (h) { got++; ctx(p).hour = h; }
+    const h = hours24(j?.data?.attributes?.ohlcv_list, out.get(p.id)?.now ?? D.live.t); if (h) { got++; ctx(p).hour = h; }
     await pause(gtMs);
   }
   say(`GeckoTerminal, the pass's own 24 hours, for pools at an end no outside source had judged: ${ask.length} wanted, ${asked} asked, ${got} answered whole, ${refused} refused`);
@@ -373,6 +382,7 @@ export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gt
   say('\nBEFORE AND AFTER (the published figures judged alike -> the new code\'s): wrong / unconfirmed at the top and at the bottom, pools ranked, how many of the new top were in the published one');
   for (const [i, a] of P.entries()) { const b = N[i], t = (l) => { const x = tally(l); return `${x.wrong} / ${x.unconfirmed}`; }, was = new Set(a.top.map((x) => x.v.p.id)); say(`${a.fig} ${a.k}: top ${t(a.top)} -> ${t(b.top)}; bottom ${t([...a.bottom, ...a.zeros])} -> ${t([...b.bottom, ...b.zeros])}; middle ${t(a.middle)} -> ${t(b.middle)}; ranked ${a.n} -> ${b.n}; ${b.top.filter((x) => was.has(x.v.p.id)).length} of ${b.top.length}`); }
   for (const k of WK) say(`${k}: new / published LP fees a day: ${q5(views.map((v, i) => { const x = perDay(v.w[k], 'lpFeesUsd'), y = perDay(pub[i].w[k], 'lpFeesUsd'); return x > 0 && y > 0 ? x / y : null; }))}`);
+  sayUnread(views, say);
   const J = judgeAll(views);
   reportOwn({ views, before, JB: judgeAll(before), JA: J, pools, D, L: { ...L, ends: { band, sigmaRefs, costs } }, say, name });
   if (swaps) { let l = null; try { l = await againstSwaps(views, D, L, { name, say, ...swaps }); } catch (e) { say(`the pools' own swaps: ${String(e?.message || e).replace(/0x\w+|https?:\S+/g, '').match(/[A-Za-z ]+/)?.[0].trim().slice(0, 40) ?? 'error'}`); } if (l) reportSwaps(l, { say, name, band }); }

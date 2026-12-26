@@ -315,8 +315,11 @@ export function remake(D, L) {
   const { windowDays, windowExtras } = L.exactfees, W = L.windows, live = D.live, out = new Map();
   const wethOf = (c) => lower(L.chains[c]?.c?.quotes?.find((q) => q.symbol === 'WETH')?.address);
   const P = (p) => ({ id: p.id, chain: p.chain, t0: p.t0?.addr, t1: p.t1?.addr, tvl: tvlOf(p) ?? 0, weth: wethOf(p.chain) }), book = L.sanity.marketBook(live.pools.map(P), D.gt);
+  // A chain's own row of the pass is the one read at its own block: Base is read minutes after Ethereum, whose moment live.t is. By live.t
+  // alone (until 26 Dec 2026) every Base window ended at the row of the hour before, up to 1.7 h short of the figure it was held against.
+  const inPass = (c, r) => { const b = (live.chains || []).find((x) => x.id === c)?.block; return isNum(b) && r.block != null ? r.block <= b : r.t <= live.t + 1; };
   for (const p of live.pools) {
-    const s = D.snaps?.get(p.id) || D.snaps?.get(lower(p.id)), series = s ? { h: s.h || [], d: s.d || [] } : null, last = series ? [...series.d, ...series.h].filter((r) => r.t <= live.t + 1).sort((a, b) => a.t - b.t).at(-1) : null;
+    const s = D.snaps?.get(p.id) || D.snaps?.get(lower(p.id)), series = s ? { h: s.h || [], d: s.d || [] } : null, last = series ? [...series.d, ...series.h].filter((r) => inPass(p.chain, r)).sort((a, b) => a.t - b.t).at(-1) : null;
     if (!last || p.stale || !isNum(p.t0?.dec) || !isNum(p.t1?.dec)) continue;
     const cur = { ...last }, now = cur.t, me = P(p), usdHist = D.usdHist ? D.usdHist(p) : null, sx = D.sx?.p?.get(p.id), gt = D.gt.get(p.id), dec = { d0: p.t0.dec, d1: p.t1.dec };
     const mkt = W.dayMarket(book, me, usdHist), from = live.t - 32 * DAY;

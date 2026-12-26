@@ -135,13 +135,16 @@ test('planted fault: pools that book PancakeSwap\'s cut as Uniswap\'s 1/N fail t
 test('planted fault: every Base node refuses logs — the swaps cap stops the read in time, its pools\' swap values are null (not read), never 0', () => {
   const { run, store } = world();
   const t0 = Date.now();
-  const r = run({ FAULT: 'base-logs-refuse', READ_CAPS: JSON.stringify({ base: { swaps: { ms: 3000, calls: 60 } } }) }, 90e3);
+  const r = run({ FAULT: 'base-logs-refuse', READ_CAPS: JSON.stringify({ base: { swaps: { ms: 3000, calls: 60 }, swapsAgain: { ms: 2000, calls: 20 } } }) }, 90e3);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(Date.now() - t0 < 60e3, 'the pass did not run over');
   const pub = r.stdout.split('\n');
   assert.ok(pub.includes('N/A  base swaps'), 'the Base swaps are unread, not failed');
   assert.ok(pub.some((l) => /^caps: .*base .*swaps \d+ s, \d+ calls \((time|calls) cap\)/.test(l) && /stopped by a cap: base swaps/.test(l)), pub.join('\n'));
   assert.ok(pub.includes('PASS swaps') && pub.includes('PASS fee identity'), 'Ethereum is untouched');
+  // the public line says how many and why, in counts and one word each
+  const line = (c) => pub.find((l) => l.startsWith(`${c}: the day's swaps of`)); assert.match(line('ethereum') || '', /: 0 unread; 0 pools unread; \d+ log queries, \d+ s; the nodes' refusals: /);
+  assert.match(line('base') || '', /: [1-9]\d* unread, [1-9]\d* halves after a second try; [1-9]\d* pools unread; stopped by the (time|calls) cap; .*the nodes' refusals: [a-z]+ \d+/); assert.ok(!/0x|http/i.test(line('base')));
   // the exact fees wait on a chain whose own 24 h swap read came back unread: no day of its swaps asked of those nodes
   assert.ok(pub.some((l) => /^exact fees: .*; base \+0 days in 0 of 0 jobs read \(0 unread; \d+ left by swaps unread\)/.test(l)), pub.filter((l) => l.startsWith('exact fees')).join('\n'));
   const live = store.get('live.json');
