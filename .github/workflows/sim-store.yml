@@ -1,0 +1,42 @@
+name: sim-store
+# The wallet simulator's data store: the Cloudflare Worker assim-ls-sim-store and its R2 bucket assim-ls-sim (worker/sim-store.mjs,
+# scripts/sim-store.mjs, tools/simstore/README.md). Never scheduled; about a minute:
+#   deploy   the bucket (made if missing), the Worker with the public key of worker/sim-store.pub, its workers.dev address on;
+#            unsigned and wrongly signed requests must then be refused
+#   off      its address off when nothing is to be sent or fetched; the bucket and the parts stay
+# Only resources named assim-ls* are read or changed. The secrets reach the step through env only; the public log shows yes/no,
+# counts, status codes and the Worker's host: never the account or a token.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'deploy or off'
+        type: choice
+        options: [deploy, 'off']
+        default: deploy
+permissions:
+  contents: read
+concurrency:
+  group: sim-store
+  cancel-in-progress: false
+jobs:
+  store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: The store's and the packer's tests first (signatures, replays, the caps, planted faults)
+        run: node --test test/simstore.test.mjs test/simpack.test.mjs
+      - name: Store ${{ inputs.mode }}
+        env:
+          MODE: ${{ inputs.mode }}
+          BUILD: ${{ github.sha }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          set +x
+          if [ -z "$CF_ACCOUNT_ID" ] || [ -z "$CF_API_TOKEN" ]; then echo "sim-store $MODE: secrets present: no"; exit 1; fi
+          node scripts/sim-store.mjs "$MODE"
