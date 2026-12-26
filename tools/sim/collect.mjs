@@ -15,7 +15,7 @@ import { feeGrowthCalls, readFeeGrowth } from '../../lib/maps.mjs';
 import { MULTICALL3 } from '../../lib/multicall.mjs';
 import { writeGz, readGz, SAMPLE } from './discover.mjs';
 import { KNOWN } from './coins.mjs';
-import { NODE, ask, rpc, multicall, mapLimit, hx } from './net.mjs';
+import { NODE, ask, rpc, multicall, mapLimit, hx, paceLine } from './net.mjs';
 import { DAY, HOUR, PILOT, WARMUP_DAYS, isoH, assertOpen } from './period.mjs';
 import { followed, usdHints, btcHint } from './samples.mjs';
 import { AERO, isAero, aeroCalls, aeroCount, readAero, aeroPoolCall, gaugeCall } from './aero.mjs';
@@ -135,7 +135,7 @@ async function stateStep({ dir, clock, from, to, tag = null, chains = CHAINS, ti
       if (!s || Math.abs(s.ts - t) > 300) { bad++; return; }
       writeGz(path.join(dir, 'state', chain, isoH(t).slice(0, 10), `${isoH(t).slice(11)}-${files.length}.json.gz`), { t, block, ...s });
       tick?.((done + 1 + skipped) / ts.length);
-      if (++done % 100 === 0) log(`${chain}: ${done} hours read (${(done / ((Date.now() - t0) / 1000)).toFixed(2)}/s), ${ts.length - done - skipped} to go, ${bad} not read`);
+      if (++done % 100 === 0) log(`${chain}: ${done} hours read (${(done / ((Date.now() - t0) / 1000)).toFixed(2)}/s), ${ts.length - done - skipped} to go, ${bad} not read; ${paceLine()}`);
     });
     log(`${chain}: state done: ${done} read, ${skipped} held before, ${bad} not read, ${F.length} pools`);
   }));

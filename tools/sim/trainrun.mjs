@@ -70,7 +70,7 @@ async function main() {
         if (!g.scenario && !g.pilot) for (let s = 1; s <= twins; s++) add(g, `${g.id} blind ${s}`, blindOf(o, s));
         for (const s of twins ? PROTOCOL.later : []) add(g, `${g.id} +${s}h`, o, s);
       }
-    } else for (const r of runs) carry(r, D);
+    } else for (const r of runs) { carry(r, D); if (!r.main) for (const k of ['series', 'closed', 'trades', 'notes']) r.out[k] = []; } // of the twins only the value at each month's end is kept
     // Features are remembered per hour: all wallets of one kind walk the month together, hour by hour
     for (const r of runs) if (r.policy.o) r.policy.feat = feat(r.policy.o.farm !== 'none');
     const t = Date.now(); lockstep(runs, h1);
