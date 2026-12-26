@@ -105,6 +105,7 @@ export class Wallet {
     this.add(this.home, start / this.usd(this.home, h0));
     this.h = h0;
   }
+  fixOf(q) { return this.fix?.get(q.key) ?? this.fix?.get(q.id) ?? 1; } // by pool, edges and opening hour (the training runs), or by the range's number (the pilot)
   usd(c, h) { const u = this.D.usd[c * this.D.T + h]; return u > 0 ? u : 0; } // no price anywhere for a day: written off (noted)
   add(c, x) { const v = (this.bal.get(c) || 0) + x; if (v < -1e-7 * Math.abs(x) - 1e-9) throw new Error(`${this.id}: balance below zero`); this.bal.set(c, Math.max(0, v)); }
   amounts(q, h) { const p = this.D.pools[q.p], s = markSp(this.D, p, q.h); const [a, b] = amountsAt(q.L, q.sa, q.sb, s); return [a / 10 ** p.d0, b / 10 ** p.d1]; }
@@ -139,7 +140,7 @@ export class Wallet {
       const g = mute ? (D.ok[q.p * D.T + h] ? [0, 0] : null) : accrue(D, q.p, h, q, { dilute: !F.noDilution, ...(F.feesOutOfRange ? { method: 'all' } : {}) });
       const got = F.feesOutOfRange && g && !mute ? [D.g0[q.p * D.T + h] * q.L, D.g1[q.p * D.T + h] * q.L] : g;
       if (got) {
-        const fix = (this.fix?.get(q.id) ?? 1) * (this.stress?.wash?.(D.pools[q.p].id) ?? 1), a = (got[0] / 10 ** p.d0) * fix, b = (got[1] / 10 ** p.d1) * fix, v = a * u0 + b * u1;
+        const fix = this.fixOf(q) * (this.stress?.wash?.(D.pools[q.p].id) ?? 1), a = (got[0] / 10 ** p.d0) * fix, b = (got[1] / 10 ** p.d1) * fix, v = a * u0 + b * u1;
         const bare = mute ? null : accrue(D, q.p, h, { lo: q.lo, hi: q.hi, L: 1 }, { dilute: false }); if (bare) { q.g0 += bare[0]; q.g1 += bare[1]; } // as estimated, before any correction
         q.f0 += a; q.f1 += b; q.feeUsd += v; l.fees += v; q.h = h;
       } else { q.gaps++; if (F.missingAsZero) q.h = h; }
@@ -224,7 +225,7 @@ export class Wallet {
     const L = Math.min(n0 > 0 ? purse.get(p.c0) / n0 : Infinity, n1 > 0 ? purse.get(p.c1) / n1 : Infinity) * (1 - 1e-12);
     if (!(L > 0) || !Number.isFinite(L)) { this.notes.push({ h, note: 'not opened: a coin could not be bought' }); return null; }
     const e0 = L * n0, e1 = L * n1; this.add(p.c0, -e0); this.add(p.c1, -e1);
-    const q = { id: this.nextId++, p: pi, lo: ta, hi: tb, sa, sb, L, r, full, e0, e1, f0: 0, f1: 0, div: 0, h, opened: h, hours: 0, inH: 0, gaps: 0, feeUsd: 0, g0: 0, g1: 0, staked: false, rc: -1, due: 0, rewAll: 0, rewUsd: 0, rewGaps: 0, usd0: e0 * u0 + e1 * u1, entryCost: this.led.swap + this.led.gas - spent };
+    const q = { id: this.nextId++, key: `${p.id}:${ta}:${tb}:${h + Math.round(D.hours[0] / 3600)}`, p: pi, lo: ta, hi: tb, sa, sb, L, r, full, e0, e1, f0: 0, f1: 0, div: 0, h, opened: h, hours: 0, inH: 0, gaps: 0, feeUsd: 0, g0: 0, g1: 0, staked: false, rc: -1, due: 0, rewAll: 0, rewUsd: 0, rewGaps: 0, usd0: e0 * u0 + e1 * u1, entryCost: this.led.swap + this.led.gas - spent };
     q.div = this.posValue(q, h) - e0 * u0 - e1 * u1; this.led.div += q.div; // 0 up to rounding
     this.pos.push(q); if (stake) this.stake(q, h);
     return q;
@@ -238,7 +239,7 @@ export class Wallet {
     const out = [p.c0, a + q.f0 * (F.feesTwice ? 2 : 1), p.c1, b + q.f1 * (F.feesTwice ? 2 : 1)];
     this.pos.splice(this.pos.indexOf(q), 1);
     this.add(out[0], out[1]); this.add(out[2], out[3]); // the divergence so far stays in the books: it is real now
-    this.closed.push({ id: q.id, p: q.p, opened: q.opened, closed: h, why, lo: q.lo, hi: q.hi, usd0: q.usd0, feeUsd: q.feeUsd, div: q.div, inH: q.inH, hours: q.hours, gaps: q.gaps, L: q.L, g0: q.g0, g1: q.g1, fix: this.fix?.get(q.id) ?? 1, staked: q.staked, stakedAt: q.stakedAt, feeAtStake: q.feeAtStake, rc: q.rc, rewAll: q.rewAll, rewUsd: q.rewUsd, rewGaps: q.rewGaps, ...(q.seg ? { seg: q.seg } : {}), end: this.D.sp[k] });
+    this.closed.push({ id: q.id, p: q.p, opened: q.opened, closed: h, why, lo: q.lo, hi: q.hi, usd0: q.usd0, feeUsd: q.feeUsd, div: q.div, inH: q.inH, hours: q.hours, gaps: q.gaps, L: q.L, g0: q.g0, g1: q.g1, key: q.key, fix: this.fixOf(q), staked: q.staked, stakedAt: q.stakedAt, feeAtStake: q.feeAtStake, rc: q.rc, rewAll: q.rewAll, rewUsd: q.rewUsd, rewGaps: q.rewGaps, ...(q.seg ? { seg: q.seg } : {}), end: this.D.sp[k] });
     this.payGas(GAS.close[kindOfPool(p)], 1, h);
     if (sell) this.sellRewards(h);
     return true;

@@ -46,8 +46,8 @@ const [part, parts] = (arg('part') || '0/1').split('/').map(Number), chain = arg
 
 async function main() {
   const wanted = arg('months')?.split(','), months = MONTHS.filter((m) => !wanted || wanted.includes(m.id)), twins = Number(arg('twins', PROTOCOL.twins)), kind = arg('stress'), t0 = Date.now();
-  const G = build(chain).filter((_, i) => i % parts === part), K = arg('check') ? JSON.parse(fs.readFileSync(arg('check'), 'utf8')) : null, Q = K?.quotes || null, FIX = K?.fix || {}, base = arg('normal');
-  fs.mkdirSync(outDir, { recursive: true }); let runs = null; const bad = [];
+  const G = build(chain).filter((_, i) => i % parts === part), K = arg('check') ? JSON.parse(fs.readFileSync(arg('check'), 'utf8')) : null, Q = K?.quotes || null, FIX = new Map(Object.entries(K?.fix || {})), base = arg('normal');
+  fs.mkdirSync(outDir, { recursive: true }); if (!G.length) return console.log(`no such wallets on ${chain}`); let runs = null; const bad = [];
   const load = (m) => {
     const t = Date.now(), D = indexPairs(loadData(dir, chain, { from: Math.max(FIRST, m.from - 30 * DAY), to: m.to, tag: arg('tag') === 'none' ? null : m.id })), b = baseH(D), pi = new Map(D.pools.map((p) => [p.id, p.i])); D.raw = null; D.askFirst = arg('rule') !== 'off';
     if (Q) D.quoteFix = new Map(Object.entries(Q).map(([k, v]) => { const [id, h, side] = k.split(':'), h1 = Number(h) - b; return pi.has(id) && h1 >= 0 && h1 < D.T ? [`${pi.get(id)}:${h1}:${side}`, v] : null; }).filter(Boolean));
@@ -62,7 +62,7 @@ async function main() {
     const feat = (farm) => (feats[farm] ||= new Features({ farm })), mk = (o) => { const p = new Policy(o); p.feat = null; return p; };
     if (!runs) {
       runs = [];
-      const add = (g, name, o, off = 0) => { const p = o ? mk(o) : HOLD, r = start(D, { id: name, start: g.usd, home: g.home, h0: h0 + off, policy: p, stress: name === g.id ? stressOf(g) : null }); if (name === g.id && FIX[g.id]) r.w.fix = new Map(Object.entries(FIX[g.id]).map(([k, v]) => [Number(k), v])); r.g = g; r.main = name === g.id; r.values = []; runs.push(r); return r; };
+      const add = (g, name, o, off = 0) => { const p = o ? mk(o) : HOLD, r = start(D, { id: name, start: g.usd, home: g.home, h0: h0 + off, policy: p, stress: name === g.id ? stressOf(g) : null }); r.w.fix = FIX; r.g = g; r.main = name === g.id; r.values = []; runs.push(r); return r; };
       for (const g of G) {
         const o = policyOf(g), r = add(g, g.id, o);
         if (g.split) { const c = g.split[0] === 'eth' ? D.eth : D.coins.findIndex((x) => x.addr === '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf'); r.w.swap(r.w.home, c, g.usd / 2 / r.w.usd(r.w.home, h0), h0, 'half'); r.w.series.pop(); r.w.record(h0); }
@@ -80,7 +80,7 @@ async function main() {
   }
   for (const r of runs.filter((x) => x.main)) {
     const { w, g } = r; flush(r); const S = r.out.series, of = (f) => runs.filter((x) => x.g === g && !x.main && f(x.w.id)).map((x) => ({ id: x.w.id, values: x.values }));
-    fs.writeFileSync(path.join(outDir, fileOf(g.id)), JSON.stringify({ g: { ...g, policy: undefined }, stress: kind || null, end: w.count(w.h), led: w.led, start: w.start, daily: S.filter((x, i) => i % 24 === 0 || i === S.length - 1), hourly: S.map((x) => [x[0], +x[1].toFixed(4)]), months: r.values, closed: r.out.closed, open: w.pos.map((q) => ({ ...q, p: w.D.pools[q.p].id, pool: w.D.pools[q.p].name, opened: q.opened + baseH(w.D), h: q.h + baseH(w.D), closed: w.h + baseH(w.D), fix: w.fix?.get(q.id) ?? 1 })), trades: r.out.trades, notes: r.out.notes, seams: r.out.seams, rew: [...w.rew].map(([c, x]) => [w.D.coins[c].sym, x, x * w.usd(c, w.h)]), blind: of((x) => / blind /.test(x)), later: of((x) => /\+\d+h$/.test(x)) }));
+    fs.writeFileSync(path.join(outDir, fileOf(g.id)), JSON.stringify({ g: { ...g, policy: undefined }, stress: kind || null, end: w.count(w.h), led: w.led, start: w.start, daily: S.filter((x, i) => i % 24 === 0 || i === S.length - 1), hourly: S.map((x) => [x[0], +x[1].toFixed(4)]), months: r.values, closed: r.out.closed, open: w.pos.map((q) => ({ ...q, p: w.D.pools[q.p].id, pool: w.D.pools[q.p].name, opened: q.opened + baseH(w.D), h: q.h + baseH(w.D), closed: w.h + baseH(w.D), fix: w.fixOf(q) })), trades: r.out.trades, notes: r.out.notes, seams: r.out.seams, rew: [...w.rew].map(([c, x]) => [w.D.coins[c].sym, x, x * w.usd(c, w.h)]), blind: of((x) => / blind /.test(x)), later: of((x) => /\+\d+h$/.test(x)) }));
   }
   console.log(`${runs.length} runs over ${months.length} months in ${((Date.now() - t0) / 60000).toFixed(1)} min; audits: ${bad.length ? bad.length + ' findings' : 'clean'}`);
 }

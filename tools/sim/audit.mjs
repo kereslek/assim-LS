@@ -22,7 +22,7 @@ export function auditWallet(D, w, { slack = 1.02 } = {}) {
     }
     if (q.staked && p.dex === 'aerodrome') { if (q.feeUsd > (q.feeAtStake ?? 0) + 1e-9) bad.push(`position ${q.id} is staked on Aerodrome and yet was paid swap fees`); }
     if (!near && feeUsd > 0) bad.push(`position ${q.id} earned fees though the price was never near its range`);
-    most *= Math.max(1, q.fix ?? w.fix?.get(q.id) ?? 1); // where the ticks beside the range prove more than the hourly counters show (traincheck.mjs), that much is allowed
+    most *= Math.max(1, q.fix ?? w.fixOf(q)); // where the ticks beside the range prove more than the hourly counters show (traincheck.mjs), that much is allowed
     if (feeUsd > most * slack + 1e-9) bad.push(`position ${q.id} earned more than the pool's counters allow (${feeUsd.toFixed(4)} against ${most.toFixed(4)})`);
   }
   const L0 = w.seg?.led || { fees: 0, reward: 0, gas: 0 };

@@ -39,9 +39,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; }, chain = arg('chain'), dir = path.resolve(arg('data', process.env.SIM_DATA)), out = path.resolve(arg('out')), what = arg('what', 'swaps,ranges').split(',');
   const clock = makeClock(JSON.parse(fs.readFileSync(path.join(dir, 'eth-midnights.json'), 'utf8'))), f = path.join(out, `check-${chain}.json`), J = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : { quotes: {}, fix: {} }, SEEN = (J.seen ||= {}), months = MONTHS.filter((m) => !arg('months') || arg('months').split(',').includes(m.id));
   const W = fs.readdirSync(out).filter((x) => x.endsWith('.json') && !/^(audits|check|judged)/.test(x)).map((x) => JSON.parse(fs.readFileSync(path.join(out, x), 'utf8'))).filter((r) => r.g.chain === chain && !r.g.idle);
+  if (!W.length) { fs.writeFileSync(f, JSON.stringify(J)); console.log('no wallets to check'); process.exit(0); }
   // raw state rows by absolute hour, a file at a time
   const memo = new Map(), rowAt = (h, id) => { if (!memo.has(h)) { if (memo.size > 400) memo.clear(); const d = path.join(dir, 'state', chain, isoH(h * 3600).slice(0, 10)), o = {}; let l = []; try { l = fs.readdirSync(d); } catch { /* none */ } for (const x of l.filter((y) => y.startsWith(isoH(h * 3600).slice(11) + '-') && y.endsWith('.gz'))) for (const [k, r] of Object.entries(readGz(path.join(d, x)).rows)) if (Array.isArray(r)) o[k] = r; memo.set(h, o); } return memo.get(h)[id]; };
-  let tot = { swaps: 0, declined: 0, usd: 0, kind: 0, refused: 0, ranges: 0, fees: 0, over: 0, under: 0, tight: 0 }; const errs = [], worst = [], fixes = {};
+  let tot = { swaps: 0, declined: 0, usd: 0, kind: 0, refused: 0, ranges: 0, fees: 0, over: 0, under: 0, tight: 0 }; const errs = [], worst = [], fixes = {}; // by pool, edges and opening hour: the truth about a range is the same for every wallet
   for (const m of months) {
     const D = indexPairs(loadData(dir, chain, { from: Math.max(FIRST, m.from - 30 * DAY), to: m.to, tag: m.id }, { ladder: false })), raw = D.raw, b = baseH(D), pi = new Map(D.pools.map((p) => [p.id, p.i])), ci = new Map(D.coins.map((c, i) => [c.addr, i])), T = D.T, m0 = m.from / HOUR, m1 = m.to / HOUR;
     D.askFirst = arg('rule') !== 'off'; D.quoteFix = new Map(Object.entries(J.quotes).map(([k, v]) => { const [id, h, s] = k.split(':'); return pi.has(id) ? [`${pi.get(id)}:${Number(h) - b}:${s}`, v] : null; }).filter(Boolean));
@@ -79,7 +80,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       for (const q of ps) {
         const s = SEEN[key(q)] || now[key(q)]; if (!s) continue; const [least, most, loose, all, v0, v1] = s, est = q.g0 * v0 + q.g1 * v1, fac = est > most * 1.0001 ? most / est : est < least * 0.9999 && est > 0 ? least / est : 1, off = fac / (q.fix ?? 1);
         tot.ranges++; tot.fees += q.feeUsd; if (loose < 0.05 * all) tot.tight++; if (off < 1) tot.over += q.feeUsd * (1 - off); if (off > 1) tot.under += q.feeUsd * (off - 1); if (Math.abs(q.feeUsd * (1 - off)) > 20) worst.push([Math.abs(q.feeUsd * (1 - off)), `${q.w} ${q.pool} range ${q.id} fees $${q.feeUsd.toFixed(0)} should be ${pc(off)}`]);
-        if (Math.abs(fac - 1) > 1e-4) (fixes[q.w] ||= {})[q.id] = fac;
+        if (Math.abs(fac - 1) > 1e-4) fixes[q.key] = fac;
       }
     }
     fs.writeFileSync(f, JSON.stringify({ quotes: J.quotes, seen: SEEN, fix: { ...J.fix, ...fixes } })); console.log(m.id, JSON.stringify(Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, Math.round(v)]))));
