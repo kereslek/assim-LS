@@ -46,14 +46,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines, waitingOf } from '../lib/d1.mjs';
+import { DB_NAME, DAY, HOUR, LIMITS, D1Error, archivePools, compareDays, compareLines, dayOf, dayRows, passFigs, makeClient, migrate, rankOf, RANK, sqlStr, sync, sanityFix, sanityLines, waitingOf } from '../lib/d1.mjs';
 import { revalue, revalueLines } from '../lib/d1revalue.mjs';
+import { pricePath } from '../lib/d1writes.mjs';
 import { RAW, RAW_TABLES, KINDS, makeRawSession } from '../lib/d1raw.mjs';
 import { SCORE_SCHEMA, SCORE_TABLE, accuracy, accuracyLines, accuracySql, verifyScores } from '../lib/d1score.mjs';
 import { BACKUP, D1_DIR, D1_FILE, checkArchive, compareLive, exportArchive, openArchive, restoreArchive, sealArchive } from '../lib/d1backup.mjs';
 import { isEnvelope, passphraseFrom, readLock } from '../lib/lock.mjs';
 import { openVault, readKeysFile, ringOf } from '../lib/keyring.mjs';
 import { stampTime } from './backup.mjs';
+import { CHAINS } from '../lib/chains.mjs';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const hourText = (h) => (h == null ? '—' : new Date(Number(h) * HOUR).toISOString().slice(0, 13) + ':00Z');
@@ -93,6 +95,30 @@ async function rawSources({ cacheDir = null, now = Date.now() } = {}) {
   const hourly = has('history-1h.json') ? makeHourlyCache(path.join(cacheDir, 'history-1h.json'), { now }).entries() : {};
   const pools = (l?.pools || []).map((p) => ({ id: p.id, chain: p.chain, t0: p.t0?.addr ?? null, t1: p.t1?.addr ?? null }));
   return { sx: unpackSx(o.sx), tv: unpackTv(o.tv), gt: unpackGt(o.gt), daily, hourly, pools, exclude: loadConfig({ keys }).config.leakSensitive || [], cache: { daily: has('history.json'), hourly: has('history-1h.json') } };
+}
+
+// The cross-check's whole pools (lib/d1.mjs compareDays): every day row D1 and the history hold of these pools (read-only, 25 pools a
+// query), and expect(pool, sync) = token1's market USD at that sync ÷ in the history's own scan (D1's raw_price_day, only the syncs'
+// days; live.json's price of that scan), the ratio every figure at a pass's prices follows (lib/feehist.mjs exactValue); null where
+// either is not known.
+const DAY_FIELDS = 'pool_id, day_utc, fees_usd, fees_src, volume_usd, volume_src, tvl_usd, tvl_src, price, valued, written_at, revised_at, revisions';
+export async function wholePools(c, db, pools, m) {
+  const whole = new Map(), usd = new Map((m.live || []).map((p) => [String(p.id).toLowerCase(), p.t1?.usd])), paths = new Map(), days = new Set(), low = (a) => String(a || '').toLowerCase();
+  const weth = Object.fromEntries(Object.values(CHAINS).map((x) => [x.id, low(x.c.quotes.find((q) => q.symbol === 'WETH')?.address)])), tokenOf = (p) => (/^0x0{40}$/.test(p.meta.token1 || '') ? weth[p.meta.chain] : p.meta.token1);
+  for (let i = 0; i < pools.length; i += 25) {
+    const part = pools.slice(i, i + 25), got = new Map(), rows = (await c.raw(db, `SELECT ${DAY_FIELDS} FROM pool_day WHERE pool_id IN (${part.map((p) => sqlStr(p.id, 66)).join(', ')})`)).rows;
+    for (const x of rows) { got.set(`${x[0]}|${x[1]}`, x); for (const t of [x[10], x[11]]) if (Number(t) > 0) days.add(dayOf(Number(t) * 1000)); }
+    for (const p of part) whole.set(p.id, { rows: dayRows(p.id, p.hp, p.rate, p.valuedAt, p.dyn), got });
+  }
+  for (const chain of new Set(pools.map((p) => p.meta.chain).filter(Boolean))) {
+    const tokens = [...new Set(pools.filter((p) => p.meta.chain === chain).map(tokenOf).filter(Boolean))], by = new Map();
+    for (let i = 0; i < tokens.length && days.size; i += 25) {
+      for (const [token, day_utc, res, pts] of (await c.raw(db, `SELECT token, day_utc, res, pts FROM raw_price_day WHERE chain = ${sqlStr(chain, 24)} AND token IN (${tokens.slice(i, i + 25).map((t) => sqlStr(t, 66)).join(', ')}) AND day_utc IN (${[...days].sort().map((d) => sqlStr(d)).join(', ')})`)).rows) by.set(token, [...(by.get(token) || []), { day_utc, res, pts }]);
+    }
+    for (const [t, l] of by) paths.set(`${chain}|${t}`, pricePath(l));
+  }
+  const path = new Map(pools.map((p) => [p.id, paths.get(`${p.meta.chain}|${tokenOf(p)}`) ?? null]));
+  return { whole, expect: (id, t) => { const then = path.get(id)?.(t), at = usd.get(id); return then > 0 && at > 0 ? then / at : null; } };
 }
 
 async function dbOf(c, say) {
@@ -304,25 +330,28 @@ export async function run(mode, { env = process.env, say = (s) => console.log(`d
     const cutoff = Math.floor(now / DAY) * DAY - 4 * DAY;
     const held = new Map((await c.raw(db, 'SELECT pool_id, MIN(day_utc), MAX(day_utc) FROM pool_day GROUP BY pool_id')).rows.map((x) => [x[0], [x[1], x[2]]]));
     const sweptS = Number((await c.raw(db, "SELECT n FROM meta WHERE k = 'swept'")).rows[0]?.[0]) || null;
-    const ps = archivePools(m.history, m.live, m.exclude, m.gt);
+    const ps = archivePools(m.history, m.live, m.exclude, m.gt, m.t ?? now);
     say(`coverage: D1 holds days of ${fmt(ps.filter((p) => held.has(p.id)).length)} of the ${fmt(ps.length)} pools in history.json${ps.every((p) => held.has(p.id)) ? '' : ' (the import resumes with its next run or the loop\'s daily sweep)'}`);
     const cand = ps.filter((p) => held.has(p.id)).flatMap((p) => dayRows(p.id, p.hp, p.rate, p.valuedAt, p.dyn)).filter((r) => Date.parse(r.day_utc) < cutoff);
     for (let i = cand.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [cand[i], cand[j]] = [cand[j], cand[i]]; }
     const pick = cand.slice(0, sample), got = new Map();
     for (let i = 0; i < pick.length; i += 50) {
       const part = pick.slice(i, i + 50);
-      const sql = 'SELECT pool_id, day_utc, fees_usd, fees_src, volume_usd, volume_src, tvl_usd, tvl_src, price, valued, written_at FROM pool_day WHERE '
+      const sql = `SELECT ${DAY_FIELDS} FROM pool_day WHERE `
         + part.map((r) => `(pool_id = ${sqlStr(r.pool_id, 66)} AND day_utc = ${sqlStr(r.day_utc)})`).join(' OR ');
       for (const x of (await c.raw(db, sql)).rows) got.set(`${x[0]}|${x[1]}`, x);
     }
     const closeOf = m.gt instanceof Map ? (id, t) => m.gt.get(id)?.days?.get(t)?.[1] ?? null : null;
-    const st = compareDays(pick, got, { now, closeOf, range: held });
+    // the pools with a sampled day at a pass's prices that moved: every day of theirs, and their token1's market price at each sync
+    const moved = new Set(pick.filter((r) => { const x = got.get(`${r.pool_id}|${r.day_utc}`); return x && passFigs(r, x).some((f) => f.q !== 1); }).map((r) => r.pool_id));
+    const { whole, expect } = await wholePools(c, db, ps.filter((p) => moved.has(p.id)), m);
+    const st = compareDays(pick, got, { now, closeOf, range: held, whole, expect });
     for (const l of compareLines(st)) say(l);
     const { match, revalued, behind, differ, missing } = st, wait = waitingOf(st, { sweptT: sweptS == null ? null : sweptS * 1000, histT: m.t ?? null });
     say(wait.line);
     say(`cross-check: ${pick.length} random pool-days of those pools (of ${fmt(cand.length)} over 4 days old): ${match} match, ${revalued} revalued consistently (D1 keeps the first figure at a pass's prices), `
       + `${behind} behind (a better source or the day's settled close since: the next sweep), ${differ} differ, ${missing} missing${m.gt ? '' : ' (no candle cache: every day counted as valued at a pass\'s prices)'}`);
-    const ok = pick.length > 0 && differ === 0 && wait.ok && sc.ok;
+    const ok = pick.length > 0 && differ === 0 && st.writes.bad === 0 && wait.ok && sc.ok;
     say(ok ? 'PASS' : 'FAIL');
     return ok ? 0 : 1;
   }

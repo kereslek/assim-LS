@@ -11,6 +11,7 @@ import { FEEHIST, closeNear, closeSettled, feeYear, fetchVolumes, packGt, unpack
 import { volTvlYear } from '../lib/tvlhist.mjs';
 import { fillGt } from '../lib/d1raw.mjs';
 import { closesOf, revalue, revalueLines, revaluePool } from '../lib/d1revalue.mjs';
+import { judgeWrites, pricePath } from '../lib/d1writes.mjs';
 import { run as runJob } from '../scripts/d1.mjs';
 
 let sqlite = null;
@@ -46,8 +47,8 @@ const caches = (closes, read, days) => ({
   sx: { t: read, d: new Map(days.map((d) => [day(d), [2 * AAA, PX, 700 * AAA]])), s0: day(days[0]) },
   tv: { t: read, d: new Map(days.map((d) => [day(d), [5e5 * AAA, PX, 'b']])) },
 });
-function history(x, now) {
-  const pool = { d0: 18, d1: 18, rate: 0.003, dyn: false, usd0: 3000, usd1: 3, pxNow: PX, createdAt: null };
+function history(x, now, usd1 = 3) {
+  const pool = { d0: 18, d1: 18, rate: 0.003, dyn: false, usd0: 1000 * usd1, usd1, pxNow: PX, createdAt: x.from ?? null };
   const fy = feeYear({ series: { h: [], d: [] }, gt: x.gt, sx: x.sx, pool, now });
   const vt = volTvlYear({ y: fy.y, gt: x.gt, sx: x.sx, tv: x.tv, pool: { ...pool, v: 3 }, now });
   return { h: [], d: [], y: fy.y, yv: vt.yv, yt: vt.yt };
@@ -118,8 +119,10 @@ test('closeSettled and valuedFrom: a day\'s own close once read a day later; a n
   assert.equal(at(E({ 11: 5 }, D('12T00:40:00')), 10), 1);
   assert.equal(at(E({ 5: 5 }, D('20T00:40:00')), 10), 0, 'none within 3 days: the pass\'s prices');
   assert.equal(at(E({ 9: 5 }, D('20T00:40:00'), { ok: D('10T00:40:00') }), 10), 1, 'asked since, but not answered');
-  assert.equal(valuedFrom(E({ 10: 6 }, D('12T00:40:00')), new Set([day(10)]))(day(10)), 1, 'valued at the market\'s price: other pools\' candles may still come');
-  assert.equal(valuedFrom(E({ 10: 6 }, D('18T00:40:00')), new Set([day(10)]))(day(10)), 2);
+  const mkt = new Set([day(10)]);
+  assert.equal(valuedFrom(E({ 10: 6 }, D('12T00:40:00')), mkt, D('12T01:10:00'))(day(10)), 1, 'valued at the market\'s price: other pools\' candles may still come');
+  assert.equal(valuedFrom(E({ 10: 6 }, D('12T00:40:00')), mkt, D('19T01:10:00'))(day(10)), 2);
+  assert.equal(valuedFrom({ t: 1, b: null, days: new Map(), miss: 1 }, mkt, D('19T01:10:00'))(day(10)), 2, 'its own candles do not come into it: never "a pass\'s prices"');
   assert.deepEqual(closeNear(E({ 8: 5 }, 0).days, day(10)), { c: 5, same: false, day: day(8) });
   assert.equal(closeSettled(null, day(10)), false);
 });
@@ -191,4 +194,84 @@ test('revalue: a pool that left the list: its days at a neighbour\'s close made 
   assert.deepEqual(closesOf(1234, 1, day(10), () => null), []);
   assert.equal(revaluePool(P1, { days: [{ day_utc: dd(10), tvl_usd: 1.234e9, tvl_src: 'b' }], tvl: new Map([[dd(10), { q: 5e5 * AAA, px: PX, src: 'b' }]]), gt: new Map([[day(10), 2100]]), base: 0 }).n.other, 1);
   assert.ok(LIMITS.daily - LIMITS.reserve === 68_000);
+});
+
+// ---- the days no candle reaches: each figure at the price of the sync that wrote it (lib/d1writes.mjs, 26 Dec 2026) -----------------
+// A pool with no candles at all: a row is made with whatever is read by then; its fees and its TVL come later, from the archive node,
+// by different passes, each valued at its own sync's price. prices: AAA's USD at the syncs; the last is history.json's own.
+const AT = [['12T01:10:00', 3], ['14T01:10:00', 2.7], ['16T01:10:00', 2.9], ['18T01:10:00', 2.4], ['20T01:10:00', 2.5]], span = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i), old = (n) => Date.UTC(2026, 10, n);
+const filled = (fees, tvl) => ({ from: old(1), gt: { t: 1, b: null, days: new Map() }, sx: { t: 1, d: new Map(fees.map((d) => [old(d), [(2 + d / 7) * AAA, PX, (700 + 13 * d) * AAA]])), s0: old(1) }, tv: { t: 1, d: new Map(tvl.map((d) => [old(d), [(5e5 + 777 * d) * AAA, PX, 'b']])) } });
+const STEPS = [[span(21, 30), span(26, 30)], [span(11, 30), span(26, 30)], [span(11, 30), span(6, 30)], [span(2, 30), span(6, 30)], [span(1, 30), span(5, 30)]];
+async function filledArchive() {
+  const f = await d1();
+  let h, now;
+  for (const [i, [when, usd1]] of AT.entries()) {
+    now = D(when); const x = filled(...STEPS[i]);
+    h = { [P1]: history(x, now, usd1) };
+    // the last history is swept too, but for the figures it is the first to bring (they would sit at its own prices)
+    await sync(f.c, 'db-1', { history: h, live, gt: new Map([[P1, x.gt]]), now, sweep: true, clock: () => now });
+  }
+  // the token's market price as D1 keeps it (an hourly point at each sync)
+  for (const [when, usd1] of AT) await f.c.query('db-1', `INSERT INTO raw_price_day (chain, token, res, src, day_utc, n, pts, rank, written_at) VALUES ('base', '${T1}', 'h', 'l', '2026-12-${when.slice(0, 2)}', 1, '[[3600,${usd1}]]', 1, 1)`);
+  const out = [], lv = live.map((p) => ({ ...p, t1: { ...p.t1, usd: 2.5 } }));
+  const verify = async () => { out.length = 0; const code = await runJob('verify', { env: ENV, fetchImpl: f.fetchImpl, say: (s) => out.push(s), sample: 12, now, clock: () => now, load: async () => ({ history: h, live: lv, exclude: [], gt: new Map([[P1, { t: 1, b: null, days: new Map() }]]), t: now, liveT: null }) }); return { code, text: out.join('\n') }; };
+  return { ...f, verify };
+}
+
+test('figures at a pass\'s prices: each at the price of the sync that wrote it, a row\'s fees and TVL by different syncs: no fault, whichever days are drawn (the old rule took the row\'s first writing for all of it)', noSql, async () => {
+  const f = await filledArchive(), row = (d) => f.one(`SELECT fees_usd f, tvl_usd t, valued v, revisions r FROM pool_day WHERE day_utc = '2026-11-${String(d).padStart(2, '0')}'`), at = (n, u) => Number((n * u).toPrecision(4));
+  assert.deepEqual(row(28), { f: at(2 + 28 / 7, 3), t: at(5e5 + 777 * 28, 3), v: 0, r: 0 });
+  assert.deepEqual(row(14), { f: at(2 + 14 / 7, 2.7), t: at(5e5 + 777 * 14, 2.9), v: 0, r: 2 }, 'its fees by the second sync, its TVL by the third');
+  for (let i = 0; i < 6; i++) { const r = await f.verify(); assert.equal(r.code, 0, r.text); assert.match(r.text, /figures at a pass's prices, judged by the sync that wrote each \(every day read of the 1 pools .*\): 86 figures, 5 syncs, \d+ valued after their row was first written; 0 fit no sync's ratio within 0\.3% \(0 sampled days\), 0 unconfirmed/); }
+});
+
+test('planted faults in those figures are each caught, on any day of the pool: one doubled, one 2% off in a row revised since, one at another sync\'s price, a lone one the market\'s price contradicts', noSql, async () => {
+  const set = (d, col, k) => `UPDATE pool_day SET ${col} = ${col} * ${k} WHERE day_utc = '2026-11-${String(d).padStart(2, '0')}'`;
+  for (const [what, sql] of [
+    ['fees doubled in a row written once', set(28, 'fees_usd', 2)],
+    ['TVL 2% off in a row revised twice', set(14, 'tvl_usd', 1.02)],
+    ['a row written once, its TVL at the next sync\'s price', set(27, 'tvl_usd', 2.7 / 3)],
+    ['a row revised once, its fees at the price of a sync after that', set(22, 'fees_usd', 2.4 / 3)],
+    ['the only figures of the last sync but one doubled', `UPDATE pool_day SET fees_usd = fees_usd * 2 WHERE revisions > 0 AND revised_at = ${D('18T01:10:00') / 1000} AND day_utc < '2026-11-03'`],
+  ]) {
+    const f = await filledArchive();
+    assert.equal(f.db.prepare(sql).run().changes, 1, what);
+    const r = await f.verify();
+    assert.equal(r.code, 1, `${what}\n${r.text}`);
+    assert.match(r.text, /; [12] fit no sync's ratio within 0\.3% \(\d+ sampled days\) in 1 pools: (fees s|tvl b) 1; off by under 1% 0, 1 to 10% \d, more \d, /, what);
+  }
+});
+
+test('judgeWrites: a figure nothing else of its sync stands beside: the market\'s price decides, without one it is unconfirmed, never fine; pricePath: the hour\'s point, then the day\'s', () => {
+  const g = (id, q, w, r = null, n = 0) => ({ id, day: id, q, w, r, n }), base = [g('a', 1.2, 1), g('b', 1.2005, 1), g('c', 1.2, 1)];
+  const lone = [...base, g('d', 2.2, 1, 5, 1)];
+  let J = judgeWrites(lone); assert.deepEqual([[...J.bad.keys()], [...J.alone], J.later], [[], ['d'], 1]);
+  J = judgeWrites(lone, { expect: () => 1.1 }); assert.deepEqual([[...J.bad.keys()], [...J.alone]], [['d'], []]);
+  J = judgeWrites(lone, { expect: () => 2.15 }); assert.deepEqual([J.bad.size, J.alone.size], [0, 0]);
+  assert.deepEqual([...judgeWrites([...base, g('d', 1.21, 1)]).bad.keys()], ['d'], 'one writing, 0.8% apart');
+  assert.deepEqual([...judgeWrites([...base, g('d', 1.1, 1, 5, 1), g('e', 1.1, 1, 5, 1), g('f', 1.15, 1, 5, 1)]).bad.keys()], ['f'], 'neither the first writing\'s ratio nor the last\'s');
+  assert.deepEqual([...judgeWrites([...base, g('d', 1.1, 2), g('e', 1.1, 2), g('f', 1.1, 1, 9, 3)]).bad.keys()], [], 'revised three times: any sync between');
+  J = judgeWrites([...base, g('x', 1.3, 9), g('y', 1.3, 9), g('d', 1.1, 2), g('e', 1.1, 2), g('f', 1.1, 3, 9, 2)], { expect: (x) => (x === 3 ? 1.25 : x === 9 ? 1.3 : null) });
+  assert.deepEqual([...J.bad.keys()], ['f'], 'but never one before its row: left to its own first writing, which the market contradicts');
+  const p = pricePath([{ day_utc: '2026-12-10', res: 'h', pts: '[[3600,2],[7200,3]]' }, { day_utc: '2026-12-12', res: 'd', pts: '[[0,9]]' }, { day_utc: '2026-12-10', res: 'h', pts: 'broken' }]), t = (x) => D(x) / 1000;
+  assert.deepEqual([p(t('10T01:10:00')), p(t('10T04:00:00')), p(t('11T20:00:00')), p(t('20T00:00:00'))], [2, 3, 9, null]);
+});
+
+test('judgeWrites on made-up archives (30 pools, 34 syncs, rows revised up to 3 times, 4-digit rounding): never a fault in sound figures, with or without market prices; a doubled one always caught or left unconfirmed, 2% off always in a row written once', () => {
+  let seed = 5; const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const S = Array.from({ length: 34 }, (_, i) => 1000 + i), noise = () => (1 + (rnd() - 0.5) * 1e-3) * (1 + (rnd() - 0.5) * 1e-3), pick = (l) => l[Math.floor(rnd() * l.length)];
+  for (let p = 0; p < 30; p++) {
+    const R = S.map(() => 1 + rnd() * 0.3), figs = [], days = 20 + Math.floor(rnd() * 230);
+    for (let d = 0; d < days; d++) {
+      const w = rnd() < 0.7 ? 0 : Math.floor(rnd() * 30), n = Math.floor(rnd() * 4), r = n ? Math.min(33, w + Math.max(n, 1 + Math.floor(rnd() * (33 - w)))) : w;
+      for (const k of 'ab') figs.push({ id: d + k, day: d, w: S[w], r: n ? S[r] : null, n, q: R[n === 0 ? w : n === 1 ? pick([w, r]) : w + Math.floor(rnd() * (r - w + 1))] * noise() });
+    }
+    for (const expect of [(t) => R[t - 1000] * (1 + (rnd() - 0.5) * 0.06), () => null]) {
+      assert.equal(judgeWrites(figs, { syncs: S, expect }).bad.size, 0, `pool ${p}`);
+      for (const [k, l] of [[2, figs], [1.02, figs.filter((f) => f.n === 0 && figs.filter((g) => g.n === 0 && g.w === f.w && g.day !== f.day).length > 1)]]) {
+        const x = pick(l), J = judgeWrites(figs.map((f) => (f === x ? { ...f, q: f.q * k } : f)), { syncs: S, expect });
+        assert.ok(J.bad.has(x.id) || J.alone.has(x.id), `pool ${p}: x${k}, revised ${x.n} times`);
+      }
+    }
+  }
 });
