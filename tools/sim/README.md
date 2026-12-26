@@ -76,7 +76,7 @@ How close it is (28 July to 26 Sept 2026, both chains, dead and thin pools inclu
 |---|---|---|
 | Real ranges, one day each, against the ticks' own record | 4,052 ranges in 378 pools: median error 0.0%, nine in ten within 7.6%, all together +1.0% | 2,861 ranges: median 0.0%, nine in ten within 10.3%, all together +6.2% (+0.2% without the one worst pool-day) |
 | The same by the global counter alone | up to $11 million a day "earned" by $1,000 in one pool | up to about 45 times too much |
-| Swap-by-swap replay with own liquidity, $1,000 to $100,000, about 100 pool-days | median error 0.3-1.6%, nine in ten within 9-23%, all together -2.5% to +4.9% | the wallets' best and worst ranges only (`ends`) |
+| Swap-by-swap replay with own liquidity, $1,000 to $100,000, about 100 pool-days | median error 0.3-1.6%, nine in ten within 9-23%, all together -2.5% to +4.9% | three of the wallets' best ranges: +0.6% to +2.3% |
 | Swap costs against the chain's quoter | median 0.0%, nine in ten within 0.2% up to $5,000; at $50,000 one in ten is over 18% off, hence the passes | the same method |
 
 ## The engine (`engine.mjs`)
@@ -131,6 +131,6 @@ The best and the worst tenth of wallets, positions and days are checked against 
 
 ## Before the full run (12 months, 100 wallets)
 
-Measured on the pilot's 60 days: about 20,000 requests, 230 MB on disk, 2 to 2.5 hours with both chains side by side; 30 days
+Measured on the pilot's 60 days: about 20,000 requests, 360 MB on disk, 2 to 2.5 hours with both chains side by side; 30 days
 of one wallet take 0.05 to 0.2 seconds, loading a chain 20 seconds and 1.2 GB of memory. Still to build: stop following a
 pool 30 days after it was last visible and nobody holds it (else the list only grows), and load the data month by month.
