@@ -485,7 +485,8 @@ test('compareDays: like with like: a consistent revaluation passes; a moved day-
   assert.equal(compareDays(pick, map(pick.map((r) => g(r))), { now: NOW }).match, 3);
   assert.equal(compareDays(pick, map(pick.map((r) => g(r, 1.007, { valued: 1 }))), { now: NOW }).differ, 3);   // at the day's close a figure never moves
   assert.equal(compareDays(pick, map(pick.map((r) => g(r, 1, { fees: r.fees_usd * 2 }))), { now: NOW }).differ, 3); // fees doubled, TVL valued alike unmoved
-  assert.equal(compareDays(pick, map(pick.map((r, i) => g(r, i ? 1.007 : 1.05))), { now: NOW }).differ, 3);        // one write, two price ratios
+  const two = compareDays(pick, map(pick.map((r, i) => g(r, i ? 1.007 : 1.05))), { now: NOW });
+  assert.deepEqual([two.differ, two.writes.bad], [1, 2]);                                                          // one write, two price ratios: the odd day's fees and TVL
   assert.equal(compareDays(pick, map(pick.map((r, i) => g(r, i ? 1.007 : 1.05, { at: i ? 1000 : 99000 }))), { now: NOW }).differ, 0); // two passes, two ratios
   assert.equal(compareDays(pick.map((r) => ({ ...r, valued: 1 })), map(pick.map((r) => g(r, 1.007))), { now: NOW }).behind, 3); // the next sweep takes the close
   assert.equal(compareDays(pick, new Map(), { now: NOW }).missing, 3);
