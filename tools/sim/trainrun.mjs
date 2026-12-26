@@ -1,4 +1,4 @@
-// Runs wallets through the training months: node tools/sim/trainrun.mjs --chain base --who grid|scenarios|pilot|baselines|finalists|all --out DIR
+// Runs wallets through the training months: node tools/sim/trainrun.mjs --chain base --who grid|scenarios|pilot|baselines|finalists|twins|all --out DIR
 //   --months 2025-12,2026-01   (default: all nine, in order)   --part 0/2 (every second wallet)   --twins 20   --stress KIND
 //   --rule off   without the quote rule (README: it was added after the freeze, so results are shown both ways)
 //   --judged FILE   where the finalists are written (judge.mjs)
@@ -28,7 +28,8 @@ export const BASELINES = Object.freeze([
   { id: 'always the top gem', home: 'usdc', policy: { classes: ['major', 'est'], rank: 'gem', k: 1, trigger: 'exit', n: 1, better: 1, minHoldD: 1, payback: null } },
   ...Array.from({ length: 20 }, (_, i) => ({ id: `random pools ${i + 1}`, home: 'usdc', policy: { classes: ['major', 'est'], rank: 'random', seed: i + 1, k: 1, trigger: 'exit', n: 1, better: null, payback: null, minScore: -Infinity } })),
 ].map((x) => Object.freeze({ usd: 25_000, baseline: true, ...x })));
-export const policyOf = (g) => (g.idle ? null : g.policy ? g.policy : g.scenario ? scenarioPolicy(g) : toPolicy(g));
+export const blindOf = (o, seed) => ({ ...o, rank: 'random', seed, better: null, payback: null, minScore: -Infinity }); // the same rules, pools at random
+export const policyOf = (g) => (g.idle ? null : g.policy ? g.policy : g.scenario ? scenarioPolicy(g) : g.twinOf ? blindOf(toPolicy(g), g.seed) : toPolicy(g));
 
 function build(chain) {
   const who = arg('who', 'all'), out = [];
@@ -36,7 +37,9 @@ function build(chain) {
   if ((who === 'scenarios' || who === 'all') && chain === 'base') out.push(...SCENARIOS);
   if (who === 'pilot' || who === 'all') out.push(...PILOT10.filter((g) => g.chain === chain).map((g) => ({ ...g, pilot: true }))); // tested before: counted in the luck test
   if (who === 'baselines' || who === 'all') out.push(...BASELINES.map((b) => ({ ...b, id: `${b.id} (${chain})`, chain })));
-  if (who === 'finalists') out.push(...JSON.parse(fs.readFileSync(arg('judged'), 'utf8')).finalists.filter((g) => g.chain === chain)); // as judge.mjs built them, from the training months alone
+  const fin = /^(finalists|twins)$/.test(who) ? JSON.parse(fs.readFileSync(arg('judged'), 'utf8')).finalists.filter((g) => g.chain === chain) : [];
+  if (who === 'twins') out.push(...fin.filter((g) => !g.scenario).flatMap((g) => Array.from({ length: PROTOCOL.twins }, (_, i) => ({ ...g, id: `${g.id} blind ${i + 1}`, twinOf: g.id, seed: i + 1 })))); // the finalists' blind twins as wallets of their own, so that the chain is asked about every one of their swaps too
+  if (who === 'finalists') out.push(...fin); // as judge.mjs built them, from the training months alone
   const only = arg('only'); return only ? out.filter((g) => only.split(',').includes(g.id)) : out;
 }
 const [part, parts] = (arg('part') || '0/1').split('/').map(Number), chain = arg('chain'), dir = path.resolve(arg('data', process.env.SIM_DATA || 'sim-data')), outDir = path.resolve(arg('out', 'train-out'));
@@ -63,8 +66,8 @@ async function main() {
       for (const g of G) {
         const o = policyOf(g), r = add(g, g.id, o);
         if (g.split) { const c = g.split[0] === 'eth' ? D.eth : D.coins.findIndex((x) => x.addr === '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf'); r.w.swap(r.w.home, c, g.usd / 2 / r.w.usd(r.w.home, h0), h0, 'half'); r.w.series.pop(); r.w.record(h0); }
-        if (g.baseline || kind) continue;
-        if (!g.scenario && !g.pilot) for (let s = 1; s <= twins; s++) add(g, `${g.id} blind ${s}`, { ...o, rank: 'random', seed: s, better: null, payback: null, minScore: -Infinity });
+        if (g.baseline || g.twinOf || kind) continue;
+        if (!g.scenario && !g.pilot) for (let s = 1; s <= twins; s++) add(g, `${g.id} blind ${s}`, blindOf(o, s));
         for (const s of twins ? PROTOCOL.later : []) add(g, `${g.id} +${s}h`, o, s);
       }
     } else for (const r of runs) carry(r, D);
