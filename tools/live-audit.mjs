@@ -310,7 +310,7 @@ const REST = async (ms = 2500) => {
   // a frame, or half a second when none comes (WebKit on a busy runner once drew no frame for minutes: the walk waited on)
   const frame = () => new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 500); });
   const views = () => [...document.querySelectorAll('[data-pz]')].map((h) => h.dataset.view).join('|');
-  const busy = () => document.getAnimations().some((a) => (a.playState === 'running' || a.pending) && !(a.effect && a.effect.getComputedTiming().endTime === Infinity)); // a pulse that never ends doesn't count
+  const busy = () => document.getAnimations().some((a) => (a.playState === 'running' || a.pending) && !(a.effect && a.effect.getComputedTiming().endTime > 10_000)); // a pulse that never ends doesn't count, nor the countdown to the next scan (hours at the economy pace: every wait ran its full 2.5 s, and the click walk ran out of time, 26 Dec 2026)
   let a = views(), same = 0;
   for (const t0 = performance.now(); performance.now() - t0 < ms && (same < 3 || busy());) { await frame(); const b = views(); if (b === a) same++; else { same = 0; a = b; } }
 };
