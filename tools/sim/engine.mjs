@@ -45,6 +45,12 @@ export function quoteFlat(D, p, h, side, amt) {
 // above the market.
 export const ROUTE_OFF = 0.003;
 export function offMarket(D, p, h) { const s = D.sp[p.i * D.T + h], u0 = D.usd[p.c0 * D.T + h], u1 = D.usd[p.c1 * D.T + h]; return Math.log((s * s * 10 ** (p.d0 - p.d1) * u1) / u0); }
+// The price a range is counted at: the pool's own, but never more than 3% off the market. Now and then a drained pool ends an
+// hour at an absurd price (one stood at the end of the price scale: a $1,000 wallet was "worth" 10^23 dollars for an hour). It
+// got there because nobody's liquidity was in the way; ours would have been, and arbitrage would have traded with it at the
+// market. Off the market a range always looks worth more than it is, so this can only lower a value.
+export const MARK_OFF = 0.03;
+export function markSp(D, p, h) { const s = D.sp[p.i * D.T + h], d = offMarket(D, p, h); return Number.isFinite(d) && Math.abs(d) > MARK_OFF ? s * Math.exp((Math.sign(d) * MARK_OFF - d) / 2) : s; }
 export function bestRoute(D, h, a, b, amt, { skip = null, via = [], anyPrice = false } = {}) {
   if (a === b) return { out: amt, hops: 0, path: [] };
   let best = { out: 0, hops: 0, path: [] };
@@ -88,7 +94,7 @@ export class Wallet {
   }
   usd(c, h) { const u = this.D.usd[c * this.D.T + h]; return u > 0 ? u : 0; } // no price anywhere for a day: written off (noted)
   add(c, x) { const v = (this.bal.get(c) || 0) + x; if (v < -1e-7 * Math.abs(x) - 1e-9) throw new Error(`${this.id}: balance below zero`); this.bal.set(c, Math.max(0, v)); }
-  amounts(q, h) { const p = this.D.pools[q.p], s = this.D.sp[q.p * this.D.T + q.h]; const [a, b] = amountsAt(q.L, q.sa, q.sb, s); return [a / 10 ** p.d0, b / 10 ** p.d1]; }
+  amounts(q, h) { const p = this.D.pools[q.p], s = markSp(this.D, p, q.h); const [a, b] = amountsAt(q.L, q.sa, q.sb, s); return [a / 10 ** p.d0, b / 10 ** p.d1]; }
   posValue(q, h) { const p = this.D.pools[q.p], [a, b] = this.amounts(q, h); return a * this.usd(p.c0, h) + b * this.usd(p.c1, h); }
   // the wallet counted from scratch: coins, ranges and fees waiting, at the hour's market prices
   count(h) {
@@ -178,6 +184,7 @@ export class Wallet {
   open(pi, { r = null, full = false, usd, h, why = 'open', keep = 0, stake = false }) {
     const D = this.D, p = D.pools[pi], k = pi * D.T + h;
     if (!D.ok[k] || !(D.sp[k] > 0) || !(D.gasWei[h] > 0)) { this.notes.push({ h, note: 'not opened: pool or gas not read this hour' }); return null; }
+    if (Math.abs(offMarket(D, p, h)) > MARK_OFF) { this.notes.push({ h, note: 'not opened: the pool is off the market now' }); return null; }
     const S = p.spacing, { ta, tb } = full ? { ta: Math.ceil(MIN_TICK / S) * S, tb: Math.floor(MAX_TICK / S) * S } : rangeAround(D.tick[k], r, S);
     const sa = sqrtAtTick(ta), sb = sqrtAtTick(tb), s = D.sp[k], u0 = this.usd(p.c0, h), u1 = this.usd(p.c1, h);
     if (!(u0 > 0) || !(u1 > 0)) { this.notes.push({ h, note: 'not opened: a coin has no price' }); return null; }

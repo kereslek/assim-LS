@@ -133,6 +133,12 @@ test('market price: the pools agree, an off-market pool does not set it, a later
   assert.equal(new Policy({ classes: ['est'], minTvl: 1 }).ranked(new View(d, H0), 1000, new Set()).length, 0); // and such a pool is not bought
 });
 
+test('a pool that ends an hour at an absurd price does not make its owner rich', () => {
+  const raw = fakeRaw({ T }), id = raw.follow[2].id, at = H0 + 50; raw.states[at][id] = [((2n ** 96n) * 10n ** 9n).toString(16), 414000, ...raw.states[at][id].slice(2)]; // COIN/ETH at a billion squared
+  const d = build(raw), w = simulate(d, { id: 'x', start: 10_000, policy: pol({ classes: ['est'], full: true, trigger: 'none', better: null, exitDecay: null, exitDrain: null, exitDev: null }), h0: H0, h1: H0 + 60 }), v = w.series.map((x) => x[1]);
+  assert.equal(w.pos.length, 1); assert.ok(Math.max(...v) < 1.2 * v[0], String(Math.max(...v))); assert.deepEqual(auditWallet(d, w).filter((x) => /above|books/.test(x)), []);
+});
+
 test('holding: the baselines are what the coins did', () => {
   const e = hold(D, { start: 1000, coin: 'eth', h0: H0, h1: H1 }), g = D.usd[D.eth * T + H1] / D.usd[D.eth * T + H0]; assert.ok(Math.abs(e.series.at(-1)[1] - 1000 * g) < 1e-6);
   assert.equal(hold(D, { start: 1000, coin: 'usdc', h0: H0, h1: H1 }).series.at(-1)[1], 1000);

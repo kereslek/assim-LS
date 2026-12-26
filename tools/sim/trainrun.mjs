@@ -17,6 +17,7 @@ import { sandwiched, refused, blackout, wash, worstDay, bestPool } from './stres
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const isEthUsdc = (view, f) => [f.p.c0, f.p.c1].includes(view.eth) && [f.p.c0, f.p.c1].includes(view.usdc);
+export const fileOf = (id) => id.replace(/[^\w().-]+/g, '-') + '.json';
 const HOLD = { decide: () => [], start: null };
 // The baselines, $25,000 each on every chain.
 export const BASELINES = Object.freeze([
@@ -48,7 +49,7 @@ async function main() {
   };
   const stressOf = (g) => {
     if (!kind) return null; if (kind === 'sandwiched') return sandwiched(); if (kind === 'refused') return refused();
-    const n = JSON.parse(fs.readFileSync(path.join(base, `${g.id}.json`), 'utf8')); return kind === 'blackout' ? blackout(worstDay(n.hourly)) : wash(bestPool(n.closed));
+    const n = JSON.parse(fs.readFileSync(path.join(base, fileOf(g.id)), 'utf8')); return kind === 'blackout' ? blackout(worstDay(n.hourly)) : wash(bestPool(n.closed));
   };
   for (const [i, m] of months.entries()) {
     const D = load(m), h0 = Math.round((m.from - D.hours[0]) / HOUR), h1 = D.T - 1, feats = {}; // one set of pool features for every wallet that sees them alike
@@ -73,7 +74,7 @@ async function main() {
   }
   for (const r of runs.filter((x) => x.main)) {
     const { w, g } = r; flush(r); const S = r.out.series, of = (f) => runs.filter((x) => x.g === g && !x.main && f(x.w.id)).map((x) => ({ id: x.w.id, values: x.values }));
-    fs.writeFileSync(path.join(outDir, `${g.id}.json`), JSON.stringify({ g: { ...g, policy: undefined }, stress: kind || null, end: w.count(w.h), led: w.led, start: w.start, daily: S.filter((x, i) => i % 24 === 0 || i === S.length - 1), hourly: S.map((x) => [x[0], +x[1].toFixed(4)]), months: r.values, closed: r.out.closed, open: w.pos.map((q) => ({ ...q, p: w.D.pools[q.p].id, pool: w.D.pools[q.p].name, opened: q.opened + baseH(w.D), h: q.h + baseH(w.D), closed: w.h + baseH(w.D), fix: w.fix?.get(q.id) ?? 1 })), trades: r.out.trades, notes: r.out.notes, seams: r.out.seams, rew: [...w.rew].map(([c, x]) => [w.D.coins[c].sym, x, x * w.usd(c, w.h)]), blind: of((x) => / blind /.test(x)), later: of((x) => /\+\d+h$/.test(x)) }));
+    fs.writeFileSync(path.join(outDir, fileOf(g.id)), JSON.stringify({ g: { ...g, policy: undefined }, stress: kind || null, end: w.count(w.h), led: w.led, start: w.start, daily: S.filter((x, i) => i % 24 === 0 || i === S.length - 1), hourly: S.map((x) => [x[0], +x[1].toFixed(4)]), months: r.values, closed: r.out.closed, open: w.pos.map((q) => ({ ...q, p: w.D.pools[q.p].id, pool: w.D.pools[q.p].name, opened: q.opened + baseH(w.D), h: q.h + baseH(w.D), closed: w.h + baseH(w.D), fix: w.fix?.get(q.id) ?? 1 })), trades: r.out.trades, notes: r.out.notes, seams: r.out.seams, rew: [...w.rew].map(([c, x]) => [w.D.coins[c].sym, x, x * w.usd(c, w.h)]), blind: of((x) => / blind /.test(x)), later: of((x) => /\+\d+h$/.test(x)) }));
   }
   console.log(`${runs.length} runs over ${months.length} months in ${((Date.now() - t0) / 60000).toFixed(1)} min; audits: ${bad.length ? bad.length + ' findings' : 'clean'}`);
 }
