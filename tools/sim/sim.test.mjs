@@ -20,7 +20,7 @@ import { fakeRaw, fakeData, COIN, CAKE } from './fake.mjs';
 import { paidBetween, rewardGain, gaugeAt } from './farm.mjs';
 import { USDC, WETH } from './coins.mjs';
 import { fingerprint, PROTOCOL } from './protocol.mjs';
-import { judge, kept } from './judge.mjs';
+import { judge, kept, compare } from './judge.mjs';
 import { finalTable } from './finaltable.mjs';
 import { start as startMonths, runTo, carry, flush } from './months.mjs';
 
@@ -163,6 +163,7 @@ test('a bot asks first: a pool the chain says is thin is not entered, the next o
   const w = run(thin, {}, o); assert.deepEqual(auditWallet(D, w), []);
   assert.ok(![...w.closed, ...w.pos].some((q) => q.p === first.i)); assert.ok(w.pos.length > 0); const no = w.notes.filter((x) => /not moved/.test(x.note)); assert.ok(no.length && no.every((x) => x.swaps.length)); assert.ok(no.every((x, i) => !i || x.h - no[i - 1].h >= 1));
   const dumb = run(thin, { faults: { anyPrice: true } }, o); assert.ok(dumb.led.swap > 10 * w.led.swap); // the planted fault: a bot that does not ask
+  const off = run({ ...thin, askFirst: false }, {}, o); assert.ok([...off.closed, ...off.pos].some((q) => q.p === 2)); assert.equal(off.notes.filter((x) => /not moved/.test(x.note)).length, 0); // the runs without the rule
   const old = { ...D, thin: undefined, thinOf: undefined, quoteFix: new Map([[`${first.i}:5:0`, [1, 0.99]]]) }; assert.equal(quotePool(old, first, H0, 0, 1e6), quotePool(D, first, H0, 0, 1e6)); // a good answer says nothing about other hours
 });
 
@@ -273,5 +274,6 @@ test('the judge: a planted switch is found and named, the finalists follow the r
   assert.equal(f.pool, SCENARIOS.find((q) => q.id === 'S03').pool); assert.equal(f.width, 2); assert.equal(f.farm, 'sell'); for (const g of [e, s, x, l]) assert.ok(new Policy(toPolicy(g))); assert.ok(new Policy(scenarioPolicy(f)));
   assert.equal(J.luck.settings, PROTOCOL.tested); assert.ok(J.luck.vsEth.p < 0.05); const best = J.grid.reduce((a, b) => (b.per1k > a.per1k ? b : a)); assert.equal(best.beats, 1);
   const N = judge(results(() => 0), { reps: 400 }); assert.ok(N.luck.vsEth.p > 0.05, String(N.luck.vsEth.p)); assert.ok(Math.min(...N.est.flatMap((y) => y.values.map((z) => z.luck))) > 0.02);
+  assert.deepEqual(compare(J, J).changed, []); assert.ok(compare(J, J).finalists.every((x) => x.same)); const C = compare(J, N); assert.ok(C.finalists.find((x) => x.id === 'F').there === N.finalists.some((x) => x.id === 'F') && C.changed.some((x) => x.group === 'est') && !C.finalists.find((x) => x.id === 'E').same);
   const F = [J.grid[0], J.grid[1]], t = finalTable(F, J.ba, { wash: [{ ...F[0], end: F[0].end - 0.1 * F[0].start }] }); assert.ok(Math.abs(t.rows[0].gain - t.rows[0].stress.wash - 0.1) < 1e-9); assert.equal(t.rows[1].stress.wash, null); assert.ok(Math.abs(t.rows[0].thirds.reduce((a, b) => a + b, 0) / 1000 - t.rows[0].gain) < 1e-9);
 });

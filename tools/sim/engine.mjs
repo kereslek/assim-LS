@@ -35,7 +35,7 @@ export function quotePool(D, p, h, side, amt) {
   return f ? o * f[1] ** Math.min(3, amt / f[0]) : o;
 }
 function thin(D, p, h, side) {
-  if (!D.quoteFix) return null;
+  if (!D.quoteFix || D.askFirst === false) return null; // askFirst: the quote rule, off for the runs without it (it came after the freeze)
   if (D.thinOf !== D.quoteFix) { D.thinOf = D.quoteFix; D.thin = new Map(); for (const [k, v] of D.quoteFix) { const [i, t, s] = k.split(':'), n = i + ':' + s; if (!D.thin.has(n)) D.thin.set(n, []); D.thin.get(n).push([Number(t), v]); } }
   const l = D.thin.get(p.i + ':' + side); if (!l) return null;
   let b = null; for (const x of l) if (!b || Math.abs(x[0] - h) < Math.abs(b[0] - h)) b = x;
@@ -246,6 +246,7 @@ export class Wallet {
   // Any bot asks for a quote before it sends: a move into a range whose swaps would lose more than MAX_LOSS of what is swapped is
   // not made (leaving for good still sells, at whatever is paid). The swaps not made are kept, so that the chain is asked about them.
   careful(h, move, pool = null) {
+    if (this.D.askFirst === false) return move();
     const c = { bal: new Map(this.bal), rew: new Map(this.rew), sold: new Map(this.sold), approved: new Set(this.approved), led: { ...this.led }, pos: this.pos.map((q) => [q, { ...q }]), n: [this.nextId, this.trades.length, this.closed.length, this.notes.length] };
     const done = move(), t = this.trades.slice(c.n[1]), v = t.reduce((s, x) => s + x.inV, 0), lost = t.reduce((s, x) => s + x.lost, 0);
     if (!(lost > MAX_LOSS * v) || !(v > 0.02 * this.count(h)) || this.faults.anyPrice) return done;

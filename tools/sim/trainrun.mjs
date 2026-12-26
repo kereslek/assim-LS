@@ -1,5 +1,6 @@
 // Runs wallets through the training months: node tools/sim/trainrun.mjs --chain base --who grid|scenarios|pilot|baselines|finalists|all --out DIR
 //   --months 2025-12,2026-01   (default: all nine, in order)   --part 0/2 (every second wallet)   --twins 20   --stress KIND
+//   --rule off   without the quote rule (README: it was added after the freeze, so results are shown both ways)
 //   --judged FILE   where the finalists are written (judge.mjs)
 //   --check FILE   what the chain said about an earlier pass (traincheck.mjs): swap answers and fee corrections
 // Writes one file per wallet: a row a day, every range, every swap; blind twins and later starts as their value a month.
@@ -45,7 +46,7 @@ async function main() {
   const G = build(chain).filter((_, i) => i % parts === part), K = arg('check') ? JSON.parse(fs.readFileSync(arg('check'), 'utf8')) : null, Q = K?.quotes || null, FIX = K?.fix || {}, base = arg('normal');
   fs.mkdirSync(outDir, { recursive: true }); let runs = null; const bad = [];
   const load = (m) => {
-    const t = Date.now(), D = indexPairs(loadData(dir, chain, { from: Math.max(FIRST, m.from - 30 * DAY), to: m.to, tag: arg('tag') === 'none' ? null : m.id })), b = baseH(D), pi = new Map(D.pools.map((p) => [p.id, p.i])); D.raw = null;
+    const t = Date.now(), D = indexPairs(loadData(dir, chain, { from: Math.max(FIRST, m.from - 30 * DAY), to: m.to, tag: arg('tag') === 'none' ? null : m.id })), b = baseH(D), pi = new Map(D.pools.map((p) => [p.id, p.i])); D.raw = null; D.askFirst = arg('rule') !== 'off';
     if (Q) D.quoteFix = new Map(Object.entries(Q).map(([k, v]) => { const [id, h, side] = k.split(':'), h1 = Number(h) - b; return pi.has(id) && h1 >= 0 && h1 < D.T ? [`${pi.get(id)}:${h1}:${side}`, v] : null; }).filter(Boolean));
     console.log(`${m.id}: ${D.N} pools, ${D.T} hours, loaded in ${((Date.now() - t) / 1000).toFixed(0)}s, ${Math.round(process.memoryUsage().rss / 1e6)} MB`); return D;
   };

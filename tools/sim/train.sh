@@ -4,9 +4,10 @@
 #   SIM_DATA=/data OUT=/results tools/sim/train.sh base
 #   some months only (a rehearsal): MONTHS=2026-07,2026-08
 #   the finalists, once judge.mjs has written them: WHO="finalists --judged /results/final/judged.json" OUT=/results/finalists … base
+#   without the quote rule (a change made after the freeze): RULE=off SEED=/results/pass OUT=/results/norule … base   (SEED: answers already asked)
 set -euo pipefail
-C="${1:?chain}"; D="--data ${SIM_DATA:?} --chain $C${MONTHS:+ --months $MONTHS}"; O="${OUT:?}"; W="--who ${WHO:-all}"; mkdir -p "$O/pass" "$O/final"
-K="$O/pass/check-$C.json"; quiet() { grep -v -E 'Warning|trace-warnings' || true; }
+C="${1:?chain}"; D="--data ${SIM_DATA:?} --chain $C${MONTHS:+ --months $MONTHS}${RULE:+ --rule $RULE}"; O="${OUT:?}"; W="--who ${WHO:-all}"; mkdir -p "$O/pass" "$O/final"
+K="$O/pass/check-$C.json"; [ -n "${SEED:-}" ] && [ ! -f "$K" ] && cp "$SEED/check-$C.json" "$K"; quiet() { grep -v -E 'Warning|trace-warnings' || true; }
 node tools/sim/trainrun.mjs $D $W --twins 0 --out "$O/pass" | quiet
 for i in 1 2 3; do
   node tools/sim/traincheck.mjs $D --out "$O/pass" 2>&1 | quiet

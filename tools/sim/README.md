@@ -184,9 +184,21 @@ A wallet lives through all months: `months.mjs` carries it from one month's data
 Beside the normal run, `stress.mjs` runs a wallet again with every swap 1% worse, a tenth of its transactions refused or an hour
 late, a day unable to act at its worst moment, or its best pool's volume turning out to be wash trading.
 
-## Fixes after the freeze (all before any result of the grid was looked at)
+## Changes after the freeze (all before any profit figure of the grid was looked at)
+
+Faults found in one-month tests, put right:
 
 26 Dec 2026: a range in a pool at an absurd price is counted at the market; swaps avoid pools holding less than ten times their
 size; farm counters that ran up away from the price are guarded; one-tick ranges use the exact price; a range opened while the
 week's farm payment was missing is staked when it comes; the scenarios on Aerodrome enter on the first day like the others.
+
+**One rule was added, after the freeze and after a look at how wallets behaved in two training months (a rehearsal on Base, July
+and August 2026; not at what they earned).** A wallet asks for a quote before it moves, as any bot does: a move whose swaps would lose over 3%
+is not made, that pool is left alone for a week and the next one is asked an hour later; leaving for good still sells at whatever is paid (the rehearsal on two
+Base months had wallets swapping into pools where the quoter gave half). A pool once found thin counts as thin at the hours nobody
+asked about, until the chain is asked there too; refused swaps are asked as well. Blind twins and later starts use those answers
+but are not asked about one by one; if anything they look a little too good.
+Because it came late, every training table is also made without it (`--rule off`, `RULE=off` in `train.sh`), and a finalist that
+needs the rule is named. No further rule changes before the results.
+
 None of the frozen rules, limits or wallets changed (the fingerprint test).
