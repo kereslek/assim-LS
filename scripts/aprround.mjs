@@ -72,6 +72,8 @@ const conc = (r) => 1 / (1 - Math.exp(-r / 2));
 const DS_MAX_AGE = 2.5 * H;
 // a window's LP fees less the part it tags as paid by no swap: what a volume figure can be compared with
 const swapPaid = (w) => (isNum(w.lpFeesUsd) ? w.lpFeesUsd - (w.oneOff?.usd ?? 0) : null);
+// the fee APR by today's map: its own field from 26 Dec 2026 (lib/ownfees.mjs), the fee APR itself before
+export const mapApr = (w) => ('feeAprMap' in w ? w.feeAprMap : w.feeApr);
 const winDays = (w) => (isNum(w.days) && w.days > 0 ? w.days : null);
 export const CHECKS = [
   { id: 'pass-volume', side: 'out', tol: '±25%', name: "24h volume vs DexScreener, same hours (the pass's own verdict)", f: (p) => { const ok = check(p, 'volume-vs-aggregator'); return ok == null ? none('no outside figure in the pass') : { ok, ratio: null }; } },
@@ -88,7 +90,8 @@ export const CHECKS = [
   { id: 'tvl-llama', side: 'out', tol: '±15%', name: 'pool value vs DefiLlama TVL', f: (p, X) => (!X.llama ? none(X.llamaWhy) : cmp(tvlOf(p), X.llama.tvl > 0 ? X.llama.tvl : null, 0.15)) },
 
   { id: 'agg-apr', side: 'in', tol: '±2%', name: 'aggregator APR = 365 x fees a day / pool value', f: (p) => perWin(p, (w) => (!isNum(w.aggApr) && !isNum(w.lpFeesUsd) ? none('no fees window') : cmp(w.aggApr, isNum(w.lpFeesUsd) && winDays(w) && tvlOf(p) > 0 ? (365 * w.lpFeesUsd) / w.days / tvlOf(p) : null, 0.02))) },
-  { id: 'fee-apr', side: 'in', tol: '±2%', name: 'fee APR = 365 x fees a day / (value in range + ticket)', f: (p, X) => perWin(p, (w) => (!isNum(w.feeApr) ? none('fee APR blank') : cmp(w.feeApr, isNum(w.lpFeesUsd) && winDays(w) && isNum(w.inRangeUsd) && X.live.ticket > 0 ? (365 * w.lpFeesUsd) / w.days / (w.inRangeUsd + X.live.ticket) : null, 0.02))) },
+  { id: 'fee-apr', side: 'in', tol: '±2%', name: "fee APR by today's map (feeAprMap; before 26 Dec 2026 the fee APR itself) = 365 x fees a day / (value in range + ticket)", f: (p, X) => perWin(p, (w) => (!isNum(mapApr(w)) ? none('fee APR blank') : cmp(mapApr(w), isNum(w.lpFeesUsd) && winDays(w) && isNum(w.inRangeUsd) && X.live.ticket > 0 ? (365 * w.lpFeesUsd) / w.days / (w.inRangeUsd + X.live.ticket) : null, 0.02))) },
+  { id: 'fee-own', side: 'in', tol: '+10%', name: "the position's own fee APR at most 365 x the fees swaps paid a day / (the capital they met + ticket) x the part paid in range (day by day it can only be less), and never more than the pool's fees", f: (p, X) => perWin(p, (w) => (!('feeAprMap' in w) ? none('a window from before 26 Dec 2026') : !isNum(w.feeApr) || !(w.metUsd > 0) ? none('fee APR blank or no fees') : w.feeApr * X.live.ticket > 365 * (w.lpFeesUsd / w.days) * 1.02 ? { ok: false, ratio: (w.feeApr * X.live.ticket * w.days) / 365 / w.lpFeesUsd } : (() => { const r = w.feeApr / (((365 * swapPaid(w)) / w.days / (w.metUsd + X.live.ticket)) * w.inShare); return !isNum(r) ? none('no fees') : r < 0.5 ? none('most fees paid at far deeper liquidity than the rest') : { ok: r <= 1.1, ratio: r }; })())) },
   { id: 'net-apr', side: 'in', tol: 'exact', name: 'net APR = fee APR - LVR - re-range swaps - gas', f: (p) => perWin(p, (w) => { if (!isNum(w.net)) return none('net APR blank'); if (![w.feeApr, w.lvr, w.swapCost, w.gas].every(isNum)) return { ok: false, ratio: null, note: 'net shown with a part missing' }; const x = w.feeApr - w.lvr - w.swapCost - w.gas; return { ok: Math.abs(w.net - x) <= 1e-6 + 0.005 * Math.abs(w.feeApr), ratio: Math.abs(x) > 1e-9 ? w.net / x : null }; }) },
   { id: 'lvr', side: 'in', tol: '±2%', name: 'LVR = 365 σ²/8 x the range concentration', f: (p) => perWin(p, (w) => cmp(w.lvr, isNum(w.sigma) && w.range > 0 ? ((365 * w.sigma ** 2) / 8) * conc(w.range) : null, 0.02, 'no volatility')) },
   { id: 'swap-cost', side: 'in', tol: '±2%', name: 're-range swaps = re-ranges a year x half x (route fee + 0.05%)', f: (p) => perWin(p, (w) => { const t = isNum(p.routeTier) && p.routeTier < p.feeTier ? p.routeTier : p.feeTier; return cmp(w.swapCost, isNum(w.sigma) && w.range > 0 && isNum(t) ? ((365 * w.sigma ** 2) / w.range ** 2) * 0.5 * (t + 0.0005) : null, 0.02, 'no volatility'); }) },
@@ -302,11 +305,12 @@ export function report(rows, name, { say }) {
 // ---- round 2: the windows before and after (25 Dec 2026) ----------------------------------------------------------------
 // The published windows (BEFORE) against the same windows made again, here, by this branch's code from the sealed store: nothing
 // is written. Three figures a window: published; "old rules" = the rules before round 2 on every day the store holds now (what
-// the next pass of the old code would show: what heals by itself); new = this branch's. Kept as published, since they do not
+// the next pass of the old code would show: what heals by itself); new = this branch's. A fourth, "map" = this branch's with the fee
+// APR by today's map, as before 26 Dec 2026 (scripts/aprown.mjs sets it beside the position's own). Kept as published, since they do not
 // depend on the fees: the volatility, range, costs, the value in range and the last 24 hours' swap sums.
 const feeRows = (sr, cur) => [...new Map([...sr.d, ...sr.h, cur].filter((x) => x.fg0 != null && x.fg1 != null && x.L != null).map((x) => [x.t, x])).values()].sort((a, b) => a.t - b.t);
 const STATIC = (p) => (p.dynamicFee ? {} : { feeTier: p.feeTier, keeps: p.lpKeeps });
-const OLD_PARTS = { agrees: () => true, steady: () => true, goodRecord: () => true, unproven: () => false, proven: () => null, volumes: () => new Map(), exactVol: () => new Map(), oneOff: () => new Map() };
+const OLD_PARTS = { byMap: () => true, agrees: () => true, steady: () => true, goodRecord: () => true, unproven: () => false, proven: () => null, volumes: () => new Map(), exactVol: () => new Map(), oneOff: () => new Map() };
 export function remake(D, L) {
   const { windowDays, windowExtras } = L.exactfees, W = L.windows, live = D.live, out = new Map();
   const wethOf = (c) => lower(L.chains[c]?.c?.quotes?.find((q) => q.symbol === 'WETH')?.address);
@@ -327,6 +331,9 @@ export function remake(D, L) {
     const hr = Array.from({ length: 24 }, (_, k) => usdOver(Math.max(st, now - DAY + k * H), Math.max(st, now - DAY + (k + 1) * H))), tot = sum(hr);
     const replay = w24?.feeSrc?.s >= 0.5 && isNum(w24.lpFeesUsd) && p.t1.usd > 0 ? { from: now - DAY, to: now, swaps: Array.from({ length: 24 }, (_, k) => { const t = now - DAY + (k + 0.5) * H, q = (10 ** dec.d1 / px1(t)) * (tot > 0 ? hr[k] / tot : 1 / 24); return { t, raw: [0, w24.lpFeesUsd * early * q], ...(isNum(w24.volUsd) ? { vol: [0, w24.volUsd * early * q] } : {}) }; }) } : null;
     const volumes = p.dynamicFee || !gt || isNum(gt.miss) ? null : new Map([...(gt.days || [])].filter(([d, v]) => isNum(v[0]) && d >= from).map(([d, v]) => [d, v[0]]));
+    // the part of the day's fees no swap paid (the published window's own), as the scan's replay marks it
+    const gift = replay && w24.oneOff?.usd > 0 && w24.lpFeesUsd > 0 ? Math.min(1, w24.oneOff.usd / w24.lpFeesUsd) : 0;
+    if (gift > 0) replay.swaps = replay.swaps.flatMap((s) => [{ ...s, raw: s.raw.map((x) => x * (1 - gift)) }, { t: s.t, raw: s.raw.map((x) => x * gift), vol: [0, 0], one: 1 }]);
     const base = { feeTier: p.feeTier, routeTier: p.routeTier ?? null, lpKeeps: p.lpKeeps, ...dec, usd0: p.t0.usd ?? null, usd1: p.t1.usd ?? null, tvlUsd: tvlOf(p), gasUsd: (live.chains || []).find((c) => c.id === p.chain)?.gasUsd ?? null, walls: p.shape?.walls ?? null, checkList: p.checks || [], replay, usdHist };
     const flat = Array.from({ length: 33 * 24 }, (_, k) => ({ t: now - k * H, px: 1 })).reverse(); // the published volatility stands in (hourVariance below)
     const run = (k, pool, parts) => {
@@ -336,7 +343,8 @@ export function remake(D, L) {
         { parts: { ...W.PARTS, marketHours: () => flat, hourVariance: () => (isNum(w.sigma) ? w.sigma ** 2 : null), onMarket: () => true, ...parts } });
     };
     const r = { oldDays, newDays, one: ex.one, vol: ex.vol, now, book: me, mkt, volumes, series, cur, w: {} };
-    for (const [k] of WINS) r.w[k] = { old: run(k, { exact: oldDays }, { ...OLD_PARTS, ...(k === '30d' ? { view: (sr, t, ms) => ({ ...W.PARTS.view(sr, t, ms), h: [] }) } : {}) }), now: run(k, { exact: newDays, exactVol: ex.vol, oneOff: ex.one, volumes }, {}) };
+    const now2 = { exact: newDays, exactVol: ex.vol, oneOff: ex.one, volumes };
+    for (const [k] of WINS) r.w[k] = { old: run(k, { exact: oldDays }, { ...OLD_PARTS, ...(k === '30d' ? { view: (sr, t, ms) => ({ ...W.PARTS.view(sr, t, ms), h: [] }) } : {}) }), map: run(k, now2, { byMap: () => true }), now: run(k, now2, {}) };
     out.set(p.id, r);
   }
   return { out, book };
@@ -459,7 +467,7 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
     const store = openStore(), W = readWatchList({ store, env });
     let C = { config: {}, sealed: false }; try { C = loadConfig({ env }); } catch { C = { config: {}, sealed: false }; }
     const { parseStore } = await import('../lib/snapshots.mjs'), { unpackSx } = await import('../lib/exactfees.mjs'), snap = store.get('snapshots.json');
-    D = { live: store.get('live.json'), hist: store.get('history.json'), gt: unpackGt(snap?.gt), sx: unpackSx(snap?.sx), snaps: parseStore(snap), config: C.config, watchRead: W.read, watch: W.entries, configSealed: C.sealed, sensitive: C.config.leakSensitive || [] };
+    D = { live: store.get('live.json'), hist: store.get('history.json'), gt: unpackGt(snap?.gt), sx: unpackSx(snap?.sx), snaps: parseStore(snap), backtest: env.APR_PART === 'ends' ? (() => { try { return store.get('backtest.json'); } catch { return null; } })() : null, config: C.config, watchRead: W.read, watch: W.entries, configSealed: C.sealed, sensitive: C.config.leakSensitive || [] };
   }
   if (!D.usdHist && !data) D.usdHist = await pricePaths(D.live, env.APR_CACHE || 'pinned/out/cache');
   const { live, hist, gt } = D, ends = env.APR_PART === 'ends' && !!D.sx, only = env.APR_PART === 'after' && !!D.sx;
@@ -502,7 +510,7 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
   if (!ends) say(`GeckoTerminal hourly candles: ${ask.length} pools wanted (${good.length} a control group that agrees), ${asked} asked, ${ans} answered whole`);
   if (ends) {
     const { runEnds } = await import('./aprends.mjs'), M = { exactfees: await import('../lib/exactfees.mjs'), windows: await import('../lib/windows.mjs'), sanity: await import('../lib/sanity.mjs'), chains: CHAINS };
-    let r = null; try { r = await runEnds(D, M, { say, pools, ctx: (p) => ctx.get(p.id), getJson, pause, gecko: (p) => CHAINS[p.chain]?.gecko, gtMs: gtMs && Math.max(gtMs, 6500) }); } catch (e) { say(`ends: ${cat(e)}`); if (data) throw e; }
+    let r = null; try { r = await runEnds(D, M, { say, pools, ctx: (p) => ctx.get(p.id), getJson, pause, gecko: (p) => CHAINS[p.chain]?.gecko, swaps: data ? null : {}, gtMs: gtMs && Math.max(gtMs, 6500) }); } catch (e) { say(`ends: ${cat(e)}`); if (data) throw e; }
     say(`${Math.round((Date.now() - t0) / 1000)} s`); return { code: r ? 0 : 1, lines, ...r };
   }
   const rows = pools.map((p) => { const X = ctx.get(p.id), R = runChecks(p, X); return { p, R, C: causesOf(p, X, R) }; });

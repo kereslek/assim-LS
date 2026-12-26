@@ -37,36 +37,38 @@ test('(1) liquidity near the price is never parked: the crowded stable pool is s
   assert.ok(hollowness(m.segments, 1, 18, 0, m.L).hollow > 0.8);
 });
 
-// A made-up stable pool over 2 days: fee growth from steady swaps at a thin active liquidity, and today's map
-// holding about $10M inside ±r. The ticket is $1,000.
+// A made-up stable pool over 2 days: about $10M spread over ±r on today's map, where the swaps trade; the price rests in one thin
+// tick whenever it is read (a hundredth of that liquidity). The ticket is $1,000.
 function stablePool({ inRange = 10e6 } = {}) {
-  const Lact = 10n ** 18n, rows = [];
+  const t = Math.round(ticksForLog(0.01)), perL = valueInRange(1n, -t, t, 1, 6); // USD per unit of liquidity over ±1%, token1 = $1
+  const Lmap = BigInt(Math.round(inRange / perL)), Lact = Lmap / 100n, rows = [];
   let fg1 = 5n * Q;
   for (let t = NOW - 4 * DAY; t <= NOW; t += HOUR) {
     rows.push({ t, block: 1 + Math.round((t - NOW + 4 * DAY) / 12e3), sqrtPriceX96: 1n << 96n, tick: 0, L: Lact, fg0: 3n * Q, fg1, parked: 0 });
-    fg1 += (11375000n * Q) / Lact; // about $11.4 of LP fees an hour in a 6-decimal $1 token1: ~$273 a day
+    fg1 += (11375000n * Q) / Lmap; // about $11.4 of LP fees an hour in a 6-decimal $1 token1, over the liquidity they met: ~$273 a day
   }
-  const cur = rows.at(-1);
-  const t = Math.round(ticksForLog(0.01)), perL = valueInRange(1n, -t, t, 1, 6); // USD per unit of liquidity over ±1%, token1 = $1
-  const Lmap = BigInt(Math.round(inRange / perL));
+  const cur = rows.at(-1), exact = new Map(); // each settled day's fees from the swaps: the rows' own liquidity reads them 100× low
+  for (let d = Math.floor((NOW - 4 * DAY) / DAY) * DAY; d + DAY <= NOW; d += DAY) exact.set(d, [0, 24 * 11375000]);
+  const replay = { from: NOW - DAY, to: NOW, swaps: Array.from({ length: 24 }, (_, i) => ({ t: NOW - DAY + (i + 0.5) * HOUR, raw: [0, 11375000] })) };
   const segments = [{ lo: -t - 10, hi: t + 10, L: Lmap }];
-  return { series: merge(emptySeries(), rows, { now: NOW }), cur: { ...cur, segments } };
+  return { series: merge(emptySeries(), rows, { now: NOW }), cur: { ...cur, segments }, pool: { ...POOL, exact, replay } };
 }
 const POOL = { feeTier: 0.0006, lpKeeps: 1, d0: 6, d1: 6, usd0: 1, usd1: 1, tvlUsd: 10e6, gasUsd: 5 };
 const CONFIG = { ticket: 1000, holdDays: { ethereum: 14 }, toxicMarkout: 0.6 };
 
-test('(2) fee APR at the ticket is 365·F/(V+S): ~1% next to $10M in range, the same identity in every window', () => {
-  const { series, cur } = stablePool();
-  const w = windowMetrics({ window: '24h', series, cur, pool: POOL, config: CONFIG, chain: 'ethereum' });
+test('(2) fee APR at the ticket, liquidity even over the range: 365·F/(V+S), ~1% next to $10M in range, whatever thin tick the price rests in; the same in every window', () => {
+  const { series, cur, pool } = stablePool();
+  const w = windowMetrics({ window: '24h', series, cur, pool, config: CONFIG, chain: 'ethereum' });
   const F = w.lpFeesUsd / w.days;
   assert.ok(F > 250 && F < 300, `F ${F}`);
   assert.ok(w.inRangeUsd > 9e6 && w.inRangeUsd < 11e6, `V ${w.inRangeUsd}`);
   const want = (365 * F) / (w.inRangeUsd + CONFIG.ticket);
   assert.ok(Math.abs(w.feeApr / want - 1) < 0.02, `fee APR ${w.feeApr} vs ${want}`);
+  assert.ok(Math.abs(w.feeAprMap / want - 1) < 0.005 && !('mapGap' in w), 'and by today\'s map');
   assert.ok(w.feeApr > 0.005 && w.feeApr < 0.015, `about 1%: ${w.feeApr}`);
   // the same identity in the longer windows (the 4-day pool covers over half of 7 days)
   for (const k of ['7d']) {
-    const x = windowMetrics({ window: k, series, cur, pool: POOL, config: CONFIG, chain: 'ethereum' });
+    const x = windowMetrics({ window: k, series, cur, pool, config: CONFIG, chain: 'ethereum' });
     assert.ok(x && Math.abs(x.feeApr / ((365 * x.lpFeesUsd / x.days) / (x.inRangeUsd + CONFIG.ticket)) - 1) < 0.02, k);
   }
 });
