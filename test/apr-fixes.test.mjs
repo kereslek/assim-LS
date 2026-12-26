@@ -73,6 +73,8 @@ const truth = (swaps, from, to) => swaps.filter((s) => s.t > from && s.t <= to).
 const run = (s, w, { pool = {}, series = s.series, cur = s.cur, parts } = {}) =>
   W.windowMetrics({ window: w, series, cur, pool: { ...POOL, flow: FLOW, ...pool }, config: CONFIG, chain: 'ethereum' }, parts ? { parts: { ...W.PARTS, ...parts } } : undefined);
 const firstFeeRow = (series, w) => { const ms = W.windowMs(w), tier = ms <= 7 * DAY ? 'h' : 'd', step = tier === 'h' ? HOUR : DAY; return rowsIn(series, tier, NOW - ms - step, NOW - 1).find((r) => r.fg0 != null && r.L != null); };
+// where a window's fees start: its own start, or its first fee row where that is later (lib/windows.mjs feesFrom)
+const startOf = (series, w) => Math.max(firstFeeRow(series, w).t, NOW - W.windowMs(w));
 const marketOf = (price, from = NOW - 32 * DAY) => { const m = []; for (let t = Math.floor(from / HOUR) * HOUR; t <= NOW; t += HOUR) m.push({ t, px: price(t) }); return m; };
 const T0 = Date.UTC(2026, 9, 20);
 const days = (nets, cost = 0.2) => nets.map((n, i) => ({ t: T0 + (i + 1) * DAY, feesPer1k: n + cost, net: n }));
@@ -156,7 +158,7 @@ test('fix 1: the 24h window takes the 7d window\'s yield: a quiet day after a go
 const jumpL = (t) => { const h = (t % DAY) / HOUR; return h >= 8 && h < 16 ? 10n ** 19n : 10n ** 18n; };
 test('fix 2: the 30-day window counts the exact swap days: within 2% of the swaps where the counters read 30% low (planted fault: exact days ignored)', () => {
   const s = sim({ L: jumpL, price: (t) => 2.5 * Math.exp(0.002 * Math.sin(t / 3.1e6)) });
-  const from = firstFeeRow(s.series, '30d').t, tr = truth(s.swaps, from, NOW);
+  const from = startOf(s.series, '30d'), tr = truth(s.swaps, from, NOW);
   // the counters alone, over the daily rows and unquestioned, as they were read until 25 Dec 2026 (test/feedays.test.mjs)
   const daily = { view: (sr, t, ms) => ({ ...W.PARTS.view(sr, t, ms), h: [] }), unproven: () => false };
   const plain = run(s, '30d', { parts: daily }), ex = run(s, '30d', { pool: { exact: s.exact } });
@@ -177,7 +179,7 @@ test('fix 2: the 30-day window counts the exact swap days: within 2% of the swap
   if (V == null) for (const d of sDays) { const day = d.t - DAY, f = ex.daily.find((x) => x.t === d.t); assert.ok(f.feesPer1k > 0 && near(f.feesPer1k / sDays[0].feesPer1k, perDay(day) / perDay(sDays[0].t - DAY), 0.01)); }
   else for (const d of sDays) assert.ok(near(d.feesPer1k * k, perDay(d.t - DAY), 0.002), `day ${new Date(d.t - DAY).toISOString().slice(0, 10)}`);
   // the 7-day window too (hourly rows: the counters' error sits in the hours the liquidity jumps)
-  const tr7 = truth(s.swaps, firstFeeRow(s.series, '7d').t, NOW);
+  const tr7 = truth(s.swaps, startOf(s.series, '7d'), NOW);
   assert.ok(near(run(s, '7d', { pool: { exact: s.exact } }).lpFeesUsd, tr7, 0.01));
   // planted fault: a window maths that ignores the exact days reads the counters' 30% shortfall again
   assert.ok(run(s, '30d', { pool: { exact: s.exact }, parts: { ...daily, exactDays: () => new Map() } }).lpFeesUsd < 0.8 * tr);

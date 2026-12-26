@@ -3,7 +3,8 @@
 -- or a key. Versioned migrations: each "-- migration: N" block runs once, in order (lib/d1.mjs migrate, recorded in
 -- schema_migrations). Never edit a block that has run: add the next one. Statements end with ";" at a line's end.
 -- Nothing is ever overwritten (lib/d1.mjs): a row changes only from a worse source to a better one, or a null gains a
--- value. Missing is null, never 0. Times: *_at are unix seconds; day_utc is 'YYYY-MM-DD'; hour is the UTC hour's
+-- value. Missing is null, never 0. pool_day.valued also takes 2 since 26 Dec 2026 (no migration: the same column): the day's
+-- settled close, frozen; 1 is a close that could still change when written (lib/d1.mjs valuedFrom). Times: *_at are unix seconds; day_utc is 'YYYY-MM-DD'; hour is the UTC hour's
 -- start in hours since 1970 (seconds / 3600). Tables are WITHOUT ROWID: no second index, one row written a row.
 
 -- migration: 1

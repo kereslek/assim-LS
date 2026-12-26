@@ -9,7 +9,7 @@
 // Run: diag.yml parts=round1, pool=ends. Public log: as aprround.mjs (counts, ratios, nameGuard's names). The ticket is never
 // printed nor to be worked out: a named pool's fee and net APR show as a band; a pool not named shows its cause only.
 import { runChecks, boundCheck, cmp, isNum, quant, nameGuard, remake, spanOf, tvlOf, hours24, CHECKS } from './aprround.mjs';
-import { sigmaHours, sigmaOf, counterSpans, countersOver, PARTS } from '../lib/windows.mjs';
+import { sigmaHours, sigmaOf, counterSpans, countersOver, PARTS, PROOF } from '../lib/windows.mjs';
 import { reportOwn, againstSwaps, reportSwaps } from './aprown.mjs';
 import { suggestRange, lvrApr, rerangesPerYear, swapCostPerRerange } from '../lib/economics.mjs';
 import { valueInRange, ticksForLog } from '../lib/v3math.mjs';
@@ -98,6 +98,7 @@ function outside(v, k, what) {
   }
   return { yes, no };
 }
+const cents = (v, usd) => { const r = lpRate(v.p), l = [v.X.ds?.volumeUsd24h, v.X.hour?.gt24].filter(isNum).map((x) => x * r); return r != null && l.length > 0 && [usd, ...l].every((x) => x < PROOF.minUsd); };
 const x1 = (r) => (isNum(r) ? ` x${r >= 100 || r < 0.01 ? r.toExponential(0) : r.toFixed(r < 10 ? 1 : 0)}` : '');
 export const feesOk = (v, k, what = 'fees') => memo(v, `f${k}${what}`, () => {
   const w = v.w[k], x = w?.[what === 'vol' ? 'volUsd' : 'lpFeesUsd'], cov = covered(w);
@@ -116,6 +117,9 @@ export const feesOk = (v, k, what = 'fees') => memo(v, `f${k}${what}`, () => {
   if (what === 'fees' && ownOff(v, k)) return bad(`our own settled swap days say otherwise${x1(v.R[`days-${k}`].ratio)}`);
   const no = o.no.map(([n, r]) => `${n}${x1(r)}`).join(' and '), gift = isNum(w.oneOff?.usd) && w.lpFeesUsd > 0 && w.oneOff.usd / w.lpFeesUsd >= 0.1;
   if (o.yes.length && (!o.no.length || cov >= ENDS.cover)) return ok('outside');
+  // cents on a dead pool: ours and every outside figure under a dollar of LP fees that day (lib/windows.mjs PROOF minUsd) say the same,
+  // whatever their ratio (26 Dec 2026: two swaps of 9 cents, whose fees are 1 or 2 whole units of an 8-decimal token, read x0.8)
+  if (k === '24h' && o.no.length && cents(v, what === 'vol' ? x * (lpRate(v.p) ?? NaN) : x)) return ok('outside');
   if (o.yes.length) return nil('the outside sources disagree with each other');
   if (o.no.length > 1) return bad(`contradicted by ${no}`);
   if (o.no.length) return gift && cov >= ENDS.cover ? ok('swaps') : cov >= ENDS.cover ? nil(`one outside source differs from swaps read whole`) : bad(`contradicted by ${no}, the days partly from the counters`);

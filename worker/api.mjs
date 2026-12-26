@@ -178,7 +178,7 @@ export async function daysAnswer(db, p) {
   return {
     v: 1, pool: poolOut(r), from, to, cols: DAY_COLS, more,
     rows: rows.slice(0, LIMITS.dayRows).map((x) => [x.day_utc, num(x.fees_usd), str(x.fees_src), int01(x.fees_unconfirmed), num(x.volume_usd), str(x.volume_src),
-      num(x.tvl_usd), str(x.tvl_src), num(x.price), num(x.lp_fee_rate), int01(x.valued)]),
+      num(x.tvl_usd), str(x.tvl_src), num(x.price), num(x.lp_fee_rate), [0, 1, 2].includes(x.valued) ? x.valued : null]),
   };
 }
 
