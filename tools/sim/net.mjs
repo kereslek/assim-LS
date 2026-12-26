@@ -1,0 +1,109 @@
+// The collector's polite client: public nodes only, no key, a few requests in flight per host with a minimum gap, back-off
+// on a refusal, and a stop for the rest of the run when a host keeps refusing. A failed read is null ("not read"), never a
+// default. Every read names the moment it is about, and the exam's moments are refused (period.mjs).
+import { encodeAggregate3, decodeAggregate3, MULTICALL3 } from '../../lib/multicall.mjs';
+import { assertOpen } from './period.mjs';
+
+export const HOSTS = Object.freeze({
+  // archive state and logs of at most 100 blocks, both chains (probed Dec 2026)
+  // (state reads are cheap there, log reads are not: each has its own pace)
+  'eth.drpc.org': { gap: 200, start: 350, max: 3 }, 'base.drpc.org': { gap: 200, start: 350, max: 3 },
+  'eth.drpc.org#logs': { gap: 900, start: 1500, max: 2 }, 'base.drpc.org#logs': { gap: 1200, start: 2500, max: 1, rest: 15000 },
+  'mainnet.base.org': { gap: 220, start: 300, max: 4 }, // archive state, no logs
+  'rpc.mevblocker.io': { gap: 350, start: 600, max: 2 }, // Ethereum archive state, and logs 1,000 blocks a call
+  'coins.llama.fi': { gap: 250, start: 300, max: 2 },
+});
+export const NODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://mainnet.base.org' }); // state
+// archive state: every node that serves it; each request goes to the one that is free first
+export const STATE_NODES = Object.freeze({ ethereum: ['https://eth.drpc.org', 'https://rpc.mevblocker.io'], base: ['https://mainnet.base.org', 'https://base.drpc.org'] });
+export const LOGNODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://base.drpc.org' }); // logs of at most 100 blocks
+export const LOGS = Object.freeze({ ethereum: { url: 'https://rpc.mevblocker.io', step: 1000 }, base: { url: 'https://base.drpc.org', step: 100 } });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const state = new Map();
+export const netStats = { requests: 0, failed: 0, bytes: 0, byHost: {} };
+function hostOf(url, lane) {
+  const host = new URL(url).host, h = lane && HOSTS[host + lane] ? host + lane : host, lim = HOSTS[h];
+  if (!lim) throw new Error('host not on the allowed list: ' + h);
+  if (!state.has(h)) state.set(h, { inFlight: 0, next: 0, gap: lim.start, bad: 0, dead: false, lim });
+  return [h, state.get(h)];
+}
+async function slot(st) {
+  for (;;) {
+    const now = Date.now();
+    if (st.inFlight < st.lim.max && now >= st.next) { st.inFlight++; st.next = now + st.gap; return; }
+    await sleep(Math.max(5, Math.min(200, st.next - now)));
+  }
+}
+
+// One HTTP request with retries. → parsed JSON or null.
+export async function ask(url, init = {}, { timeout = 30000, tries = 5, fetchFn = fetch, lane = null } = {}) {
+  const [h, st] = hostOf(url, lane);
+  const by = (netStats.byHost[h] ||= { requests: 0, failed: 0, busy: 0, bytes: 0 }); // busy: 429s
+  by.gap = Math.round(st.gap);
+  for (let i = 0; i < tries; i++) {
+    if (st.dead) return null;
+    await slot(st);
+    const c = new AbortController(), t = setTimeout(() => c.abort(), timeout);
+    let wait = 1000 * 2 ** i;
+    try {
+      netStats.requests++; by.requests++;
+      const r = await fetchFn(url, { ...init, signal: c.signal });
+      const s = await r.text();
+      netStats.bytes += s.length; by.bytes += s.length;
+      if (r.ok) { st.bad = 0; st.gap = Math.max(st.lim.gap, st.gap * 0.985); return JSON.parse(s); }
+      if (r.status === 401 || r.status === 403) { st.bad += 5; } // refused, not busy: a few of these end the host
+      if (r.status === 429) { // the node's own pace: everyone waits, then goes on a third slower (and speeds up again bit by bit)
+        by.busy++;
+        if (Date.now() > (st.told || 0)) { st.gap = Math.min(5000, st.gap * 1.35); st.told = Date.now() + 3000; }
+        st.next = Math.max(st.next, Date.now() + (st.lim.rest || 3000)); i -= tries > 2 ? 0.8 : 0; continue;
+      }
+      const body = s.slice(0, 200);
+      if (r.status === 408 || /timeout on the free/i.test(body)) { by.failed++; netStats.failed++; if (i >= 1) return { tooBig: true }; continue; }
+    } catch { /* timed out or cut: asked again */ } finally { clearTimeout(t); st.inFlight--; }
+    by.failed++; netStats.failed++; st.bad++;
+    if (st.bad >= 25) { st.dead = true; console.error(`${h}: refused too often, not asked again this run`); return null; }
+    await sleep(wait);
+  }
+  return null;
+}
+
+export const hx = (n) => '0x' + Math.round(n).toString(16);
+const body = (method, params) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+// at: the moment (s) the read is about; refused when it lies in the locked exam.
+export async function rpc(url, method, params, { at, ...o } = {}) {
+  assertOpen(at);
+  const j = await ask(url, body(method, params), { lane: method === 'eth_getLogs' ? '#logs' : null, ...o });
+  if (j?.tooBig) return { tooBig: true };
+  return j && j.result !== undefined && !j.error ? j.result : null;
+}
+
+// Many reads at one block. → [{ ok, data } | null]; a part that no node answered is null in every place.
+const freeAt = (u) => { const [, st] = hostOf(u); return st.dead ? Infinity : Math.max(st.next, Date.now()) + (st.inFlight >= st.lim.max ? 1000 : 0) + st.inFlight * 50 + (Date.now() - (st.told || 0) < 60000 ? 4000 : 0); }; // a node that said "busy" within the last minute is asked only when the others are full
+export async function multicall(chain, calls, block, { at, chunk = 1100, nodes = STATE_NODES[chain] } = {}) {
+  const out = [];
+  async function one(q) {
+    const params = [{ to: MULTICALL3, data: encodeAggregate3(q) }, hx(block)];
+    let big = false;
+    for (let i = 0; i < 2 * nodes.length && !big; i++) {
+      const u = nodes.reduce((m, x) => (freeAt(x) < freeAt(m) ? x : m));
+      const r = await rpc(u, 'eth_call', params, { at, tries: 2 });
+      const d = typeof r === 'string' ? decodeAggregate3(r) : null;
+      if (d && d.length === q.length) return d;
+      big = !!r?.tooBig;
+    }
+    if (q.length <= 25) return new Array(q.length).fill(null);
+    const m = Math.ceil(q.length / 2);
+    return [...(await one(q.slice(0, m))), ...(await one(q.slice(m)))];
+  }
+  const parts = [];
+  for (let i = 0; i < calls.length; i += chunk) parts.push(calls.slice(i, i + chunk));
+  for (const p of await Promise.all(parts.map(one))) out.push(...p);
+  return out;
+}
+
+export async function mapLimit(items, n, fn) {
+  const res = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; res[k] = await fn(items[k], k); } }));
+  return res;
+}

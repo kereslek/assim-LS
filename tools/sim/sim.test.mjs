@@ -1,0 +1,182 @@
+// The simulator's own tests: the rules it must keep, and for each one a planted fault that must be caught.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { View, LookAhead } from './view.mjs';
+import { assertOpen, ExamLocked, EXAM_FROM, PILOT, HOUR } from './period.mjs';
+import { rpc, NODE } from './net.mjs';
+import { growth, build, wMedian } from './dataset.mjs';
+import { bridgeShare, lineShare, accrue, cdf, inZones } from './fees.mjs';
+import { zones, rungs } from './ladder.mjs';
+import { simulate, Wallet, quotePool, bestRoute, indexPairs } from './engine.mjs';
+import { Policy, rnd } from './policies.mjs';
+import { hold, halfHalf, randomPicks } from './baselines.mjs';
+import { auditWallet, auditGaps, auditUniverse } from './audit.mjs';
+import { followed } from './samples.mjs';
+import { makeGrid, FACTORS, imbalance, PILOT10, toPolicy } from './grid.mjs';
+import { draws, range, realityCheck, daily, maxDrawdown, mean } from './stats.mjs';
+import { inside } from './validate.mjs';
+import { fakeRaw, fakeData, COIN } from './fake.mjs';
+import { USDC, WETH } from './coins.mjs';
+
+const T = 24 * 20, H0 = 24 * 8, H1 = T - 1;
+const { raw: RAW, D } = fakeData({ T });
+const pol = (o = {}) => new Policy({ classes: ['major', 'est'], minTvl: 1, rank: 'fees', minScore: -Infinity, payback: null, ...o });
+const run = (d, o = {}, p = {}) => simulate(d, { id: 't', start: 10_000, home: 'usdc', policy: pol(p), h0: H0, h1: H1, ...o });
+
+test('the exam period is locked for every reader', async () => {
+  assert.doesNotThrow(() => assertOpen(PILOT.to));
+  assert.throws(() => assertOpen(EXAM_FROM + HOUR), ExamLocked);
+  await assert.rejects(rpc(NODE.base, 'eth_call', [], { at: EXAM_FROM + 1 }), ExamLocked);
+  await assert.rejects(rpc(NODE.base, 'eth_call', []), /no time/); // a read that does not say when it is about
+  assert.throws(() => fakeData({ T: 48, t0: EXAM_FROM - 24 * HOUR }), ExamLocked);
+});
+
+test('a decision cannot read its own hour or a later one', () => {
+  const v = new View(D, 50);
+  assert.equal(v.pool('sp', 0, 49), D.sp[49]);
+  for (const h of [50, 51, T - 1]) { assert.throws(() => v.pool('sp', 0, h), LookAhead); assert.throws(() => v.usd(0, h), LookAhead); assert.throws(() => v.poolAge(0, h), LookAhead); }
+  assert.throws(() => v.setClock(49)); assert.equal(Object.keys(v).some((k) => ArrayBuffer.isView(v[k])), false);
+  // planted: a policy that peeks one hour ahead stops the run
+  assert.throws(() => simulate(D, { id: 'peek', start: 1000, policy: { decide: (view, me, h) => { view.pool('sp', 0, h); return []; } }, h0: H0, h1: H1 }), LookAhead);
+});
+
+test('what happens later does not change what was decided earlier', () => {
+  const cut = H0 + 100, raw2 = fakeRaw({ T }); // the same past, another future
+  for (let h = cut; h < T; h++) for (const id of Object.keys(raw2.states[h])) { const r = [...raw2.states[h][id]]; r[1] += 500; r[0] = BigInt(Math.floor(Number(BigInt('0x' + r[0])) * 1.0253)).toString(16); raw2.states[h][id] = r; }
+  const a = run(D), b = run(build(raw2)), upTo = (w) => w.series.filter(([h]) => h < cut).map(([, v]) => v);
+  assert.deepEqual(upTo(a), upTo(b)); assert.ok(a.series.at(-1)[1] !== b.series.at(-1)[1]);
+});
+
+test('fee counters: wrap at 2^256, and an unread hour is unread, its fees kept for the next read', () => {
+  assert.equal(growth('f'.repeat(64), '1' + '0'.repeat(32)), 1 + 2 ** -128);
+  const w = fakeData({ T, wrap: true }).D; for (let h = 1; h < T; h++) assert.ok(Math.abs(w.g1[h] / D.g1[h] - 1) < 1e-9);
+  const gap = [H0 + 40, H0 + 41, H0 + 42], g = fakeData({ T, missing: gap });
+  assert.deepEqual(auditGaps(g.D, g.raw), []);
+  assert.ok(Number.isNaN(g.D.sp[H0 + 41]) && Number.isNaN(g.D.g0[H0 + 41]));
+  assert.ok(Math.abs(g.D.g0[H0 + 43] - [40, 41, 42, 43].reduce((s, x) => s + D.g0[H0 + x], 0)) < 1e-9 * D.g0[H0 + 43]);
+  const a = run(D, {}, { full: true, trigger: 'none', better: null, exitDecay: null }), b = run(g.D, {}, { full: true, trigger: 'none', better: null, exitDecay: null });
+  assert.ok(Math.abs(a.led.fees / b.led.fees - 1) < 0.01, 'the same fees with and without the gap');
+  // planted: a missing hour taken as zero
+  g.D.g0[H0 + 43] = D.g0[H0 + 43]; assert.ok(auditGaps(g.D, g.raw).some((x) => /add up/.test(x)));
+  g.D.sp[H0 + 41] = 0; assert.ok(auditGaps(g.D, g.raw).some((x) => /not read but has a value/.test(x)));
+});
+
+test('share of the hour in range: the bridge agrees with simulated paths', () => {
+  assert.equal(lineShare(0, 10, -5, 5), 0.5); assert.equal(lineShare(7, 7, 0, 5), 0); assert.equal(bridgeShare(0, 0, -1000, 1000, 10), 1); assert.equal(bridgeShare(0, 5, 500, 900, 10), 0);
+  assert.ok(Math.abs(cdf(1.96) - 0.975) < 1e-4);
+  const n = 60, reps = 1500;
+  for (const [a, b, lo, hi, s] of [[0, 0, -10, 10, 20], [0, 30, -50, 20, 25], [40, 45, -30, 35, 30]]) {
+    let hit = 0;
+    for (let r = 0; r < reps; r++) { const x = [0]; for (let i = 1; i <= n; i++) x.push(x[i - 1] + (s / Math.sqrt(n)) * Math.sqrt(-2 * Math.log(1 - rnd(r, i, 1))) * Math.cos(2 * Math.PI * rnd(r, i, 2))); for (let i = 0; i < n; i++) { const y = a + x[i] + ((i + 0.5) / n) * (b - a - x[n]); if (y >= lo && y < hi) hit++; } }
+    assert.ok(Math.abs(hit / reps / n - bridgeShare(a, b, lo, hi, s)) < 0.025, `${a} ${b}`);
+  }
+});
+
+test('fees: none out of range, diluted by the own liquidity', () => {
+  const h = H0 + 5, t = D.tick[h];
+  assert.deepEqual(accrue(D, 0, h, { lo: t + 5000, hi: t + 6000, L: 1e15 }), [0, 0]);
+  const small = accrue(D, 0, h, { lo: t - 9000, hi: t + 9000, L: 1 }), big = accrue(D, 0, h, { lo: t - 9000, hi: t + 9000, L: 1e18 }); // as much as the pool has
+  assert.ok(Math.abs(big[0] / (small[0] * 1e18) - 0.5) < 1e-9);
+  const w = run(D); assert.ok(w.led.fees > 0 && w.closed.length > 0); assert.deepEqual(auditWallet(D, w), []);
+  // planted: fees counted out of range; dilution forgotten
+  const out = run(D, { faults: { feesOutOfRange: true } }, { k: 0.2, trigger: 'none', better: null, exitDecay: null }); assert.ok(auditWallet(D, out).some((x) => /never near|more than the pool/.test(x)));
+  const nod = run(D, { start: 3_000_000, faults: { noDilution: true } }, { maxShare: 1, trigger: 'none', better: null, k: 3 }); assert.ok(auditWallet(D, nod).some((x) => /more than the pool/.test(x)));
+  assert.deepEqual(auditWallet(D, run(D, { start: 3_000_000 }, { maxShare: 1, trigger: 'none', better: null, k: 3 })), []);
+});
+
+test('costs: every transaction pays gas, an unread gas price is no free ride', () => {
+  const w = run(D); assert.ok(w.led.gas > 0 && w.led.swap > 0);
+  assert.ok(auditWallet(D, run(D, { faults: { freeGas: true } })).some((x) => /gas/.test(x))); // planted
+  const d2 = fakeData({ T }).D; d2.gasWei.fill(NaN); const x = run(d2); assert.equal(x.pos.length + x.closed.length, 0); assert.ok(x.notes.some((n) => /gas not read/.test(n.note)));
+});
+
+test('swaps: fee and impact come from the pool; a bigger swap pays a worse price; no liquidity, no sale', () => {
+  indexPairs(D); const h = 100, p = D.pools[0], s2 = D.sp[h] ** 2, out = (x) => quotePool(D, p, h, 0, x) / (x * s2);
+  assert.ok(Math.abs(out(1) - 0.9995) < 1e-9); assert.ok(out(1e12) < out(1e10) && out(1e10) < out(1e6));
+  const r = bestRoute(D, h, D.usdc, D.pools[2].c0, 1000); assert.equal(r.hops, 2); assert.equal(r.path[0], 0); // through ETH, by the cheaper pool
+  // planted: a deserted pool that shows ETH 10% under the market is no route, and an engine that uses it is caught
+  const f = fakeRaw({ T }), bait = { ...f.follow[1], id: '0x' + 'd4'.repeat(20), fee: 10000, spacing: 200 }; f.follow.push(bait);
+  for (let x = 0; x < T; x++) { const q = [...f.states[x][f.follow[1].id]]; q[0] = BigInt(Math.floor(Number(BigInt('0x' + q[0])) * Math.sqrt(1.1))).toString(16); q[2] = (10n ** 16n).toString(16); f.states[x][bait.id] = q; }
+  const b = indexPairs(build(f)), good = bestRoute(b, h, b.usdc, b.eth, 100), lured = bestRoute(b, h, b.usdc, b.eth, 100, { anyPrice: true }); assert.equal(good.path[0], 0); assert.equal(lured.path[0], 3); assert.ok(lured.out > 1.05 * good.out);
+  assert.deepEqual(auditWallet(b, run(b)), []); assert.ok(auditWallet(b, run(b, { faults: { anyPrice: true } })).some((x) => /above the market/.test(x)));
+  const dead = fakeData({ T, dieAt: H0 + 60 }).D; indexPairs(dead); assert.equal(bestRoute(dead, H0 + 61, dead.pools[2].c0, dead.usdc, 1000).out, 0);
+});
+
+test('the books add up every hour; planted errors stop the run', () => {
+  const w = run(D, {}, { n: 3, compound: false }), b = w.series.at(-1); assert.ok(Math.abs(b[1] - (10_000 + b[2] + b[3] + b[4] - b[5] - b[6])) < 0.01); assert.ok(w.led.div < 0);
+  assert.throws(() => run(D, { faults: { feesTwice: true } }), /books off/); // planted: fees paid out twice at a re-range
+  const x = new Wallet(D, { start: 1000, home: 'usdc', h0: H0 }); x.check(H0); x.led.fees += 1; assert.throws(() => x.check(H0), /books off/); // planted: a dollar from nowhere
+  x.led.fees -= 1; x.bal.set(D.usdc, 999); assert.throws(() => x.check(H0), /books off/);
+});
+
+test('a pool that dies stays in the data and its owner takes the loss', () => {
+  const dieAt = H0 + 60, { raw, D: d } = fakeData({ T, dieAt }), only = { classes: ['est'], full: true, trigger: 'none', better: null, exitDecay: null, exitDrain: null, exitDev: null };
+  const w = simulate(d, { id: 'x', start: 10_000, policy: pol(only), h0: H0, h1: H1 }); assert.equal(w.pos.length + w.closed.length > 0, true); assert.ok(w.series.at(-1)[1] < 5000, 'lost with the coin');
+  // the universe: rebuilt from samples, the dead pool must be in it
+  const samples = raw.hours.filter((_, h) => h % 4 === 0).map((t, i) => ({ t, block: i, pools: Object.fromEntries(raw.follow.filter((p) => p.met.length && (p.t0 !== COIN || t < raw.hours[0] + dieAt * 3600)).map((p) => [p.id, { v: 3, n: 5, in0: 0, in1: 5e18, sp: p.t0 === COIN ? 0.044 : 2e4, L: 1 }])) }));
+  const meta = { pools: Object.fromEntries(raw.follow.map(({ met, ...p }) => [p.id, p])), tokens: raw.tokens };
+  const f = followed('ethereum', samples, meta, {}); assert.equal(f.pools.length, 3); assert.ok(f.pools.find((p) => p.t0 === COIN).met.at(-1) < raw.hours[0] + (dieAt + 24 * 7) * 3600);
+  assert.deepEqual(auditUniverse(d, 'ethereum', samples, meta), []);
+  const alive = build({ ...raw, follow: raw.follow.filter((p) => p.t0 !== COIN) }); assert.equal(auditUniverse(alive, 'ethereum', samples, meta).length, 1); // planted: dropped because it is gone today
+});
+
+test('market price: the pools agree, an off-market pool does not set it, a later price is never used', () => {
+  assert.equal(wMedian([[1, 1], [2, 10], [50, 3]]), 2);
+  const c = D.pools[2].c0; assert.equal(D.src[c * T + 50], 1);
+  const raw = fakeRaw({ T }); for (const p of raw.llama[COIN]) p[1] *= 0.5; // the only pool says twice the market
+  const d = build(raw); assert.equal(d.src[c * T + 50], 3); assert.ok(Math.abs(d.usd[c * T + 50] / D.usd[c * T + 50] - 0.5) < 0.01);
+  const late = fakeRaw({ T }); late.llama[COIN] = late.llama[COIN].map(([t, x]) => [t + 1800, x]); const l = build(late); assert.ok(Math.abs(l.alt[c * T + 50] / (late.llama[COIN][49][1]) - 1) < 1e-12);
+  assert.equal(new Policy({ classes: ['est'], minTvl: 1 }).ranked(new View(d, H0), 1000, new Set()).length, 0); // and such a pool is not bought
+});
+
+test('holding: the baselines are what the coins did', () => {
+  const e = hold(D, { start: 1000, coin: 'eth', h0: H0, h1: H1 }), g = D.usd[D.eth * T + H1] / D.usd[D.eth * T + H0]; assert.ok(Math.abs(e.series.at(-1)[1] - 1000 * g) < 1e-6);
+  assert.equal(hold(D, { start: 1000, coin: 'usdc', h0: H0, h1: H1 }).series.at(-1)[1], 1000);
+  const h = halfHalf(D, { start: 1000, h0: H0, h1: H1 }).series.at(-1)[1]; assert.ok(Math.abs(h - (500 + 500 * g)) < 3);
+});
+
+test('the same run twice is the same to the cent; random picks differ by seed', () => {
+  assert.deepEqual(run(D).series, run(D).series);
+  const o = { start: 5000, h0: H0, h1: H1 }; assert.ok(new Set([1, 2, 3, 4, 5, 6].map((k) => randomPicks(D, o, ['major', 'est'], k).series.at(-1)[1])).size > 1);
+});
+
+test('fee growth inside a range from the ticks', () => {
+  const M = 1n << 256n; assert.deepEqual(inside(5, [100n, 50n], 0, 10, [30n, 10n], [20n, 5n]), [50n, 35n]);
+  assert.deepEqual(inside(5, [1n, 1n], 0, 10, [M - 9n, 0n], [0n, 0n]), [10n, 1n]); // wraps
+});
+
+test('zones: fees of a spike far from the price are not given to a range near it', () => {
+  // a small pool walked swap by swap with the contract's own rule: a tick's outside counter flips when it is crossed
+  const ts = [-3000, -400, -100, 120, 500, 2500], M = (1n << 256n) - 1n, U = 1n << 128n; let tick = 0, g = 5n * U; const out = new Map(ts.map((t) => [t, t <= tick ? 1n * U : 0n]));
+  const real = new Map(), move = (to) => { const up = to > tick; while (tick !== to) { if (!up && out.has(tick)) out.set(tick, (g - out.get(tick)) & M); if (up) tick++; else tick--; g += U; const at = up ? tick - 1 : tick; real.set(at, (real.get(at) || 0) + 1); if (up && out.has(tick)) out.set(tick, (g - out.get(tick)) & M); } };
+  const snap = () => [ts.map((t) => [out.get(t).toString(16), '0']), ['0', tick, '0', g.toString(16), '0']];
+  move(30); move(-20); const [a, r0] = snap(); real.clear();
+  move(60); move(-150); move(2900); move(10); const [b, r1] = snap(); // a wild hour: far up and back
+  const z = zones(ts, a, b, r0, r1), sum = (lo, hi) => [...real].filter(([t]) => t >= lo && t < hi).reduce((s, x) => s + x[1], 0), edge = [-1e9, ...ts, 1e9];
+  assert.deepEqual(z.z, ts); z.g0.forEach((x, i) => assert.ok(Math.abs(x - sum(edge[i], edge[i + 1])) < 1e-9, `zone ${i}`));
+  const E = { zn: [z.z.length], zt: Int32Array.from([...z.z, 0, 0]), zg0: Float64Array.from([...z.g0, 0, 0]), zg1: new Float64Array(9) };
+  assert.equal(inZones(E, 0, -20, 10, -100, 500, 40)[0], sum(-100, 500)); // edges on rungs: exact
+  const all = sum(-1e9, 1e9), near = inZones(E, 0, -20, 10, -200, 200, 40)[0]; assert.ok(all / sum(-200, 200) > 5, 'the counter alone would give over five times too much'); assert.ok(near / sum(-200, 200) > 0.6 && near / sum(-200, 200) < 1.6, String(near / sum(-200, 200)));
+  // a rung cleared or set anew within the hour is dropped, its zones joined, nothing invented
+  const y = zones(ts, a, b.map((x, i) => (i === 3 ? null : x)), r0, r1); assert.equal(y.z.length, 5); assert.ok(Math.abs(y.g0.reduce((s, x) => s + x, 0) - all) < 1e-9);
+  const n = zones(ts, a, b.map((x, i) => (i === 2 ? [((g + 9n * U) & M).toString(16), '0'] : x)), r0, r1); assert.ok(n.g0.every((x) => x >= 0 && x <= all));
+  assert.deepEqual(rungs([-500, -90, -10, 5, 40, 700], 0, 0.01, [0.1, 1]), [-90, -10, 5, 40]);
+});
+
+test('the grid: 100 wallets, every value about equally often, pairs evenly mixed', () => {
+  const g = makeGrid(); assert.equal(g.length, 100); assert.deepEqual(g, makeGrid());
+  for (const [k, f] of Object.entries(FACTORS)) {
+    const rows = g.filter((x) => x.group === k); assert.equal(rows.length, f.count);
+    for (const [n, lv] of Object.entries(f.levels)) for (const v of lv) { const c = rows.filter((r) => JSON.stringify(r[n]) === JSON.stringify(v)).length; assert.ok(Math.abs(c - f.count / lv.length) < 1, `${k} ${n}`); }
+    const names = Object.keys(f.levels), lines = rows.map((r, i) => Object.fromEntries(names.map((n) => [n, f.levels[n][Math.floor((i * f.levels[n].length) / f.count)]]))); assert.ok(imbalance(rows, names) < 0.2 * imbalance(lines, names));
+  }
+  assert.equal(PILOT10.length, 10); for (const p of PILOT10) assert.ok(new Policy(toPolicy(p)));
+});
+
+test('luck: chance alone rarely passes, a real edge does', () => {
+  const D30 = draws(30, { reps: 300 }), noise = (k, m = 0) => Array.from({ length: 30 }, (_, i) => m + 0.01 * (rnd('n', k, i) + rnd('m', k, i) - 1));
+  const p = Array.from({ length: 12 }, (_, s) => realityCheck(Array.from({ length: 20 }, (_, k) => noise(s * 100 + k)), D30).p); assert.ok(mean(p) > 0.2, String(mean(p)));
+  assert.ok(realityCheck([...Array.from({ length: 19 }, (_, k) => noise(k)), noise(99, 0.01)], D30).p < 0.05);
+  const r = range([1, 1, 1, 1, 1, 1, 1, 1, 1, 1], draws(10, { reps: 50 })); assert.equal(r.lo, 10); assert.equal(r.pUp, 1);
+  assert.deepEqual(daily(Array.from({ length: 49 }, (_, i) => [i, i])), [24, 24]); assert.equal(maxDrawdown([[0, 100], [1, 50], [2, 120], [3, 90]]), 0.5);
+});

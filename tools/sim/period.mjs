@@ -1,0 +1,21 @@
+// The simulator's calendar: the training period, the pilot month and the locked final exam.
+// The exam is locked in code: every reader (net.mjs) and every loader (dataset.mjs) calls assertOpen, which throws for any
+// moment in the exam unless the run was started with the exam opened on purpose (SIM_EXAM=open), once, at the very end.
+export const HOUR = 3600, DAY = 86400; // seconds
+const utc = (y, m, d) => Date.UTC(y, m - 1, d) / 1000;
+
+export const TRAIN_FROM = utc(2025, 12, 26); // 12 months before the owner's request
+export const EXAM_FROM = utc(2026, 9, 26);   // the last 3 months: locked
+export const EXAM_TO = utc(2026, 12, 26);
+export const PILOT = Object.freeze({ from: utc(2026, 8, 27), to: EXAM_FROM }); // the last 30 complete days before the exam
+export const WARMUP_DAYS = 30; // history a decision may look back on, collected before the first simulated hour
+
+export const examOpen = (env = process.env) => env.SIM_EXAM === 'open';
+export class ExamLocked extends Error { constructor(t) { super(`exam period is locked: ${new Date(t * 1000).toISOString()} is on or after ${new Date(EXAM_FROM * 1000).toISOString()}`); this.name = 'ExamLocked'; } }
+// t in seconds. The exam's first instant (the end of the last training hour) is allowed: it closes the last hour.
+export function assertOpen(t, env = process.env) {
+  if (!(typeof t === 'number' && Number.isFinite(t))) throw new Error('no time given');
+  if (t > EXAM_FROM && !examOpen(env)) throw new ExamLocked(t);
+  return t;
+}
+export const isoH = (t) => new Date(t * 1000).toISOString().slice(0, 13); // 2026-08-27T05
