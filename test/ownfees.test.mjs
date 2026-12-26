@@ -154,3 +154,32 @@ test('missing is never zero: fees held back, no volatility, a token without a pr
   assert.ok(readKnown(sp, [{ a: NOW - 60 * DAY, b: NOW - 59 * DAY, usd: 5, z: 0 }])[0].y === null, 'a day the counters do not cover sizes nothing');
   assert.ok(OWN.gap === 2);
 });
+
+// ---- the diagnosis that sets the figure beside the pools' real swaps (scripts/aprown.mjs) ------------------------------------
+const word = (x) => BigInt.asUintN(256, BigInt(x)).toString(16).padStart(64, '0');
+test('a moment the pool stood almost empty: dust carried the price far, the counters grew, no position could have earned it (planted fault: counted)', () => {
+  // four times in the week the LP takes its liquidity out for ten minutes and trades of cents carry the price 9% either way
+  const on = [1.2, 3.3, 5.2, 6.1], at = (t, min) => on.some((d) => t > NOW - d * DAY && t < NOW - d * DAY + min * 60e3);
+  const s = makePool({ L: (t) => (at(t, 20) ? 0.05 : 20000), path: (t, u = 0.5) => (at(t, 14) ? 0.09 * (Math.floor(t / 240e3) % 2 ? 1 : -1) : at(t, 20) ? 0 : 0.0002 * (2 * u - 1)), everyMin: 2 });
+  const x = against(s, '7d'), f = against(s, '7d', { parts: { count: () => 1 } });
+  assert.ok(f.own > 1.5, `the fault ${f.own.toFixed(2)}`); assert.ok(near(x.own, 1, 0.2), `${x.own.toFixed(3)}`);
+  // a pool whose rows always meet a deeper tick than its swaps is no such moment: every day alike, nothing cut
+  const even = makePool(), e29 = { series: { h: even.series.h.map((r) => ({ ...r, L: r.L * 29n })), d: even.series.d.map((r) => ({ ...r, L: r.L * 29n })) }, cur: { ...even.cur, L: even.cur.L * 29n } };
+  assert.ok(near(run(even, '7d', e29).feeApr, run(even, '7d').feeApr, 0.02));
+});
+
+test('against the pool\'s own swaps, read from the chain and replayed: the check agrees with the figure, and catches a share 8× too high', async () => {
+  const { againstSwaps, ownRate, meanSize } = await import('../scripts/aprown.mjs'), { SWAP_TOPICS } = await import('../lib/swaps.mjs'), { CHAINS } = await import('../lib/chains.mjs');
+  const s = makePool(tight), m = run(s, '7d'), id = `0x${'ab'.repeat(20)}`, px = s.usdHist[0].at(-1).px;
+  // the swaps as the chain's logs: v3 shows what the pool took (+) and gave (−); the rows' blocks are the clock
+  const logs = s.swaps.map((x) => { const P = (Number(x.sqrtPriceX96) / 2 ** 96) ** 2, give = -BigInt(Math.round(Number(x.amountIn) * (x.in ? 1 / P : P))); return { address: id, topics: [SWAP_TOPICS.v3, word(1), word(2)], data: `0x${[x.in ? give : x.amountIn, x.in ? x.amountIn : give, x.sqrtPriceX96, x.liquidity, x.tick].map(word).join('')}`, blockNumber: `0x${x.block.toString(16)}`, logIndex: '0x1', transactionHash: `0x${word(x.block)}` }; });
+  let asked = 0; const make = () => { const call = async (method, [q]) => { asked++; return logs.filter((l) => Number(l.blockNumber) >= Number(q.fromBlock) && Number(l.blockNumber) <= Number(q.toBlock)); }; return { call, callWho: async (...a) => ({ url: 'x', result: await call(...a) }) }; };
+  const p = { id, chain: 'ethereum', dex: 'uniswap', v: 3, t0: { sym: 'AAA', dec: D, usd: px }, t1: { sym: 'USDC', dec: D, usd: 1 }, feeTier: FEE / 1e6, lpKeeps: 1, lpFeePct: 0.3, w: { '24h': { swaps: 288, days: 1, lpFeesUsd: run(s, '24h').lpFeesUsd, feeSrc: { s: 1 } } } };
+  const v = { p, w: { '24h': p.w['24h'], '7d': m, '30d': run(s, '30d') }, usdHist: s.usdHist, r: { series: s.series, cur: s.cur, now: NOW, newDays: s.exact, one: s.oneOff } }, L = { windows: W, chains: CHAINS }, live = { t: NOW, ticket: T };
+  const [x] = await againstSwaps([v], { live }, L, { name: () => 'AAA/USDC', say: () => {}, make });
+  assert.ok(asked > 0 && x && near(x.own, 1, 0.05) && near(x.raw, 1, 0.05) && x.map > 5, JSON.stringify({ own: x?.own, map: x?.map }));
+  assert.ok(near(ownRate(v, W, { range: m.range, ticket: T, t0: NOW - 7 * DAY, t1: NOW }).rate * 365, m.feeApr, 0.02), 'the check makes the figure the window shows');
+  assert.ok(ownRate(v, W, { range: m.range, ticket: T, t0: NOW - 7 * DAY, t1: NOW, how: { ...OWN_PARTS, cost: (h, q, usd) => OWN_PARTS.cost(h, q, usd) / 8 } }).rate * 365 > 7 * m.feeApr);
+  assert.deepEqual(await againstSwaps([v], { live }, L, { name: () => 'a pool', say: () => {}, make }), [], 'a pool that may not be named is not read');
+  assert.ok(near(meanSize({ px: [1, 1, 1], lvr: [0, -100, -200], costs: [0, 0, 0] }, 1, 1000), 0.9, 1e-9));
+});

@@ -507,7 +507,7 @@ export async function main({ env = process.env, now = Date.now(), getJson = null
   if (!ends) say(`GeckoTerminal hourly candles: ${ask.length} pools wanted (${good.length} a control group that agrees), ${asked} asked, ${ans} answered whole`);
   if (ends) {
     const { runEnds } = await import('./aprends.mjs'), M = { exactfees: await import('../lib/exactfees.mjs'), windows: await import('../lib/windows.mjs'), sanity: await import('../lib/sanity.mjs'), chains: CHAINS };
-    let r = null; try { r = await runEnds(D, M, { say, pools, ctx: (p) => ctx.get(p.id), getJson, pause, gecko: (p) => CHAINS[p.chain]?.gecko, gtMs: gtMs && Math.max(gtMs, 6500) }); } catch (e) { say(`ends: ${cat(e)}`); if (data) throw e; }
+    let r = null; try { r = await runEnds(D, M, { say, pools, ctx: (p) => ctx.get(p.id), getJson, pause, gecko: (p) => CHAINS[p.chain]?.gecko, swaps: data ? null : {}, gtMs: gtMs && Math.max(gtMs, 6500) }); } catch (e) { say(`ends: ${cat(e)}`); if (data) throw e; }
     say(`${Math.round((Date.now() - t0) / 1000)} s`); return { code: r ? 0 : 1, lines, ...r };
   }
   const rows = pools.map((p) => { const X = ctx.get(p.id), R = runChecks(p, X); return { p, R, C: causesOf(p, X, R) }; });

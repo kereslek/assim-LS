@@ -10,7 +10,7 @@
 // printed nor to be worked out: a named pool's fee and net APR show as a band; a pool not named shows its cause only.
 import { runChecks, boundCheck, cmp, isNum, quant, nameGuard, remake, spanOf, tvlOf, hours24, CHECKS } from './aprround.mjs';
 import { sigmaHours, sigmaOf, counterSpans, countersOver, PARTS } from '../lib/windows.mjs';
-import { reportOwn } from './aprown.mjs';
+import { reportOwn, againstSwaps, reportSwaps } from './aprown.mjs';
 import { suggestRange, lvrApr, rerangesPerYear, swapCostPerRerange } from '../lib/economics.mjs';
 import { valueInRange, ticksForLog } from '../lib/v3math.mjs';
 
@@ -343,7 +343,7 @@ export function reportEnds(views, { say, name, each = 5 } = {}) {
 // own hours are asked of GeckoTerminal, those at most ends first, within hourMs. On 25 Dec 2026 it refused two in three calls from
 // GitHub's runners (3 answers in 285 s): two refusals end it. Run soon after a scan (under 2.5 hours), DexScreener's own 24 hours
 // settle them instead, at no cost.
-export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gtMs = 6500, gtMax = 60, hourMs = 90e3, clock = Date.now }) {
+export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gtMs = 6500, gtMax = 60, hourMs = 90e3, clock = Date.now, swaps = null }) {
   const { out } = remake(D, L), lo = (a) => String(a || '').toLowerCase();
   const weth = (c) => lo(L.chains[c]?.c?.quotes?.find((q) => q.symbol === 'WETH')?.address), key = (p) => `${p.chain}|${[p.t0, p.t1].map((t) => (/^0x0{40}$/.test(lo(t?.addr)) ? weth(p.chain) : lo(t?.addr))).sort().join('-')}`;
   const build = (kind = 'now') => {
@@ -370,6 +370,7 @@ export async function runEnds(D, L, { say, pools, ctx, getJson, pause, gecko, gt
   for (const k of WK) say(`${k}: new / published LP fees a day: ${q5(views.map((v, i) => { const x = perDay(v.w[k], 'lpFeesUsd'), y = perDay(pub[i].w[k], 'lpFeesUsd'); return x > 0 && y > 0 ? x / y : null; }))}`);
   const J = judgeAll(views);
   reportOwn({ views, before, JB: judgeAll(before), JA: J, pools, D, L: { ...L, ends: { band, sigmaRefs, costs } }, say, name });
+  if (swaps) { let l = null; try { l = await againstSwaps(views, D, L, { name, say, ...swaps }); } catch (e) { say(`the pools' own swaps: ${String(e?.message || e).replace(/0x\w+|https?:\S+/g, '').match(/[A-Za-z ]+/)?.[0].trim().slice(0, 40) ?? 'error'}`); } if (l) reportSwaps(l, { say, name, band }); }
   return { views, before, J: reportEnds(views, { say, name }) };
 }
 export { CHECKS };

@@ -5,6 +5,9 @@
 import { isNum, quant } from './aprround.mjs';
 import { ownSpans, ownOver, readKnown, OWN_PARTS } from '../lib/ownfees.mjs';
 import { ticksForLog } from '../lib/v3math.mjs';
+import { prepare, simulate } from '../lib/backtest.mjs';
+import { chainIo, eventsByPool } from '../lib/exactfees.mjs';
+import { makeBudget } from '../lib/budget.mjs';
 
 const DAY = 86400e3, WK = ['24h', '7d', '30d'], LN = Math.log(1.0001), lower = (a) => String(a || '').toLowerCase();
 const r2 = (x) => (!isNum(x) ? '-' : Math.abs(x) >= 100 || (x !== 0 && Math.abs(x) < 0.01) ? x.toExponential(1) : x.toFixed(2));
@@ -30,18 +33,63 @@ export function gapOf(v, k, W) {
 const why = (g) => (!g ? 'cause not split' : [[g.then, g.A > 1 ? 'the swaps met more liquidity then than is at the price now' : 'the swaps met less liquidity then than is at the price now'], [1 - g.then, g.B > 1 ? 'LPs tighter around the price than the range' : 'thinner at the price than over the range']]
   .filter(([s]) => s >= 0.15).sort((a, b) => b[0] - a[0]).map(([s, t]) => `${t} ${Math.round(10 * s) * 10}%`).join(', '));
 
+// The position's own fees over [t0, t1] at a range, as the windows make them: the pool's known days (the swap-read ones and the last 24
+// hours' swap sum) and its counters. how: OWN_PARTS, or a variant to set beside it → USD a day per USD of the ticket, or null
+const half = (r) => Math.max(1, Math.round(ticksForLog(r))) * LN;
+export function ownRate(v, W, { range, ticket, t0, t1, how = OWN_PARTS }) {
+  const f = usdOf(v.p, v.usdHist, W), T = v.r.now, w1 = v.p.w?.['24h'], last = Math.max(T - DAY, ...[...v.r.newDays.keys()].map((d) => d + DAY));
+  const spans = ownSpans(rows(v.r), { half: half(range), usdAt: f, deltaFg: W.deltaFg, intervalL: W.PARTS.intervalL, parts: how });
+  const known = [...v.r.newDays].map(([d, a]) => { const usd = f(a[0], a[1], d + DAY), o = v.r.one.get(d); return { a: d, b: d + DAY, usd, z: o && usd > 0 ? Math.min(1, f(o[0], o[1], d + DAY) / usd) : 0 }; }).filter((x) => x.usd != null);
+  if (w1?.feeSrc?.s >= 0.5 && isNum(w1.lpFeesUsd) && w1.days > 0 && last < T) known.push({ a: last, b: T, usd: (w1.lpFeesUsd / w1.days) * ((T - last) / DAY), z: 0 });
+  const o = ownOver(spans, readKnown(spans, known, how), ticket, t0, t1, how);
+  return o && o.ms >= 0.97 * (t1 - t0) ? { rate: (o.usd * DAY) / o.ms / ticket, inShare: o.inShare } : null;
+}
+// What a replayed position was worth on average ÷ what it started with: its fees are set against its start, while the fee APR keeps
+// the position at the ticket's size. Half of it moves with the token's price; the losses and swap costs it booked come off.
+export function meanSize({ px, lvr, costs }, ref, ticket) {
+  const n = px?.length; if (!(n > 1) || !(ticket > 0)) return null;
+  return px.reduce((a, x, i) => a + Math.max(0.05, Math.sqrt(ref === 0 ? px[0] / x : x / px[0]) + ((lvr[i] ?? 0) + (costs?.[i] ?? 0)) / ticket), 0) / n;
+}
+const STABLE = /^(USDC|USDT|DAI|USDBC|EURC|USDS|FRAX|USDE|WETH|ETH)$/i, refOf = (p) => (STABLE.test(p.t1.sym) && !(/ETH$/i.test(p.t1.sym) && /^(USD|DAI|FRAX)/i.test(p.t0.sym)) ? 1 : STABLE.test(p.t0.sym) ? 0 : 1);
+
+// The pool's real swaps of the last `days` days, read here from the chain (public nodes), replayed one by one with a position of the
+// ticket over the 7-day window's range: only pools that may be named, those whose two figures part the most and a control group.
+export async function againstSwaps(views, D, L, { name, say, days = 7, most = 12, control = 6, maxDay = 4000, ms = 150e3, make }) {
+  const W = L.windows, T = D.live.t, out = [], gap = (v, k) => { const w = v.w[k]; return w?.feeAprMap > 0 && w.feeApr > 0 ? Math.abs(Math.log(w.feeAprMap / w.feeApr)) : null; };
+  const ok = views.filter((v) => name(v.p) !== 'a pool' && !v.p.stale && v.r?.series && v.w['7d']?.range > 0 && v.w['7d'].feeApr > 0 && v.p.w?.['24h']?.swaps > 0 && v.p.w['24h'].swaps <= maxDay && L.chains[v.p.chain]);
+  const far = [...ok].sort((a, b) => Math.max(gap(b, '7d') ?? 0, gap(b, '30d') ?? 0) - Math.max(gap(a, '7d') ?? 0, gap(a, '30d') ?? 0)), pick = [...far.slice(0, most), ...far.slice(most).filter((v) => gap(v, '7d') < 0.2).sort((a, b) => (lower(a.p.id) < lower(b.p.id) ? -1 : 1)).slice(0, control)];
+  for (const chain of [...new Set(pick.map((v) => v.p.chain))]) {
+    const CH = L.chains[chain], l = pick.filter((v) => v.p.chain === chain), pts = [...new Map(views.filter((v) => v.p.chain === chain && v.r).flatMap((v) => rows(v.r)).filter((x) => x.block != null).map((x) => [x.block, x.t])).entries()].sort((a, b) => a[0] - b[0]);
+    const at = (b) => { let lo = 0, hi = pts.length - 1; if (b <= pts[0][0]) return pts[0][1]; if (b >= pts[hi][0]) return pts[hi][1] + (b - pts[hi][0]) * CH.secPerBlock * 1000; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][0] <= b) lo = m; else hi = m; } return pts[lo][1] + ((b - pts[lo][0]) * (pts[hi][1] - pts[lo][1])) / (pts[hi][0] - pts[lo][0]); };
+    const to = Math.max(...l.map((v) => v.r.cur.block ?? 0)), from = pts.filter((x) => x[1] <= T - days * DAY).at(-1)?.[0]; if (!(to > 0) || !from) continue;
+    const io = chainIo(CH, { budget: makeBudget({ ms }), head: to, ...(make ? { make } : {}) });
+    for (const vv of [3, 4]) {
+      const g = l.filter((v) => v.p.v === vv); if (!g.length) continue;
+      let logs = null; try { logs = await io.logs(vv, g.map((v) => lower(v.p.id)), from, to); } catch { logs = null; }
+      if (!logs) { say(`  ${chain} v${vv}: the swaps of ${g.length} pools were not read whole`); continue; }
+      const by = eventsByPool(logs);
+      for (const v of g) {
+        const p = v.p, s = (by.get(lower(p.id)) || []).filter((e) => e.kind === 'swap').map((e) => ({ ...e, t: at(e.block) })), ref = refOf(p), usd = [p.t0, p.t1][ref].usd, w = v.w['7d'], t0 = T - days * DAY, r0 = rows(v.r).filter((x) => x.t <= t0).at(-1); if (!s.length || !r0?.sqrtPriceX96 || !(usd > 0)) continue;
+        const keep = p.lpKeeps ?? 1, feeFn = (e) => { const tot = vv === 4 && e.fee != null ? Number(e.fee) / 1e6 : p.feeTier, lp = vv === 4 && p.dynamicFee ? tot * keep : (p.lpFeePct > 0 ? p.lpFeePct / 100 : tot * keep), a = Number(e.amountIn); return { total: BigInt(Math.round(a * tot)), lp: BigInt(Math.round(a * lp)) }; };
+        const prep = prepare(s, { feeFn, d0: p.t0.dec, d1: p.t1.dec, ref }), before = s.filter((e) => e.t <= t0).at(-1), sp = Number((before ?? r0).sqrtPriceX96) / 2 ** 96;
+        const sim = simulate(prep, { start: { t: t0, sp, tick: Math.floor((2 * Math.log(sp)) / LN), L: Number((before?.liquidity ?? r0.L)) }, end: { t: T }, d0: p.t0.dec, d1: p.t1.dec, ref, refUsd: usd, ticket: D.live.ticket, gasUsd: 0, swapRate: 0, spacing: 1 }, { id: 'x', sleeves: [{ w: 1, r: w.range }], trigger: 'exit' });
+        if (!sim) continue;
+        const day = sim.feesUsd / days / D.live.ticket, size = meanSize(sim.series, ref, D.live.ticket), one = (how) => { const o = ownRate(v, W, { range: w.range, ticket: D.live.ticket, t0, t1: T, how }); return o && day > 0 ? o.rate / day * size : null; };
+        out.push({ v, n: prep.n, far: far.indexOf(v) < most, apr: 365 * day, tir: sim.tir, own: one(OWN_PARTS), raw: one({ ...OWN_PARTS, count: () => 1 }), map: day > 0 && w.feeAprMap > 0 ? (w.feeAprMap / 365 / day) * size : null, win: w.feeApr });
+      }
+    }
+  }
+  return out;
+}
+
 // The position's own fees over the daily backtest's windows (backtest.json: the pool's real swaps, one by one, with a position of the
 // ticket over the window's own range, re-centred on every exit; that engine agrees with real positions within 2%) → [{ k, r: own ÷ replay }]
 export function againstReplay(bt, views, D, W) {
   const out = [], by = new Map(views.map((v) => [lower(v.p.id), v]));
   for (const [id, ws] of Object.entries(bt?.pools || {})) for (const k of WK) {
     const b = ws?.[k], v = by.get(lower(id)), t1 = b?.series?.t?.at(-1); if (!b || !v?.r?.series || !isNum(t1) || !(b.feesUsd > 0) || !(b.range > 0) || !(bt.ticket > 0)) continue;
-    const t0 = b.series.t[0], f = usdOf(v.p, v.usdHist, W), R = rows(v.r), spans = ownSpans(R, { half: Math.max(1, Math.round(ticksForLog(b.range))) * LN, usdAt: f, deltaFg: W.deltaFg, intervalL: W.PARTS.intervalL });
-    const known = [...v.r.newDays].map(([d, a]) => { const usd = f(a[0], a[1], d + DAY), o = v.r.one.get(d); return { a: d, b: d + DAY, usd, z: o && usd > 0 ? Math.min(1, f(o[0], o[1], d + DAY) / usd) : 0 }; }).filter((x) => x.usd != null);
-    const o = ownOver(spans, readKnown(spans, known), bt.ticket, t0, t1); if (!o || o.ms < 0.97 * (t1 - t0)) continue;
-    // the replay takes a donation or a flash loan for nothing (it reads swaps only): recurring fees against recurring fees
-    const w = v.w[k], a = (365 * b.feesUsd) / b.days / bt.ticket;
-    out.push({ k, r: (o.usd / o.ms) * DAY / (b.feesUsd / b.days), map: w?.feeAprMap > 0 && Math.abs(w.range / b.range - 1) < 0.15 ? w.feeAprMap / a : null, share: b.share, tir: b.tir, inShare: o.inShare });
+    const o = ownRate(v, W, { range: b.range, ticket: bt.ticket, t0: b.series.t[0], t1 }), a = b.feesUsd / b.days / bt.ticket, size = b.series.px ? meanSize(b.series, refOf(v.p), bt.ticket) : 1; if (!o) continue;
+    out.push({ k, start: o.rate / a, r: (o.rate / a) * size });
   }
   return out;
 }
@@ -96,5 +144,10 @@ export function reportOwn({ views, before, JB, JA, pools, D, L, say, name }) {
   // real swaps
   const bt = D.backtest, R = bt ? againstReplay(bt, views, D, W) : [];
   say(`against the daily backtest's real swaps (its windows and ranges, a position of the ticket re-centred on every exit): ${bt ? `${((D.live.t - bt.t) / 3600e3).toFixed(0)} h before the pass` : 'not held'}`);
-  for (const k of WK) { const l = R.filter((x) => x.k === k); say(`  ${k}: own / replay ${q5(l.map((x) => x.r))}, within 5% ${l.filter((x) => Math.abs(x.r - 1) <= 0.05).length}, within 10% ${l.filter((x) => Math.abs(x.r - 1) <= 0.1).length} of ${l.length}; the map's figure now / the same replay ${q5(l.map((x) => x.map))}`); }
+  for (const k of WK) { const l = R.filter((x) => x.k === k); say(`  ${k}: own / replay ${q5(l.map((x) => x.r))} at the replay's own size (${q5(l.map((x) => x.start))} against its start), within 5% ${l.filter((x) => Math.abs(x.r - 1) <= 0.05).length}, within 10% ${l.filter((x) => Math.abs(x.r - 1) <= 0.1).length} of ${l.length}`); }
+}
+export function reportSwaps(l, { say, name, band }) {
+  say(`against the pools' own swaps of the last 7 days, read from the chain here and replayed one by one with a position of the ticket (7d range, re-centred on every exit; at the replay's own size): ${l.length} pools`);
+  for (const far of [true, false]) { const g = l.filter((x) => x.far === far); if (g.length) say(`  ${far ? 'the pools whose two figures part the most' : 'the control group'}: own / replay ${q5(g.map((x) => x.own))}; by the map / replay ${q5(g.map((x) => x.map))}`); }
+  for (const x of [...l].sort((a, b) => Math.abs(Math.log(b.own || 1)) - Math.abs(Math.log(a.own || 1)))) say(`  ${name(x.v.p)}: replay ${band(x.apr)}, ${x.n > 1000 ? 'over 1,000' : x.n > 200 ? '200 to 1,000' : 'under 200'} swaps, in range ${r2(x.tir)}; own / replay ${r2(x.own)} (no stretch cut ${r2(x.raw)}), by the map / replay ${x2(x.map)}`);
 }
