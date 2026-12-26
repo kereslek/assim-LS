@@ -47,7 +47,7 @@ export class Policy {
   }
   decide(view, me, h) {
     const o = this.o, q = view.last, acts = []; if (this.start == null) this.start = h;
-    const review = (h - this.start) % o.reviewH === 0, held = new Set(me.pos.map((x) => x.p)), leaving = new Set();
+    const no = me.refused || [], review = (h - this.start) % o.reviewH === 0 || no.some(([, t]) => t === h - 1), /* a pool refused the hour before: the next one is asked at once */ held = new Set(me.pos.map((x) => x.p)), leaving = new Set();
     for (const x of me.pos) {
       const f = this.feat.get(view, x.p), p = view.pools[x.p]; let s = this.st.get(x.id);
       if (!s) { s = { fee0: null, L0: null, out: 0 }; this.st.set(x.id, s); }
@@ -88,7 +88,7 @@ export class Policy {
     for (const a of acts) { if (a.do !== 'harvest' && a.do !== 'stake') a.sell = o.farm === 'sell'; if (a.do === 'rerange') a.stake = farm(me.pos.find((x) => x.id === a.id).p); }
     if (!review) return acts;
     const staying = me.pos.filter((x) => !leaving.has(x.id)), total = me.value, slot = (total * (1 - o.reserve)) / o.n;
-    const ranked = this.ranked(view, slot, held);
+    const ranked = this.ranked(view, slot, no.length ? new Set([...held, ...no.map(([p]) => p)]) : held);
     this.log.push({ h, n: ranked.length, top: ranked.slice(0, 3).map((x) => [x.i, +x.s.toFixed(3)]) });
     // a clearly better pool: leave the weakest for it
     if (o.better != null && ranked.length) for (const x of staying) {

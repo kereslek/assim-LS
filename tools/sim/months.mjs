@@ -13,7 +13,8 @@ export function runTo(r, h1) { const v = new View(r.w.D, r.w.h); for (let h = r.
 export function flush(r) {
   const { w, out } = r, D = w.D, b = baseH(D), pid = (i) => D.pools[i].id, coin = (c) => (c >= 0 ? D.coins[c].addr : null);
   out.series.push(...w.series.map((x) => [x[0] + b, ...x.slice(1)])); out.closed.push(...w.closed.map((q) => ({ ...q, p: pid(q.p), pool: D.pools[q.p].name, opened: q.opened + b, closed: q.closed + b, rc: coin(q.rc) })));
-  out.trades.push(...w.trades.map((t) => ({ ...t, h: t.h + b, a: coin(t.a), b: coin(t.b), path: t.path.map(pid) }))); out.notes.push(...w.notes.map((n) => ({ ...n, h: n.h + b })));
+  const trade = (t) => ({ ...t, h: t.h + b, a: coin(t.a), b: coin(t.b), path: t.path.map(pid) });
+  out.trades.push(...w.trades.map(trade)); out.notes.push(...w.notes.map((n) => ({ ...n, h: n.h + b, ...(n.swaps ? { swaps: n.swaps.map(trade) } : {}) })));
   w.series = []; w.closed = []; w.trades = []; w.notes = [];
 }
 // Carries the wallet from its month's data to the next month's (N). Whatever N does not know is left first: a pool nobody
@@ -29,6 +30,7 @@ export function carry(r, N) {
   const s = baseH(D) - baseH(N), move = (m) => new Map([...m].filter(([c]) => to(c) != null).map(([c, x]) => [to(c), x]));
   w.bal = move(w.bal); w.rew = move(w.rew); w.sold = move(w.sold); w.home = to(w.home); w.approved = new Set([...w.approved].map((k) => { const m = /^(\d+)(\D.*)$/.exec(k); return m ? (to(Number(m[1])) == null ? null : to(Number(m[1])) + m[2]) : k; }).filter(Boolean));
   for (const q of w.pos) { q.p = pi.get(D.pools[q.p].id); q.h += s; q.opened += s; if (q.stakedAt != null) q.stakedAt += s; if (q.rc >= 0) q.rc = to(q.rc); }
+  w.refused = new Map([...w.refused].filter(([p]) => pi.has(D.pools[p].id)).map(([p, t]) => [pi.get(D.pools[p].id), t + s]));
   w.D = N; w.h = h + s; let div = 0;
   for (const q of w.pos) { const p = N.pools[q.p], d = w.posValue(q, w.h) - q.e0 * w.usd(p.c0, w.h) - q.e1 * w.usd(p.c1, w.h); div += d - q.div; q.div = d; }
   const diff = w.count(w.h) - before; w.led.div += div; w.led.price += diff - div; r.out.seams.push([w.h + baseH(N), diff]); w.check(w.h);

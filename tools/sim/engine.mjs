@@ -28,9 +28,18 @@ const kindOfPool = (p) => (p.dex === 'pancakeswap' ? 'pcs' : p.v);
 // own quoter). side 0: token0 in. Raw amounts. → raw out, or 0 when there is nothing to trade against.
 // D.quoteFix: what the quoter said about swaps of an earlier pass ("pool:hour:side" → [raw amount, chain ÷ engine]); it is
 // applied to the same swap in the next pass, in proportion to the size (check.mjs trades).
+// A pool once found thin (more than 2% worse than its liquidity at the price promised) is taken to be as thin at the hours
+// nobody asked about, until the next answer; those hours are asked too as soon as a wallet wants to trade there.
 export function quotePool(D, p, h, side, amt) {
-  const f = D.quoteFix?.get(`${p.i}:${h}:${side}`), o = quoteFlat(D, p, h, side, amt);
+  const f = D.quoteFix?.get(`${p.i}:${h}:${side}`) || thin(D, p, h, side), o = quoteFlat(D, p, h, side, amt);
   return f ? o * f[1] ** Math.min(3, amt / f[0]) : o;
+}
+function thin(D, p, h, side) {
+  if (!D.quoteFix) return null;
+  if (D.thinOf !== D.quoteFix) { D.thinOf = D.quoteFix; D.thin = new Map(); for (const [k, v] of D.quoteFix) { const [i, t, s] = k.split(':'), n = i + ':' + s; if (!D.thin.has(n)) D.thin.set(n, []); D.thin.get(n).push([Number(t), v]); } }
+  const l = D.thin.get(p.i + ':' + side); if (!l) return null;
+  let b = null; for (const x of l) if (!b || Math.abs(x[0] - h) < Math.abs(b[0] - h)) b = x;
+  return b[1][1] < 0.98 ? b[1] : null;
 }
 export function quoteFlat(D, p, h, side, amt) {
   const k = p.i * D.T + h, L = D.L[k], s = D.sp[k];
@@ -51,6 +60,8 @@ export function offMarket(D, p, h) { const s = D.sp[p.i * D.T + h], u0 = D.usd[p
 // got there because nobody's liquidity was in the way; ours would have been, and arbitrage would have traded with it at the
 // market. Off the market a range always looks worth more than it is, so this can only lower a value.
 export const MARK_OFF = 0.03;
+export const REFUSED_H = 168; // a pool whose quote was refused is left alone for a week
+export const MAX_LOSS = 0.03; // the most a move into a range may lose on its swaps, fee and price impact together
 export function markSp(D, p, h) { const s = D.sp[p.i * D.T + h], d = offMarket(D, p, h); return Number.isFinite(d) && Math.abs(d) > MARK_OFF ? s * Math.exp((Math.sign(d) * MARK_OFF - d) / 2) : s; }
 export function bestRoute(D, h, a, b, amt, { skip = null, via = [], anyPrice = false } = {}) {
   if (a === b) return { out: amt, hops: 0, path: [] };
@@ -86,7 +97,7 @@ export class Wallet {
   constructor(D, { id = 'w', start, home, h0, faults = {}, fix = null }) {
     Object.assign(this, { D, id, start, fix, // fix: per position, the factor that puts its fees inside what the chain's ticks prove (validate.mjs boundsCheck)
       home: home === 'eth' ? D.eth : D.usdc, faults });
-    this.bal = new Map(); this.pos = []; this.nextId = 1; this.approved = new Set();
+    this.bal = new Map(); this.pos = []; this.nextId = 1; this.approved = new Set(); this.refused = new Map();
     this.led = { fees: 0, price: 0, div: 0, gas: 0, swap: 0, reward: 0, rewardPrice: 0, rewardSale: 0 };
     this.rew = new Map(); // farm coins paid out and kept, by coin; what is still waiting in a range is the range's own
     this.sold = new Map();
@@ -156,12 +167,12 @@ export class Wallet {
   }
   swap(a, b, amt, h, why, { skip, via } = {}) {
     if (a === b || !(amt * this.usd(a, h) > 0.01)) return 0;
-    const r = bestRoute(this.D, h, a, b, amt, { skip, via, anyPrice: !!this.faults.anyPrice });
+    const r = bestRoute(this.D, h, a, b, amt, { skip, via, anyPrice: !!this.faults.anyPrice }), quoted = r.out;
     if (this.stress?.slip) r.out *= 1 - this.stress.slip;
     if (!(r.out > 0)) { this.notes.push({ h, note: 'no way to sell', coin: this.D.coins[a].sym }); return 0; }
     const inV = amt * this.usd(a, h), outV = r.out * this.usd(b, h);
     this.add(a, -amt); this.add(b, r.out); this.led.swap += inV - outV;
-    this.trades.push({ h, why, a, b, amt, out: r.out, inV, cost: inV - outV, path: r.path });
+    this.trades.push({ h, why, a, b, amt, out: r.out, inV, cost: inV - outV, lost: inV - quoted * this.usd(b, h), path: r.path });
     this.payGas(GAS.swap + (r.hops - 1) * GAS.hop + this.approvals([a], 'router'), 1, h);
     return r.out;
   }
@@ -232,6 +243,15 @@ export class Wallet {
     if (sell) this.sellRewards(h);
     return true;
   }
+  // Any bot asks for a quote before it sends: a move into a range whose swaps would lose more than MAX_LOSS of what is swapped is
+  // not made (leaving for good still sells, at whatever is paid). The swaps not made are kept, so that the chain is asked about them.
+  careful(h, move, pool = null) {
+    const c = { bal: new Map(this.bal), rew: new Map(this.rew), sold: new Map(this.sold), approved: new Set(this.approved), led: { ...this.led }, pos: this.pos.map((q) => [q, { ...q }]), n: [this.nextId, this.trades.length, this.closed.length, this.notes.length] };
+    const done = move(), t = this.trades.slice(c.n[1]), v = t.reduce((s, x) => s + x.inV, 0), lost = t.reduce((s, x) => s + x.lost, 0);
+    if (!(lost > MAX_LOSS * v) || !(v > 0.02 * this.count(h)) || this.faults.anyPrice) return done;
+    this.bal = c.bal; this.rew = c.rew; this.sold = c.sold; this.approved = c.approved; this.led = c.led; this.pos = c.pos.map(([q, was]) => Object.assign(q, was)); this.nextId = c.n[0]; this.trades.length = c.n[1]; this.closed.length = c.n[2]; this.notes.length = c.n[3];
+    this.notes.push({ h, note: 'not moved: the swaps would have lost ' + ((100 * lost) / v).toFixed(1) + '%', swaps: t }); if (pool != null) this.refused.set(pool, h); return null;
+  }
   // everything in the wallet that is not cash (or in `keepCoins`) is sold for cash
   toCash(h, why, via = []) { for (const [c, x] of [...this.bal]) if (c !== this.home && x * this.usd(c, h) > 5) this.swap(c, this.home, x, h, why, { via }); }
   record(h) { const v = this.check(h); this.series.push([h, v, this.led.fees, this.led.price, this.led.div, this.led.gas, this.led.swap, this.led.reward, this.led.rewardPrice, this.led.rewardSale]); return v; }
@@ -239,7 +259,8 @@ export class Wallet {
   // what a policy is told about its own wallet: as it stood at the end of the hour before
   snapshot(h) {
     const cash = (this.bal.get(this.home) || 0) * this.usd(this.home, h);
-    return Object.freeze({ h, value: this.count(h), cash, home: this.home, other: [...this.bal].filter(([c]) => c !== this.home).reduce((s, [c, x]) => s + x * this.usd(c, h), 0),
+    for (const [p, t] of this.refused) if (h - t >= REFUSED_H) this.refused.delete(p);
+    return Object.freeze({ h, value: this.count(h), cash, refused: Object.freeze([...this.refused]), home: this.home, other: [...this.bal].filter(([c]) => c !== this.home).reduce((s, [c, x]) => s + x * this.usd(c, h), 0),
       pos: this.pos.map((q) => Object.freeze({ id: q.id, p: q.p, lo: q.lo, hi: q.hi, r: q.r, full: q.full, opened: q.opened, usd: this.posValue(q, h), feeUsd: q.feeUsd, L: q.L, tag: q.tag, staked: q.staked, due: q.due > 0 ? q.due * this.usd(q.rc, h) : 0 })) });
   }
 }
@@ -253,14 +274,16 @@ export function hour(w, policy, v, me, h) {
     const q = a.id != null ? w.pos.find((x) => x.id === a.id) : null;
     if (a.do === 'close' && q) { const p = D.pools[q.p]; if (w.close(q, h, a.why, { sell: a.sell })) w.toCash(h, a.why || 'close', [p.c0, p.c1]); }
     else if (a.do === 'rerange' && q) {
+      w.careful(h, () => {
       const p = D.pools[q.p], worth = w.posValue(q, h) + (a.compound === false ? 0 : q.f0 * w.usd(p.c0, h) + q.f1 * w.usd(p.c1, h)), fees = [q.f0, q.f1], tag = q.tag;
-      if (!w.close(q, h, a.why || 'rerange', { sell: a.sell })) continue;
+      if (!w.close(q, h, a.why || 'rerange', { sell: a.sell })) return;
       if (a.compound === false) { for (const [c, x] of [[p.c0, fees[0]], [p.c1, fees[1]]]) w.swap(c, w.home, Math.min(x, w.bal.get(c) || 0), h, 'fees to cash'); }
       const n = w.open(q.p, { r: a.r, usd: worth, h, why: 'rerange', stake: a.stake }); if (n) n.tag = tag;
       else w.toCash(h, 'rerange failed');
+      });
     } else if (a.do === 'stake' && q) w.stake(q, h);
     else if (a.do === 'harvest' && q) w.harvest(q, h, { sell: a.sell });
-    else if (a.do === 'open') { const n = w.open(a.pool, { r: a.r, full: a.full, usd: a.usd, h, stake: a.stake }); if (n) n.tag = a.tag; }
+    else if (a.do === 'open') w.careful(h, () => { const n = w.open(a.pool, { r: a.r, full: a.full, usd: a.usd, h, stake: a.stake }); if (n) n.tag = a.tag; }, a.pool);
   }
   w.record(h);
   return w.snapshot(h);

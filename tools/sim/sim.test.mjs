@@ -157,6 +157,15 @@ test('fee growth inside a range from the ticks', () => {
   assert.deepEqual(inside(5, [1n, 1n], 0, 10, [M - 9n, 0n], [0n, 0n]), [10n, 1n]); // wraps
 });
 
+test('a bot asks first: a pool the chain says is thin is not entered, the next one is; leaving still sells', () => {
+  const o = { rank: 'fees', better: null, n: 2, full: true, trigger: 'none', exitDecay: null }, n = run(D, {}, o), first = D.pools[2], thin = { ...D, thin: undefined, thinOf: undefined, quoteFix: new Map([0, 1].map((s) => [`${first.i}:5:${s}`, [1, 0.5]])) };
+  assert.ok(quotePool(D, first, H0, 0, 1e6) > 7 * quotePool(thin, first, H0, 0, 1e6)); assert.ok([...n.closed, ...n.pos].some((q) => q.p === 2)); // half for each time the amount asked about, at most three times
+  const w = run(thin, {}, o); assert.deepEqual(auditWallet(D, w), []);
+  assert.ok(![...w.closed, ...w.pos].some((q) => q.p === first.i)); assert.ok(w.pos.length > 0); const no = w.notes.filter((x) => /not moved/.test(x.note)); assert.ok(no.length && no.every((x) => x.swaps.length)); assert.ok(no.every((x, i) => !i || x.h - no[i - 1].h >= 1));
+  const dumb = run(thin, { faults: { anyPrice: true } }, o); assert.ok(dumb.led.swap > 10 * w.led.swap); // the planted fault: a bot that does not ask
+  const old = { ...D, thin: undefined, thinOf: undefined, quoteFix: new Map([[`${first.i}:5:0`, [1, 0.99]]]) }; assert.equal(quotePool(old, first, H0, 0, 1e6), quotePool(D, first, H0, 0, 1e6)); // a good answer says nothing about other hours
+});
+
 test('zones: fees of a spike far from the price are not given to a range near it', () => {
   // a small pool walked swap by swap with the contract's own rule: a tick's outside counter flips when it is crossed
   const ts = [-3000, -400, -100, 120, 500, 2500], M = (1n << 256n) - 1n, U = 1n << 128n; let tick = 0, g = 5n * U; const out = new Map(ts.map((t) => [t, t <= tick ? 1n * U : 0n]));

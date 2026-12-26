@@ -2,9 +2,10 @@
 # One chain's training runs, in passes: run, ask the chain about every swap and range, run again with the answers; then the full
 # run with blind twins and later starts, then the four stress runs. Results are written, not shown (judge.mjs shows them).
 #   SIM_DATA=/data OUT=/results tools/sim/train.sh base
+#   some months only (a rehearsal): MONTHS=2026-07,2026-08
 #   the finalists, once judge.mjs has written them: WHO="finalists --judged /results/final/judged.json" OUT=/results/finalists … base
 set -euo pipefail
-C="${1:?chain}"; D="--data ${SIM_DATA:?} --chain $C"; O="${OUT:?}"; W="--who ${WHO:-all}"; mkdir -p "$O/pass" "$O/final"
+C="${1:?chain}"; D="--data ${SIM_DATA:?} --chain $C${MONTHS:+ --months $MONTHS}"; O="${OUT:?}"; W="--who ${WHO:-all}"; mkdir -p "$O/pass" "$O/final"
 K="$O/pass/check-$C.json"; quiet() { grep -v -E 'Warning|trace-warnings' || true; }
 node tools/sim/trainrun.mjs $D $W --twins 0 --out "$O/pass" | quiet
 for i in 1 2 3; do
