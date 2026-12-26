@@ -5,7 +5,7 @@ restore it from backups alone, for example if the GitHub account were locked wit
 public) and is also copied off-site with every backup. It holds **no secrets and no personal data**: secrets are named,
 never shown. Where something is not recorded in the repo, it says **unknown — ask the owner**.
 
-Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026; the raw scraped facts in D1 and the market caches' sealed copy 20 Dec 2026; the server kit's shared mode for a home machine, the economy pace on GitHub and its minutes budget, and the daily scores in D1, 25 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
+Written 12 Dec 2026; the Cloudflare Pages mirror and the page's two data sources added 13 Dec 2026; the server kit (section 4.1) 13 Dec 2026; the raw scraped facts in D1 and the market caches' sealed copy 20 Dec 2026; the server kit's shared mode for a home machine, the economy pace on GitHub and its minutes budget, and the daily scores in D1, 25 Dec 2026; the wallet simulator's data store 26 Dec 2026. Update it in the same commit as any change to hosting, deployment, the database, domains, external
 services, secret names, how to restore, or the rules (CLAUDE.md, "Handover file").
 
 ## 1. What it is, status, date
@@ -76,6 +76,7 @@ every page deploy, `backtest.yml` 45, `diag.yml` 4-60.
 | `diag.yml` | dispatch | Diagnostics (price sources, creation events, spikes, history audits; `rpckeys`: the keyed RPC providers' measured limits and the exact-day reader before/after; `helius`: does `HELIUS_KEY` answer; `round1`: the fee and APR check over every tracked pool, counts and ratios only) |
 | `backtest.yml` | cron `41 6 1,15 * *` (twice a month); dispatch | Seals `backtest.json` (simulated LP positions on the top pools) |
 | `d1.yml` | dispatch (`mode`: check, setup, import, import-check, revalue-check, revalue, verify, score-check, audit, fix, restore-check, restore, raw-backfill) | D1 archive jobs; `import-check`: what the next sweep would write, read-only; `revalue-check`, `revalue`: the days of pools that left the list, valued at the wrong day's close until 26 Dec 2026, counted or made again (only on the owner's yes); `score-check` (`day`): a past day's shown APRs against what the pools then earned, over all pools; `raw-backfill`: the raw scraped facts from the data branch's `snapshots.json` and the loop's actions cache into D1 (idempotent, within 30,000 rows a day, resumable) |
+| `sim-store.yml` | dispatch (`mode`: deploy, off) | Deploys the wallet simulator's data store (section 2.7): bucket, Worker with the public key of `worker/sim-store.pub`, address on; `off` takes the address away, the parts stay. About a minute |
 | `worker.yml` | dispatch (`mode`: deploy, test, sync, cleanup) | Deploys/tests the Worker `assim-ls-api`; `deploy` also makes the D1 `lease` row and the R2 bucket `assim-ls-live`, uploads the Worker secrets `LIVE_WRITE_KEY` (derived in the job from `LOCK_PASSPHRASE`) and `GH_DISPATCH_TOKEN` (from `ASSIM_GH_TOKEN`), and sets the watchdog cron after counting the account's cron triggers against the free plan |
 | `test.yml` | push to `lib/`, `test/`, `scripts/`, `worker/`, `db/`, `loop/*.mjs`, `tools/server/`, the loop and watchdog workflows; dispatch | Unit tests, once per commit: a pass leaves the marker `tests-ok-<sha>`, so `loop.yml` and `backtest.yml` don't run them again on it |
 | `lock.yml` | push to lock code; dispatch | Lock rehearsal with a dummy passphrase; yes/no that the real lock opens |
@@ -180,6 +181,8 @@ the next loop run and the Worker's next cron read it; nothing to deploy). The se
 | `assim-ls-live` | R2 bucket (made by `worker.yml` deploy) | The live mirror: the `data` branch's sealed files (and `keys.json`, `lock.json`, `status.json`), newest copy wins, at most 25 MB a file |
 | `assim-ls-auth` | KV namespace | SHA-256 hashes of API tokens with role and end; its id recorded in D1 `meta` |
 | `assim-ls-backups` | R2 bucket (new, 12 Dec 2026) | Off-site copies (section 5) |
+| `assim-ls-sim` | R2 bucket (made by `sim-store.yml` deploy) | The wallet simulator's data as SQLite parts (section 2.7), at most 4 GB (the Worker's own limit), under `parts/`; `guard.json` beside them holds only the last minutes' request notes. Not public |
+| `assim-ls-sim-store` | Worker on the account's `workers.dev` subdomain (`worker/sim-store.mjs`; bindings `SIM` = that bucket, `PUBLIC_KEY`, `BUILD`; no secret, no cron) | Takes in, lists and hands back those parts, for requests signed with the simulator's upload key only |
 | `assim-ls` | Pages project (made by `mirror.yml` on its first run, 13 Dec 2026) | The dashboard's mirror at `assim-ls.pages.dev`: direct upload, production branch `main`, no Git connection, no custom domain |
 
 Worker bindings: `DB` (D1), `AUTH` (KV), `BUILD` (plain text, the commit), `LIVE` (R2 `assim-ls-live`). Worker secrets:
@@ -203,6 +206,15 @@ with `LOCK_PASSPHRASE` re-derives it, and each deploy uploads it again) and `GH_
 
 Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`, `etherscan.io`, `basescan.org`, `app.uniswap.org`, `revert.finance`.
 
+### 2.7 The wallet simulator's data (26 Dec 2026)
+
+`tools/sim/` replays made-up wallets over a year of public chain data, collected from public nodes on a temporary machine (the exam
+quarter is locked in its code). `tools/simstore/` keeps that data: each finished month of a chain becomes one SQLite file
+(gzip), proven to give back the collector's files byte for byte, and goes into the R2 bucket `assim-ls-sim` through the Worker
+`assim-ls-sim-store`. Everything about it, with the commands: `tools/simstore/README.md`; the tables: `tools/simstore/schema.sql`
+and `results.sql`. It is not part of the scanner: losing it costs collecting it again (about a day of slow reads), nothing else. It is not in
+the off-site copies or the vault. About 0.6 to 0.9 GB is expected for the whole year; R2's free 10 GB are shared by all buckets.
+
 ## 3. Secrets and configuration (names only)
 
 | Name | Where it is kept | What it is for | Re-issued at |
@@ -221,6 +233,7 @@ Link-only hosts in the page (not fetched): `coingecko.com`, `coinmarketcap.com`,
 | `LIVE_WRITE_KEY`, `GH_DISPATCH_TOKEN` | Worker secrets on `assim-ls-api` (set by `worker.yml` deploy) | The live write key (signs `/lease` and `PUT /live`; derived from `LOCK_PASSPHRASE`, never stored elsewhere) and the watchdog's GitHub token (a copy of `ASSIM_GH_TOKEN`) | Run `worker.yml` deploy again (after a new `ASSIM_GH_TOKEN`; the write key changes only with a new vault) |
 | `ASSIM_R2_RW_ACCESS_KEY_ID`, `ASSIM_R2_RW_SECRET_ACCESS_KEY` | GitHub Actions secrets (used by `offsite.yml` since 12 Dec 2026) | Write to bucket `assim-ls-backups` | Cloudflare → R2 → Manage R2 API tokens (Object Read & Write, this bucket only) |
 | `ASSIM_R2_ACCESS_KEY_ID`, `ASSIM_R2_SECRET_ACCESS_KEY`, `ASSIM_R2_ENDPOINT` | Owner's vault, `/etc/vault/secrets.env` | **Read-only** access for the vault's nightly pull and for restores | Cloudflare → R2 → Manage R2 API tokens (Object Read only, this bucket) |
+| Simulator upload key (Ed25519; `SIM_STORE_KEY` names the file) | Only on the machine that collects the simulator's data, outside the repo, mode 0600; its public half is `worker/sim-store.pub` | Signs every request to the Worker `assim-ls-sim-store` | Lost or leaked: `node tools/simstore/client.mjs keygen`, put the new public line into `worker/sim-store.pub`, commit, push, run `sim-store.yml` deploy; the old key stops working then |
 | `GITHUB_TOKEN` | Automatic per job | Dispatch, push to `data`/`backup`/`inbox`, issues | Automatic |
 | Server: `LOCK_PASSPHRASE`, `COINGECKO_KEY`, `ETHERSCAN_KEY`, `CMC_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `ALCHEMY_KEY`, `INFURA_KEY` (both optional) | The server's `/etc/assim-ls/secrets.env` (root:assim, 0640; `tools/server/secrets.env.example` lists the names) | The same values as the GitHub secrets of the same names, for the loop on the server | As above |
 | Server: `ASSIM_GH_TOKEN` | The server's `/etc/assim-ls/secrets.env` | A fine-grained token on this repository only: **Contents read and write** (push `data`, remove applied `inbox/` files), **Actions read and write** (start `backup.yml` every 2 h). Not the GitHub secret of the same name the Worker's watchdog uses (Actions only) | GitHub → Settings → Developer settings → Fine-grained tokens |
@@ -251,6 +264,7 @@ GitHub commands below use `gh api` REST; replace `R=kereslek/assim-LS` and `B=cl
 | Promote loop code | edit `loop/PIN` to the full SHA of a tested commit, commit, push; the next loop run uses it |
 | Page deploy | copy `tools/candidate/index.html` → `site/app/index.html`, commit, push (triggers `pages.yml`), or `gh api -X POST repos/$R/actions/workflows/pages.yml/dispatches -f ref=$B`; then dispatch `live-audit.yml` |
 | Worker deploy / test | `worker.yml` with `inputs[mode]=deploy`, then `test`, then `sync`. Locally: `CF_ACCOUNT_ID=… CF_API_TOKEN=… LOCK_PASSPHRASE=… [GH_DISPATCH_TOKEN=…] node scripts/worker.mjs deploy` (deploy fails, saying what is missing, until the lease, the mirror and the cron are all ready) |
+| Simulator data store deploy / close | `gh api -X POST repos/$R/actions/workflows/sim-store.yml/dispatches -f ref=$B -f 'inputs[mode]=deploy'` (or `off`). Locally: `CF_ACCOUNT_ID=… CF_API_TOKEN=… node scripts/sim-store.mjs deploy`. Packing, sending and fetching: `tools/simstore/README.md` |
 | Pages mirror | runs by itself after each `pages` deploy; by hand `gh api -X POST repos/$R/actions/workflows/mirror.yml/dispatches -f ref=$B`; audit it with `live-audit.yml` `-f 'inputs[host]=cloudflare'`. Locally: `node scripts/mirror.mjs build <dir>`, then `npx wrangler@4.40.0 pages deploy <dir> --project-name assim-ls --branch main` |
 | D1 jobs | `d1.yml` with `inputs[mode]=check|setup|import|verify|score-check|audit|fix|restore-check|restore|raw-backfill`. Locally: `node scripts/d1.mjs <mode>` (needs `CF_*`; `LOCK_PASSPHRASE` for import/verify/audit/fix/backup/restore/raw-backfill; `raw-backfill --cache <out/cache>` after `publish-data.mjs --restore`) |
 | Market caches onto a new host | `LOCK_PASSPHRASE=… node scripts/cachecopy.mjs open --backup <dated backup folder, e.g. R2's data/latest> --lock lock --to out/cache` (`check` first; docs/RESTORE.md "The market caches"); the exact days, TVL readings, candles and hourly prices come back from D1 by themselves in the first pass |
@@ -383,6 +397,10 @@ adds about the size of the code bundle (~330 MB). Pruning old nights is the owne
    nothing on it needs restoring (the data lives on `data`, `/live`, D1 and the backups); a lost or reclaimed VM is rebuilt
    with `tools/server/README.md` from step 3, with the same secrets.
    **Check:** within ~10 min a new pass appears (`live.json` time moves), `backup.yml` runs, and `restore-drill.yml` passes.
+
+11. **Simulator data** (optional; not needed by the scanner): on the same Cloudflare account it is still in `assim-ls-sim`: make a new upload
+   key (section 3), run `sim-store.yml` deploy, then `client.mjs pull` and `pack.mjs unpack` (`tools/simstore/README.md`, "Getting it
+   back"). On a new account there is no copy: collect it again (`tools/sim/README.md`). **Check:** `unpack` ends with `0 refused`.
 
 ### 5b. From R2 directly
 
