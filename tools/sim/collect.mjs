@@ -17,7 +17,7 @@ import { writeGz, readGz, SAMPLE } from './discover.mjs';
 import { KNOWN } from './coins.mjs';
 import { NODE, ask, rpc, multicall, mapLimit, hx } from './net.mjs';
 import { DAY, HOUR, PILOT, WARMUP_DAYS, isoH, assertOpen } from './period.mjs';
-import { followed } from './samples.mjs';
+import { followed, usdHints, btcHint } from './samples.mjs';
 import { AERO, isAero, aeroCalls, aeroCount, readAero, aeroPoolCall, gaugeCall } from './aero.mjs';
 
 export const CH = { ethereum: ETHEREUM, base: BASE };
@@ -237,5 +237,23 @@ async function ladder(ctx) {
 }
 
 const farm = async (ctx) => (await import('./farm.mjs')).farmStep(ctx);
-export const STEPS = { farm, ladder, meta, pick, state: stateStep, daily, births, gas, llama };
+// ---- pools no wallet could ever hold are not followed hour by hour --------------------------------------------------
+// A wallet needs $100,000 in a pool (policies.mjs minTvl; for v4 the same depth at the price). A pool whose dollar, ETH or BTC
+// side never held $20,000 on any day of the span, or whose liquidity never stood for $80,000 in any sample, never had that. And a
+// Slipstream pool without a gauge is left out: thin copies of the ones that have one. (A cautious cut: under the bar, not at it.)
+export const PRUNE = Object.freeze({ side: 20_000, depth: 80_000 });
+async function prune({ dir, from, to, window = [], tag, chains = CHAINS, log = console.log }) {
+  for (const chain of chains) {
+    const f = followFile(dir, chain, tag), J = jread(f), M = jread(path.join(dir, `meta-${chain}.json`)), S = loadSamples(dir, chain, ...window), hints = usdHints(chain, S, M).filter(Boolean), eth = Math.max(...hints);
+    const px = (t) => { const k = KNOWN[chain][t]; return !k ? 0 : k.kind === 'usd' ? 1 : k.kind === 'eth' ? eth : btcHint(eth); }, most = new Map(), up = (id, v) => { if (v > (most.get(id) || 0)) most.set(id, v); }; // the span's highest ETH price: again on the cautious side
+    const by = new Map(J.pools.map((p) => [p.id, p])), d = (t) => 10 ** M.tokens[t].d;
+    for (const x of S) for (const [id, r] of Object.entries(x.pools)) { const p = by.get(id); if (p?.v === 4 && r.sp > 0) { up(id, ((2 * r.L) / r.sp / d(p.t0)) * px(p.t0)); up(id, ((2 * r.L * r.sp) / d(p.t1)) * px(p.t1)); } }
+    let read = 0; for (let t = from; t <= to; t += DAY) { const g = dayFile(dir, 'daily', chain, t); if (!fs.existsSync(g)) continue; read++; for (const [id, b] of Object.entries(readGz(g).bal)) { const p = by.get(id); if (p) { up(id, (b[0] / d(p.t0)) * px(p.t0)); up(id, (b[1] / d(p.t1)) * px(p.t1)); } } }
+    if (read < (to - from) / DAY - 1) throw new Error(`${chain}: holdings not read yet`);
+    const keep = J.pools.filter((p) => !(isAero(p) && !p.gauge) && (most.get(p.id) || 0) >= (p.v === 4 ? PRUNE.depth : PRUNE.side));
+    log(`${chain}: ${keep.length} of ${J.pools.length} pools can matter to a wallet`); jwrite(f, { ...J, met: J.pools.length, pools: keep });
+  }
+}
+
+export const STEPS = { prune, farm, ladder, meta, pick, state: stateStep, daily, births, gas, llama };
 export async function run(step, ctx) { if (!STEPS[step]) throw new Error('no such step: ' + step); await STEPS[step](ctx); }

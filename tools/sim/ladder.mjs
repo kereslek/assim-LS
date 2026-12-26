@@ -48,7 +48,7 @@ export async function ladderStep({ dir, clock, D, from = -Infinity, tag = null, 
     const d = dayDir(dir, chain, hours[h0]), pf = path.join(d, `plan${part}.json.gz`); let plan = null;
     if (fs.existsSync(pf)) plan = readGz(pf);
     else {
-      const shown = (p) => { for (let h = 0; h <= Math.min(T - 1, h0 + 24); h++) if (D.seen[p.i * T + h]) return true; return false; }; // from the day it is first visible on, for good: a wallet may still hold it when it has gone quiet
+      const shown = (p) => { for (let h = Math.max(0, tag ? h0 - 336 : 0); h <= Math.min(T - 1, h0 + 24); h++) if (D.seen[p.i * T + h]) return true; return false; }; // from the day it is visible until two weeks after it was last: a wallet may still hold it when it has gone quiet, and its rules make it leave within days
       const held = new Set(planParts(d).flatMap((x) => Object.keys(readGz(path.join(d, `plan${x}.json.gz`)))));
       const ps = D.pools.filter((p) => !held.has(p.id) && D.ok[p.i * T + h0] && p.c0 !== p.c1 && shown(p));
       const q = ps.map((p) => { const r = rangeAt(D, p.i, h0), t = D.tick[p.i * T + h0], half = (LADDER.at.at(-1) * 1.25 * r) / LN; let a = wordOf(t - half, p.spacing), b = wordOf(t + half, p.spacing); const c = wordOf(t, p.spacing); while (b - a + 1 > LADDER.maxWords) { if (c - a > b - c) a++; else b--; } return { p, r, t, a, b }; });

@@ -72,5 +72,6 @@ export function accrue(D, p, h, { lo, hi, L }, { method = 'zones', dilute = true
   const f = bridgeShare(a, b, lo, hi, s) * (method === 'zones' && D.zones ? nearShare(D, p, h) : 1);
   return [D.g0[k] * L * f * dil, D.g1[k] * L * f * dil];
 }
-// The share of the last day's growth that fell inside ±2 of the scanner's ranges (1 when no zone was read that day).
-export function nearShare(D, p, h) { const o = p * D.T, a = Math.max(0, h - 24), all = D.cumZ[o + h] - D.cumZ[o + a]; return all > 0 ? Math.min(1, (D.cumIn[2][o + h] - D.cumIn[2][o + a]) / all) : 1; }
+// The share of the last two weeks' growth that fell inside twice the scanner's range; with no zone read in that time, nothing
+// is claimed: the counter alone is not proof.
+export function nearShare(D, p, h) { const o = p * D.T, a = Math.max(0, h - 336), all = D.cumZ[o + h] - D.cumZ[o + a]; return all > 0 ? Math.min(1, (D.cumIn[2][o + h] - D.cumIn[2][o + a]) / all) : 0; }

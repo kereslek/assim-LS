@@ -31,7 +31,7 @@ const samplesReady = (chain, from, to) => { const step = SAMPLE.everyH[chain] * 
 
 if (what === 'collect') {
   const chain = arg('chain'), t0 = now(), mark = jread(prog(chain), { done: {}, spent: {} });
-  const parts = chain === 'base' ? ['meta', 'pick', 'births', 'state', 'ladder', 'farm', 'daily', 'gas', 'llama'] : ['meta', 'pick', 'births', 'state', 'ladder', 'daily', 'gas', 'llama'];
+  const parts = chain === 'base' ? ['meta', 'pick', 'daily', 'prune', 'births', 'state', 'ladder', 'farm', 'gas', 'llama'] : ['meta', 'pick', 'daily', 'prune', 'births', 'state', 'ladder', 'gas', 'llama'];
   for (const m of LIST) {
     if (mark.done[m.id] === parts.length) continue;
     while (!samplesReady(chain, Math.max(FIRST, m.from - LEAD - RULE), m.to)) { put(chain, { ...mark, t: now(), at: `${m.id} waits for its samples` }); await new Promise((r) => setTimeout(r, 20_000)); }
