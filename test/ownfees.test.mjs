@@ -165,7 +165,7 @@ test('moments the pool stood almost empty: dust carried the price far, the count
   const one = empty([5.2]), x = against(one, '7d'), f = against(one, '7d', { parts: { borne: () => 1 } });
   assert.ok(near(x.own, 1, 0.05) && near(x.m.doubt, 1, 0.01), `one day: ${x.own.toFixed(3)}, doubt ${x.m.doubt}`); assert.ok(f.own > 1.3, `the fault ${f.own.toFixed(2)}`);
   const four = empty([1.2, 2.2, 5.2, 6.1]), m = run(four, '7d'), g = run(four, '7d', { parts: { borne: () => 1, doubtful: () => false } });
-  for (const k of ['feeApr', 'net', 'edge', 'metUsd', 'inShare']) assert.equal(m[k], null, k); assert.ok(near(m.doubt, 4, 0.01) && m.feeAprMap > 0 && m.lpFeesUsd > 0, 'and why'); assert.ok(g.feeApr > 2 * four.truth(7 * DAY, R, T).apr, 'the fault');
+  for (const k of ['feeApr', 'net', 'edge', 'metUsd', 'inShare']) assert.equal(m[k], null, k); assert.ok(near(m.doubt, 3 + 9 / 24, 0.01) /* of the day the replay begins in, the nine hours before it */ && m.feeAprMap > 0 && m.lpFeesUsd > 0, 'and why'); assert.ok(g.feeApr > 2 * four.truth(7 * DAY, R, T).apr, 'the fault');
   // small change: whatever the days, a gap of under 2% of the ticket a year blanks nothing
   assert.ok(near(run(four, '7d', { parts: { doubtful: ({ days, of, rate }) => W.PARTS.doubtful({ days, of, rate, gap: 0.019 }) } }).feeApr, four.truth(7 * DAY, R, T).apr, 0.05));
   // such a day with no fees known for it (its swaps not read, no volume): at most the best known day's yield, never the counters whole
@@ -178,6 +178,22 @@ test('moments the pool stood almost empty: dust carried the price far, the count
   // the little they show, so it errs low, and only where the ticket is large beside that (here a third of it)
   const even = makePool(), thin = (r) => ({ ...r, L: r.L / 29n }), t29 = { series: { h: even.series.h.map(thin), d: even.series.d.map(thin) }, cur: thin(even.cur) };
   const t = run(even, '7d', t29).feeApr / run(even, '7d').feeApr; assert.ok(t > 0.7 && t <= 1, `${t.toFixed(3)}`); assert.equal(run(even, '7d', t29).doubt, undefined);
+});
+
+test('the day the last 24 hours begin in: its fees do not come evenly, so the part inside counts by the replay\'s own fees, never by the whole day\'s (planted fault: the whole day\'s)', () => {
+  // a busy morning before the window, then quiet; early in the window the pool stands almost empty for twenty minutes between two
+  // looks. By the whole day the counters look borne out; by the window's own part of it they are not.
+  const y0 = Math.floor(NOW / DAY) * DAY - DAY, e0 = NOW - 19.8 * HOUR, at = (t, min) => t > e0 && t < e0 + min * 60e3;
+  const pool = (quiet, busy) => makePool({ L: (t) => (at(t, 20) ? 0.05 : 20000), path: (t, u = 0.5) => (at(t, 14) ? 0.09 * (Math.floor(t / 240e3) % 2 ? 1 : -1) : at(t, 20) ? 0 : (t >= y0 && t < y0 + 9 * HOUR ? busy : 1) * quiet * (2 * u - 1)), everyMin: 2 });
+  const whole = { cutDay: () => false }, check = (m, S) => m.feeApr / (((365 * m.lpFeesUsd) / m.days / (m.metUsd + S)) * m.inShare); // the ends check's own rule (scripts/aprround.mjs fee-own): at most 1.1
+  const s = pool(0.002, 15), big = { config: { ...CONFIG, ticket: 1e6 } };
+  assert.ok(near(against(s, '24h').own, 1, 0.1) && against(s, '24h', { parts: whole }).own > 1.6, 'against the swap by swap replay');
+  assert.ok(check(run(s, '24h', big), 1e6) <= 1.01 && check(run(s, '24h', { ...big, parts: whole }), 1e6) > 1.1, 'and the check says so where the ticket is large beside the pool');
+  assert.ok(near(against(s, '7d').own, 1, 0.02) && against(s, '7d', { parts: whole }).own > 1.05, 'the rest of that day counts by its own part too');
+  // the daily record's latest entry is those 24 hours, by the same parts
+  assert.ok(near((run(s, '7d').daily.at(-1).feesPer1k * 365) / 1000, run(s, '24h').feeApr, 0.02) && !near((run(s, '7d', { parts: whole }).daily.at(-1).feesPer1k * 365) / 1000, run(s, '24h').feeApr, 0.5));
+  // under 0.3 of what the counters say: a doubt, so no 24-hour figure rather than one 6 times too high
+  const d = pool(0.0002, 50), m = run(d, '24h'); assert.ok(m.feeApr === null && m.net === null && m.doubt > 0.5 && m.lpFeesUsd > 0); assert.ok(against(d, '24h', { parts: whole }).own > 5);
 });
 
 test('against the pool\'s own swaps, read from the chain and replayed: the check agrees with the figure, and catches a share 8× too high', async () => {

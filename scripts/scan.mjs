@@ -32,6 +32,7 @@ import { findBalanceKey, sellTest, SELL_ROUTERS } from '../lib/selltest.mjs';
 import { stickyShare, strandedShare } from '../lib/persistence.mjs';
 import { persistenceScore, flowScore, gemScore } from '../lib/gem.mjs';
 import { logsAdaptive } from '../lib/logs-adaptive.mjs';
+import { dayGroups, dayLine, readDay } from '../lib/dayswaps.mjs';
 import { feeIdentity, replayFeeGrowth, feeIdentityPath, pathIndex, priceRatio, creationCheck, feesVsAggregator, aggDay, tokenAgeRank, lpBook } from '../lib/checks.mjs';
 import { dexScreenerPairsNow } from '../lib/aggregators.mjs';
 import { installSealedLogs } from '../lib/quietlogs.mjs';
@@ -62,7 +63,7 @@ import { makeRawSession } from '../lib/d1raw.mjs';
 import { scorePass } from '../lib/d1score.mjs';
 import { readWatchList, watchSets, isWatched, choosePools, watchLine, WATCH_WORDS_SHARE } from '../lib/watch.mjs';
 
-const FLOOR = 300_000, V4_PREFILTER = 100_000, GROUP = 40;
+const FLOOR = 300_000, V4_PREFILTER = 100_000;
 // a pool under YOUNG_DAYS old is scanned from YOUNG_FLOOR (the newPools lane looks for them before liquidity arrives)
 const YOUNG_DAYS = 3, YOUNG_FLOOR = 50_000;
 const EXAMPLE_TICKET = 1000, HOLD_DAYS = 14, RERANGE_GAS = 630_000, MARKOUT_SEC = 300; // a made-up example size, not anyone's position
@@ -324,29 +325,32 @@ async function scanChain(CH, list) {
   const from = block - DAY_BLOCKS + 1;
   X.from = from;
   const v3ids = mapped.filter((p) => p.v === 3).map((p) => p.id), v4ids = mapped.filter((p) => p.v === 4).map((p) => p.id);
-  const groups = [];
   // Flash (v3) and Donate (v4) ride along: they move the fee counters without a swap (step 3b).
-  for (let i = 0; i < v3ids.length; i += GROUP) groups.push({ address: v3ids.slice(i, i + GROUP), topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, EXTRA_TOPICS.flash]] });
-  for (let i = 0; i < v4ids.length; i += GROUP) groups.push({ address: C.v4PoolManager, topics: [[SWAP_TOPICS.v4, EXTRA_TOPICS.donate], v4ids.slice(i, i + GROUP)] });
+  const groups = dayGroups({ v3ids, v4ids, poolManager: C.v4PoolManager, addrs: CH.logAddrs, topics: { v3: [SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, EXTRA_TOPICS.flash], v4: [SWAP_TOPICS.v4, EXTRA_TOPICS.donate] } });
   // Log reads skip nodes known to answer short (lib/chains.mjs noLogs) and, where a second node serves logs,
   // confirm any empty answer with it.
-  const logRpc = capRpc(makeRpc(CH.rpcs.filter((u) => !CH.noLogs.some((x) => u.includes(x))), { timeout: 30000, maxRefusals: 1000 }), chainCap);
+  const logWhy = new Map(), logRpc = capRpc(makeRpc(CH.rpcs.filter((u) => !CH.noLogs.some((x) => u.includes(x))), { timeout: 30000, maxRefusals: 1000, onRefusal: (_, w) => logWhy.set(w, (logWhy.get(w) || 0) + 1) }), chainCap);
   X.logRpc = logRpc;
   // Ethereum reads as before; another chain within its swaps cap (a group the cap stops is unread: its pools' fees null)
   const swCap = eth ? null : cap('swaps');
-  const got = await tm('swaps', () => mapLimit(groups, 2, (f) => (swCap?.over() ? null : logsAdaptive(logRpc, f, from, block, { step: CH.swapStep, maxStep: CH.swapStep, segments: eth ? 1 : 4, confirmEmpty: CH.confirmEmpty, retries: 2, ...(swCap ? { minStep: 500, budget: swCap } : {}) }))));
-  const unreadGroups = got.filter((g) => g == null).length;
-  const unreadIds = new Set(groups.flatMap((g, i) => (got[i] == null ? (Array.isArray(g.address) ? g.address : g.topics[1]) : [])));
+  // A group still unread is asked once more after the others, in halves (lib/dayswaps.mjs, caps.swapsAgain).
+  let logCalls = 0;
+  const countRpc = { ...logRpc, call: (m, q) => { logCalls++; return logRpc.call(m, q); }, callWho: (m, q, x) => { logCalls++; return logRpc.callWho(m, q, x); } }, tSwaps = Date.now();
+  const day = await tm('swaps', () => readDay(countRpc, groups, from, block, { budget: swCap, again: () => cap('swapsAgain'),
+    opts: { step: CH.swapStep, maxStep: CH.swapMax ?? CH.swapStep, segments: eth ? 1 : 4, confirmEmpty: CH.confirmEmpty, retries: 2, ...(swCap ? { minStep: 500 } : {}) } }));
+  const unreadGroups = day.st.unread, unreadIds = day.unread;
+  // the public line on what was read and why not: counts and reason words only
+  pub(`${CH.id}: ${dayLine({ ...day, seconds: Math.round((Date.now() - tSwaps) / 1000), calls: logCalls, why: new Map(logWhy) })}`);
   const seenLog = new Set();
   let dupLogs = 0;
-  const logsRead = got.filter(Boolean).flat().filter((l) => { const k = `${l.transactionHash}:${parseInt(l.logIndex, 16)}`; if (seenLog.has(k)) { dupLogs++; return false; } seenLog.add(k); return true; });
+  const logsRead = day.logs.filter((l) => { const k = `${l.transactionHash}:${parseInt(l.logIndex, 16)}`; if (seenLog.has(k)) { dupLogs++; return false; } seenLog.add(k); return true; });
   const swaps = logsRead.map(decodeSwap).filter(Boolean), extras = logsRead.map(decodeExtra).filter(Boolean);
   const byPoolEarly = new Map(), extrasByPool = new Map();
   for (const s of swaps) { if (!byPoolEarly.has(s.pool)) byPoolEarly.set(s.pool, []); byPoolEarly.get(s.pool).push(s); }
   for (const e of extras) { if (!extrasByPool.has(e.pool)) extrasByPool.set(e.pool, []); extrasByPool.get(e.pool).push(e); }
   const meta = new Map(mapped.map((p) => [p.id, p.v === 3 ? { fee: p.fee, feeProtocol: p.s.feeProtocol, dex: p.dex } : { protocolFee: p.s.protocolFee }]));
   const sums = summarize(swaps, meta);
-  Object.assign(X, { unreadIds, byPoolEarly, extrasByPool, meta, sums, swapGroups: groups.length, unreadGroups });
+  Object.assign(X, { unreadIds, byPoolEarly, extrasByPool, meta, sums, swapGroups: groups.length, unreadGroups, unreadAll: groups.length > 0 && unreadIds.size === day.st.pools });
   // The aggregator's 24 h volume for the two aggregator checks, read now, right after the day's swaps, so both describe the
   // same 24 hours (lib/aggregators.mjs dexScreenerPairsNow; 20 Dec 2026). The pool list's figure (p.aggVolumeUsd24h) is as
   // old as the list, rebuilt every 6 hours (Base's kept up to 2 days): its day ended hours before this one, and it no longer
@@ -1052,7 +1056,7 @@ async function writeOutputs() {
       // only): at most EXPLORER.perSec calls a second, perPass this pass, perDay today (every Etherscan call of the day, the
       // API counter); the key travels only in the request
       const explorer = EXPLORER.chains.includes(X.CH.id) && process.env.ETHERSCAN_KEY ? makeExplorerLogs({ getJson, key: process.env.ETHERSCAN_KEY, chainId: X.CH.etherscan, poolManager: X.CH.c.v4PoolManager, topics: FILTER_TOPICS, dayUsed: () => apis.used('etherscan') }) : null;
-      const r = await exactFeesChain({ chain: X.CH.id, pools, cache: sxCache, now: X.passT, reachMs, io: chainIo(X.CH, { budget, head: X.block }), budget, explorer, hold: X.swapGroups && X.unreadGroups === X.swapGroups ? 'swaps unread' : null });
+      const r = await exactFeesChain({ chain: X.CH.id, pools, cache: sxCache, now: X.passT, reachMs, io: chainIo(X.CH, { budget, head: X.block }), budget, explorer, hold: X.unreadAll ? 'swaps unread' : null });
       return { ...r, ms: budget.elapsed(), calls: budget.used() };
     } catch (e) { console.error(e); return { chain: X.CH.id, broke: errWord(e), changed: false }; }
   }))) : [];

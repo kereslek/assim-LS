@@ -70,6 +70,25 @@ test('pools that agree everywhere: every end confirmed; the remade 24 hours are 
   assert.ok(Math.abs(w.lpFeesUsd / usd - 1) < 0.05 && w.days === 1, `${w.lpFeesUsd / usd}`);
 });
 
+test('a chain read minutes after the first is remade to its own row of the pass, not to the hour before (planted fault: by the pass\'s one moment)', () => {
+  // the live record carries Ethereum's moment; this pool's chain was read 8 minutes later, and its swaps jumped in the last hour
+  const x = make(1), late = T + 8 * 60e3, h = x.series.h, last = h.at(-1), jump = (BigInt(Math.round(5 * x.vol * 0.00225)) * 10n ** 18n << 128n) / L0;
+  x.p.chain = 'base'; h.push({ ...last, t: late, block: last.block + 40, fg1: last.fg1 + jump }); h.splice(h.indexOf(last), 1);
+  const D = data([x]), of = (chains) => remake({ ...D, live: { ...D.live, chains } }, LIBS).out.get(x.p.id);
+  assert.equal(of([{ id: 'ethereum', gasUsd: GAS, block: 1 }, { id: 'base', gasUsd: GAS, block: last.block + 40 }]).now, late);
+  assert.equal(of([{ id: 'base', gasUsd: GAS }]).now, T - H, 'the fault: without the chain\'s own block it ends an hour early');
+  // a store from a later pass: its rows are past the chain's block and stay out
+  h.push({ ...h.at(-1), t: late + H, block: last.block + 400 });
+  assert.equal(of([{ id: 'base', gasUsd: GAS, block: last.block + 40 }]).now, late);
+});
+
+test('the pools whose last day of swaps the pass could not read are counted, with what the outside volumes say of them; never named', async () => {
+  const all = many(); for (const x of all) x.p.checks.push({ id: 'swaps-read', ok: true });
+  const r0 = await run(all); assert.match(r0.text, /the last 24 hours' swaps unread in the pass: 0 of 40 pools$/m);
+  for (const i of [3, 4, 5]) all[i].p.checks.at(-1).ok = null; all[4].vol *= 3; for (const c of all[4].p.checks) if (/aggregator/.test(c.id)) c.ok = null; all[5].p.stale = T - H; // an unread one that agrees, one DexScreener contradicts, one carried from an older pass
+  const r = await run(all); assert.match(r.text, /the last 24 hours' swaps unread in the pass: 2 of 40 pools \(ethereum v3 2\); their 24h fees against the outside volumes: 1 agree, 1 contradicted, 0 without one$/m);
+});
+
 test('planted: a 30-day fee APR 29 times too high is called wrong in the top 10%', () => {
   const v = views(many()), bad = v[3], w = bad.w['30d'];
   for (const f of ['lpFeesUsd', 'volUsd', 'protocolFeesUsd', 'feeApr', 'aggApr']) w[f] *= 29; w.net = w.feeApr - w.lvr - w.swapCost - w.gas;

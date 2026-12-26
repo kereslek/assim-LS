@@ -30,6 +30,10 @@ name: diag
 # free plan's real limits on Ethereum and Base (latency, eth_getLogs block range and answer size on a busy public pool, archive
 # state 30-730 days back against the public archive nodes, bursts and batches) and the exact-day reader's days filled per pass on
 # public pools, public nodes alone vs the provider first. Counts, statuses, spans and milliseconds only; never a key or URL path.
+# swaplogs: the scan's read of the last 24 hours' swap logs, asked again with this branch's code for the pools the last pass
+# tracked (scripts/probe-swaps.mjs: opens the sealed data here, read-only), beside the groups of 40 it asked until 26 Dec 2026:
+# groups asked and unread, pools unread, log queries, seconds and the nodes' refusals in one word each. Alone it skips the unit
+# tests, as round1 does; about 5 minutes.
 # helius: does the HELIUS_KEY secret answer (Helius free plan, Solana; the planned expansion, no scanner code uses it;
 # scripts/probe-helius.mjs): getHealth, getSlot, getVersion and a block time ~30 days back; ok/fail, statuses, milliseconds,
 # the slot and version only; never the key or the URL.
@@ -37,7 +41,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, round1, hourly, rpckeys, helius (comma list)'
+        description: 'probe, events, scan, withevents, spikes, tiers, absurd, market, apr, aggfee, round1, hourly, rpckeys, swaplogs, helius (comma list)'
         default: 'probe'
       pool:
         description: 'spikes: the pool to look at, in public market terms'
@@ -57,7 +61,7 @@ jobs:
         with:
           node-version: 22
       - name: Unit tests first
-        if: inputs.parts != 'round1'
+        if: inputs.parts != 'round1' && inputs.parts != 'swaplogs'
         run: node --test test/*.test.mjs
       - name: Fee spikes (the sealed history opened here; public log dates, ratios, spans and counts only)
         if: contains(inputs.parts, 'spikes')
@@ -111,6 +115,14 @@ jobs:
           ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}
           INFURA_KEY: ${{ secrets.INFURA_KEY }}
         run: node scripts/probe-keyrpc.mjs
+      - name: The day's swap logs as the scan reads them (the sealed pool list opened here read-only; public log counts, seconds and reason words only)
+        if: contains(inputs.parts, 'swaplogs')
+        timeout-minutes: 10
+        env:
+          LOCK_PASSPHRASE: ${{ secrets.LOCK_PASSPHRASE }}
+          ALCHEMY_KEY: ${{ secrets.ALCHEMY_KEY }}
+          INFURA_KEY: ${{ secrets.INFURA_KEY }}
+        run: node scripts/publish-data.mjs --restore && node scripts/probe-swaps.mjs
       - name: Helius (Solana RPC, the planned expansion; ok/fail, statuses, milliseconds, slot and version only)
         if: contains(inputs.parts, 'helius')
         env:

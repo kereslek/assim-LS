@@ -19,7 +19,7 @@ const FAULTS = [
   ['no back-off on a 429', 'keyrpc.mjs',
     'pauseUntil = clock() + Math.min(C.backoffMaxMs, C.backoffMs * 2 ** (rl - 1));', 'pauseUntil = 0;'],
   ['no fallback: a provider\'s skip ends the call instead of asking the next node', 'rpc.mjs',
-    "      } catch (e) {\n        if (!e?.skip) refuse(u);\n      }", "      } catch (e) {\n        if (e?.skip) return { result: null, url: null };\n        refuse(u);\n      }"],
+    "      } catch (e) {\n        if (!e?.skip) refuse(u);\n        onRefusal?.(u, refusalWord(e));\n      }", "      } catch (e) {\n        if (e?.skip) return { result: null, url: null };\n        refuse(u);\n      }"],
   ['the day\'s cap ignored', 'keyrpc.mjs',
     "if (cu.day + cost > allow) return allow < C.dayCap ? 'pace' : 'day cap';", '/* cap ignored */'],
   ['the lanes\' shares ignored', 'keyrpc.mjs',
