@@ -19,9 +19,10 @@ export const NODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'htt
 // archive state: every node that serves it; each request goes to the one that is free first
 export const STATE_NODES = Object.freeze({ ethereum: ['https://eth.drpc.org', 'https://rpc.mevblocker.io'], base: ['https://mainnet.base.org'] }); // base.drpc.org times out on long reads ("free plan"): kept for logs
 // From November 2026 on, one of the machines behind mainnet.base.org now and then gives a later block's value for an old one (found
-// in the exam, verify.mjs): Base is read from the other archive node from there on.
+// in the exam, verify.mjs). From there on every question about Base's state is put to it twice, and what does not come back the same
+// is asked of the other archive node, which is right but slow (agreed).
 export const SECOND = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://base.drpc.org' }), DOUBT = Date.UTC(2026, 10, 1) / 1000;
-export const stateNodes = (chain, at) => (chain === 'base' && at >= DOUBT ? [SECOND.base] : STATE_NODES[chain]);
+export const doubtful = (chain, at) => chain === 'base' && at >= DOUBT;
 export const LOGNODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://base.drpc.org' }); // logs of at most 100 blocks
 export const LOGS = Object.freeze({ ethereum: { url: 'https://rpc.mevblocker.io', step: 1000 }, base: { url: 'https://base.drpc.org', step: 100 } });
 
@@ -91,7 +92,9 @@ export async function rpc(url, method, params, { at, ...o } = {}) {
 
 // Many reads at one block. → [{ ok, data } | null]; a part that no node answered is null in every place.
 const freeAt = (u) => { const [, st] = hostOf(u); return st.dead ? Infinity : Math.max(st.next, Date.now()) + (st.inFlight >= st.lim.max ? 1000 : 0) + st.inFlight * 50 + (Date.now() - (st.told || 0) < 60000 ? 4000 : 0) + (Date.now() - (st.hung || 0) < 60000 ? 4000 : 0); }; // a node that said "busy" within the last minute is asked only when the others are full
-export async function multicall(chain, calls, block, { at, chunk = 1100, nodes = stateNodes(chain, at) } = {}) {
+export async function multicall(chain, calls, block, { at, chunk = 1100, nodes = null, ask = null } = {}) {
+  if (!nodes && doubtful(chain, at)) return agreed(calls, ask || ((l, n) => multicall(chain, l, block, { at, chunk, nodes: n })), STATE_NODES[chain], [SECOND[chain]]);
+  nodes ||= STATE_NODES[chain];
   const out = [];
   async function one(q) {
     const params = [{ to: MULTICALL3, data: encodeAggregate3(q) }, hx(block)];
@@ -111,6 +114,14 @@ export async function multicall(chain, calls, block, { at, chunk = 1100, nodes =
   for (let i = 0; i < calls.length; i += chunk) parts.push(calls.slice(i, i + chunk));
   for (const p of await Promise.all(parts.map(one))) out.push(...p);
   return out;
+}
+
+// Two answers of one node; where they differ (or one is missing) the second node's, if it agrees with either or says the same twice.
+export async function agreed(calls, ask, first, second) {
+  if (!calls.length) return []; const eq = (x, y) => x != null && y != null && x.ok === y.ok && x.data === y.data;
+  const [a, b] = await Promise.all([ask(calls, first), ask(calls, first)]), out = a.map((x, i) => (eq(x, b[i]) ? x : null)), odd = out.map((x, i) => (x == null ? i : -1)).filter((i) => i >= 0); if (!odd.length) return out;
+  const c = await ask(odd.map((i) => calls[i]), second), still = []; odd.forEach((i, k) => { if (eq(c[k], a[i]) || eq(c[k], b[i])) out[i] = c[k]; else still.push([i, k]); });
+  if (still.length) { const d = await ask(still.map(([i]) => calls[i]), second); still.forEach(([i, k], j) => { if (eq(c[k], d[j])) out[i] = c[k]; }); } return out; // null: not read
 }
 
 export async function mapLimit(items, n, fn) {

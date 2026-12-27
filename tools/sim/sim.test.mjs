@@ -27,7 +27,7 @@ import { finalTable } from './finaltable.mjs';
 import { verdict, chances } from './exam.mjs';
 import { classify, ROUTERS } from './volume.mjs';
 import { sampleParts, recentLogs } from './discover.mjs';
-import { logsFrom, LOGS, RECENT, stateNodes, SECOND, STATE_NODES } from './net.mjs';
+import { logsFrom, LOGS, RECENT, agreed, doubtful } from './net.mjs';
 import { settle } from './verify.mjs';
 import { execFileSync } from 'node:child_process';
 import { makeClock } from './clock.mjs';
@@ -337,7 +337,10 @@ test('who trades: a bot that buys and sells the same is told from many small tra
   const R = [...ROUTERS][0], bot = Array.from({ length: 40 }, (_, i) => ({ from: 'b', to: R, usd: i % 2 ? 100 : -100 })), crowd = Array.from({ length: 40 }, (_, i) => ({ from: 'u' + i, to: R, usd: rnd('c', i) < 0.5 ? 100 : -100 })), arb = Array.from({ length: 20 }, (_, i) => ({ from: 'a' + (i % 10), to: '0xprivate', usd: 100 }));
   const x = classify([...bot, ...crowd]); assert.ok(Math.abs(x.repeated - 0.5) < 1e-9 && Math.abs(x.balanced - 0.5) < 1e-9 && x.private === 0); const y = classify([...crowd, ...arb]); assert.ok(y.balanced === 0 && Math.abs(y.private - 1 / 3) < 1e-9); assert.equal(classify(crowd).repeated, 0);
 });
-test('a second opinion: the stored value stands when a node agrees with it, is replaced only when the second node says the same twice', () => {
+test('a second opinion: the stored value stands when a node agrees with it, is replaced only when the second node says the same twice', async () => {
   assert.deepEqual(settle([1, 'a'], [1, 'a'], null), { value: [1, 'a'], right: true, sure: true }); assert.deepEqual(settle([1], [2], [2]), { value: [2], right: false, sure: true }); assert.deepEqual(settle([1], [2], [1]), { value: [1], right: true, sure: true }); assert.equal(settle([1], [2], [3]).sure, false); assert.equal(settle([1], [2], null).sure, false);
-  assert.deepEqual(stateNodes('base', Date.UTC(2026, 11, 14) / 1000), [SECOND.base]); assert.equal(stateNodes('base', Date.UTC(2026, 5, 1) / 1000), STATE_NODES.base); assert.equal(stateNodes('ethereum', Date.UTC(2026, 11, 14) / 1000), STATE_NODES.ethereum);
+  assert.ok(doubtful('base', Date.UTC(2026, 11, 14) / 1000) && !doubtful('base', Date.UTC(2026, 5, 1) / 1000) && !doubtful('ethereum', Date.UTC(2026, 11, 14) / 1000));
+  let n = 0; const v = (x) => ({ ok: true, data: x }), truth = ['1', '2', '3', '4'], ask = async (l, node) => l.map((c) => (node === 'good' ? (c === 3 ? v('g' + n++) : v(truth[c])) : v(c === 1 && n++ % 2 ? 'later' : c === 3 ? 'x' + n++ : truth[c]))); const o = await agreed([0, 1, 2, 3], ask, 'bad', 'good');
+  assert.deepEqual(o.slice(0, 3).map((x) => x?.data), ['1', '2', '3']); assert.equal(o[3], null); // nobody says the same twice: not read
+  assert.deepEqual((await agreed([0, 1], async (l, node) => (node === 'good' ? l.map((c) => v(truth[c])) : l.map(() => null)), 'bad', 'good')).map((x) => x?.data), ['1', '2']); // the first node silent: the second one twice
 });
