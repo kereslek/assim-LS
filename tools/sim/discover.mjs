@@ -10,6 +10,9 @@ import { LOGNODE, rpc, hx, mapLimit } from './net.mjs';
 import { HOUR } from './period.mjs';
 
 export const SAMPLE = Object.freeze({ blocks: 100, everyH: { ethereum: 4, base: 2 } });
+// A sample watches the same stretch of time all year: 100 blocks, and on Base, whose blocks came every 2 seconds until 5 November
+// 2026 and every 0.2 seconds since, the blocks of the same 200 seconds, asked 100 at a time (the free node's most).
+export const sampleParts = (chain, t, clock) => { const b = clock(chain, t), n = chain === 'base' ? b - clock(chain, t - 2 * SAMPLE.blocks) : SAMPLE.blocks, o = []; for (let a = b - n + 1; a <= b; a += SAMPLE.blocks) o.push([a, Math.min(b, a + SAMPLE.blocks - 1)]); return o; };
 export const writeGz = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', zlib.gzipSync(JSON.stringify(o))); fs.renameSync(f + '.tmp', f); };
 export const readGz = (f) => JSON.parse(zlib.gunzipSync(fs.readFileSync(f)));
 
@@ -38,10 +41,9 @@ export async function discover({ dir, clock, from, to, chains = ['ethereum', 'ba
     await mapLimit(ts, 3, async (t) => {
       const f = path.join(dir, 'discover', chain, `${t}.json.gz`);
       if (fs.existsSync(f)) { cached++; onSample?.(chain, t, true); return; }
-      const b = clock(chain, t);
-      // the 100 blocks that end at t: seen at t means traded before t
-      const logs = await rpc(LOGNODE[chain], 'eth_getLogs', [{ topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, SWAP_TOPICS.v4]], fromBlock: hx(b - SAMPLE.blocks + 1), toBlock: hx(b) }], { at: t });
-      if (!Array.isArray(logs)) { miss++; return; }
+      const b = clock(chain, t), logs = [];
+      // the blocks that end at t: seen at t means traded before t
+      for (const [x, y] of sampleParts(chain, t, clock)) { const l = await rpc(LOGNODE[chain], 'eth_getLogs', [{ topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, SWAP_TOPICS.v4]], fromBlock: hx(x), toBlock: hx(y) }], { at: t }); if (!Array.isArray(l)) { miss++; return; } for (const q of l) logs.push(q); } // a part not read: the sample is not read
       writeGz(f, { t, block: b, logs: logs.length, pools: foldSample(logs) }); onSample?.(chain, t, false);
       if (++done % 20 === 0) log(`${chain}: ${done} samples read, ${ts.length - done - cached} to go`);
     });

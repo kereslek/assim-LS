@@ -47,3 +47,5 @@ export async function aliveList(gauges, { from, to, ask, H = 3600, log = () => {
   }
   return out;
 }
+// An earlier list goes on with a later one: only what changed after its last word is added.
+export function joinLives(a, b) { if (!a?.length) return b || []; const o = [...a]; for (const [t, x] of b || []) if (t > o.at(-1)[0] && x !== o.at(-1)[1]) o.push([t, x]); return o; }

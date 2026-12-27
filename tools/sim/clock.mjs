@@ -26,7 +26,7 @@ export async function ethMidnights(dir, from, to) {
       g += Math.max(1, Math.floor((T - ts) / 12.1));
     }
     c[T] = g; known.push([T, g]);
-    fs.writeFileSync(f, JSON.stringify(c));
+    fs.writeFileSync(f + '.tmp', JSON.stringify(c)); fs.renameSync(f + '.tmp', f);
   }
   return c;
 }

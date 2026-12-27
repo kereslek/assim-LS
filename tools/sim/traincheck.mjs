@@ -3,7 +3,7 @@
 // (validate.mjs has the method); the swaps a wallet refused are asked too. What was asked once is kept and not asked again. Writes DIR/check-<chain>.json: quotes and fee corrections for the next pass of trainrun.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
-import { MONTHS, FIRST, DAY, HOUR, isoH } from './period.mjs';
+import { RUN as MONTHS, RUN_FIRST as FIRST, DAY, HOUR, isoH } from './period.mjs';
 import { makeClock } from './clock.mjs';
 import { loadData } from './dataset.mjs';
 import { readGz } from './discover.mjs';
@@ -39,7 +39,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; }, chain = arg('chain'), dir = path.resolve(arg('data', process.env.SIM_DATA)), out = path.resolve(arg('out')), what = arg('what', 'swaps,ranges').split(',');
   const clock = makeClock(JSON.parse(fs.readFileSync(path.join(dir, 'eth-midnights.json'), 'utf8'))), f = path.join(out, `check-${chain}.json`), J = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : { quotes: {}, fix: {} }, SEEN = (J.seen ||= {}), months = MONTHS.filter((m) => !arg('months') || arg('months').split(',').includes(m.id));
   const W = fs.readdirSync(out).filter((x) => x.endsWith('.json') && !/^(audits|check|judged)/.test(x)).map((x) => JSON.parse(fs.readFileSync(path.join(out, x), 'utf8'))).filter((r) => r.g.chain === chain && !r.g.idle);
-  if (!W.length) { fs.writeFileSync(f, JSON.stringify(J)); console.log('no wallets to check'); process.exit(0); }
+  if (!W.length) { whole(JSON.stringify(J)); console.log('no wallets to check'); process.exit(0); }
+  const whole = (x) => { fs.writeFileSync(f + '.tmp', x); fs.renameSync(f + '.tmp', f); }; // a stop in the middle never leaves half a file
   // every answer is kept, in order of the amount asked about
   for (const [k, v] of Object.entries(J.quotes)) if (!Array.isArray(v[0])) J.quotes[k] = [v];
   const keep = (k, raw, x) => { const l = (J.quotes[k] ||= []); if (!l.some((q) => Math.abs(raw / q[0] - 1) < 0.002)) { l.push([raw, x]); l.sort((a, c) => a[0] - c[0]); } };
@@ -89,9 +90,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         fixes[q.w + '|' + q.key] = fac; if (Math.abs(fac - 1) > 1e-4) fixes[q.key] = fac;
       }
     }
-    fs.writeFileSync(f, JSON.stringify({ quotes: J.quotes, seen: SEEN, fix: { ...J.fix, ...fixes } })); console.log(m.id, JSON.stringify(Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, Math.round(v)]))));
+    whole(JSON.stringify({ quotes: J.quotes, seen: SEEN, fix: { ...J.fix, ...fixes } })); console.log(m.id, JSON.stringify(Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, Math.round(v)]))));
   }
-  if (what.includes('ranges')) fs.writeFileSync(f, JSON.stringify({ quotes: J.quotes, seen: SEEN, fix: fixes }));
+  if (what.includes('ranges')) whole(JSON.stringify({ quotes: J.quotes, seen: SEEN, fix: fixes }));
   console.log(`swaps: ${tot.swaps} legs, $${Math.round(tot.usd)}; median off ${pc(quant(errs, 0.5))}, nine in ten within ${pc(quant(errs, 0.9))}; the engine was too kind by $${tot.kind.toFixed(0)}; not answered ${tot.refused}; refused by the wallets as too dear ${tot.declined}`);
   console.log(`ranges: ${tot.ranges}, ${tot.tight} bounded on both sides nearly all the time; fees $${Math.round(tot.fees)}, over what the ticks allow by $${tot.over.toFixed(0)}, under by $${tot.under.toFixed(0)}`);
   for (const [, s] of worst.sort((x, y) => y[0] - x[0]).slice(0, 12)) console.log('  ', s); console.log(JSON.stringify(netStats.byHost));

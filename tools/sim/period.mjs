@@ -20,6 +20,14 @@ export function assertOpen(t, env = process.env) {
 }
 // The training year in months that run from the 26th; each is loaded with the 30 days before it. FIRST is the first warm-up day.
 const m26 = (y, m) => utc(y, m, 26);
-export const MONTHS = Object.freeze([[2025, 12], [2026, 1], [2026, 2], [2026, 3], [2026, 4], [2026, 5], [2026, 6], [2026, 7], [2026, 8]].map(([y, m]) => Object.freeze({ id: `${y}-${String(m).padStart(2, '0')}`, from: m26(y, m), to: m === 12 ? m26(y + 1, 1) : m26(y, m + 1) })));
+const months = (l) => Object.freeze(l.map(([y, m]) => Object.freeze({ id: `${y}-${String(m).padStart(2, '0')}`, from: m26(y, m), to: m === 12 ? m26(y + 1, 1) : m26(y, m + 1) })));
+export const MONTHS = months([[2025, 12], [2026, 1], [2026, 2], [2026, 3], [2026, 4], [2026, 5], [2026, 6], [2026, 7], [2026, 8]]);
+export const EXAM_MONTHS = months([[2026, 9], [2026, 10], [2026, 11]]);
 export const FIRST = m26(2025, 11);
+// What a run is about (SIM_PERIOD): the training year; `dry`, its last quarter treated as if it were the exam, to rehearse it;
+// or the exam itself, which every reader still refuses unless SIM_EXAM=open. RUN_FIRST: the first moment its months look back to.
+export const PERIODS = Object.freeze({ train: MONTHS, dry: Object.freeze(MONTHS.slice(-3)), exam: EXAM_MONTHS });
+export const PERIOD = process.env.SIM_PERIOD || 'train';
+if (!PERIODS[PERIOD]) throw new Error('no such period: ' + PERIOD);
+export const RUN = PERIODS[PERIOD], RUN_FIRST = PERIOD === 'train' ? FIRST : RUN[0].from - 37 * DAY; // 30 days of history and the week the sample rule looks back on
 export const isoH = (t) => new Date(t * 1000).toISOString().slice(0, 13); // 2026-08-27T05

@@ -7,12 +7,12 @@
 // months are not in the list, and every read refuses them (period.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
-import { DAY, HOUR, FIRST, MONTHS } from './period.mjs';
+import { DAY, HOUR, RUN as MONTHS, RUN_FIRST as FIRST, PERIOD, assertOpen } from './period.mjs';
 import { ethMidnights, makeClock } from './clock.mjs';
 import { discover, SAMPLE } from './discover.mjs';
 import { STEPS } from './collect.mjs';
 import { netStats, multicall } from './net.mjs';
-import { aliveCall, aliveList } from './aero.mjs';
+import { aliveCall, aliveList, joinLives } from './aero.mjs';
 import { decodeWords } from '../../lib/abi.mjs';
 
 const what = process.argv[2], arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
@@ -20,7 +20,8 @@ const dir = path.resolve(arg('data', process.env.SIM_DATA || 'sim-data')), LEAD 
 export const LIST = [...MONTHS].reverse(); // newest first
 const now = () => Date.now() / 1000, stamp = () => new Date().toISOString().slice(11, 19), log = (s) => console.log(stamp(), s);
 const jread = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
-const prog = (who) => path.join(dir, `progress-${who}.json`);
+const prog = (who) => path.join(dir, `progress-${PERIOD === 'train' ? '' : PERIOD + '-'}${who}.json`);
+assertOpen(MONTHS.at(-1).to); // the exam's months only with the exam opened
 const put = (who, o) => { const f = prog(who); fs.writeFileSync(f + '.tmp', JSON.stringify(o)); fs.renameSync(f + '.tmp', f); };
 
 if (what === 'discover') {
@@ -59,6 +60,7 @@ if (what === 'collect') {
 if (what === 'alive') { // once the lists of pools are complete: which gauges took stakes, and when
   const meta = jread(path.join(dir, 'meta-base.json')), used = new Set(MONTHS.flatMap((m) => jread(path.join(dir, `follow-base-${m.id}.json`), { pools: [] }).pools.map((p) => p.id))), gauges = [...new Set([...used].map((id) => meta.pools[id]?.gauge).filter(Boolean))], clock = makeClock(await ethMidnights(dir, FIRST - DAY, MONTHS.at(-1).to));
   const ask = async (l, t) => (await multicall('base', l.map(aliveCall), clock('base', t), { at: t })).map((r) => (r?.ok ? Number(decodeWords(r.data)[0]) : null)), o = await aliveList(gauges, { from: FIRST, to: MONTHS.at(-1).to, ask, log }), f = path.join(dir, 'alive-base.json');
+  for (const [g, l] of Object.entries(jread(f, {}))) o[g] = joinLives(l, o[g]); // what an earlier run found stays as it was
   fs.writeFileSync(f + '.tmp', JSON.stringify(o)); fs.renameSync(f + '.tmp', f); log(`${gauges.length} gauges; ${Object.values(o).filter((l) => l.some((x) => x[1] === 0)).length} were killed at some time, ${Object.values(o).filter((l) => !l.length).length} never read`);
 }
 if (what === 'status') {

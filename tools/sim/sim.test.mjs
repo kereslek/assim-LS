@@ -19,10 +19,15 @@ import { inside } from './validate.mjs';
 import { fakeRaw, fakeData, COIN, CAKE } from './fake.mjs';
 import { paidBetween, rewardGain, gaugeAt } from './farm.mjs';
 import { USDC, WETH } from './coins.mjs';
-import { aliveList, aliveAt } from './aero.mjs';
+import { aliveList, aliveAt, joinLives } from './aero.mjs';
 import { fingerprint, PROTOCOL } from './protocol.mjs';
+import { policyOf } from './trainrun.mjs';
 import { judge, kept, compare, patient } from './judge.mjs';
 import { finalTable } from './finaltable.mjs';
+import { verdict, chances } from './exam.mjs';
+import { sampleParts } from './discover.mjs';
+import { execFileSync } from 'node:child_process';
+import { makeClock } from './clock.mjs';
 import { start as startMonths, runTo, carry, flush } from './months.mjs';
 
 const T = 24 * 20, H0 = 24 * 8, H1 = T - 1;
@@ -297,4 +302,26 @@ test('the judge: a planted switch is found and named, the finalists follow the r
   const sold = { ...J.grid[0], trades: [{ h: MONTHS[3].from / 3600 + 5, inV: 100, cost: 53 }, { h: MONTHS[3].from / 3600 + 9, inV: 100, cost: 2 }], daily: J.grid[0].daily.map(([h, v]) => [h + MONTHS[0].from / 3600, v]) }, [eased] = patient([sold]); assert.ok(Math.abs(eased.end - sold.end - 50) < 1e-9 && eased.months[2][1] === sold.months[2][1] && Math.abs(eased.months[3][1] - sold.months[3][1] - 50) < 1e-9 && eased.daily[1][1] === sold.daily[1][1]);
   assert.deepEqual(compare(J, J).changed, []); assert.ok(compare(J, J).finalists.every((x) => x.same)); const C = compare(J, N); assert.ok(C.finalists.find((x) => x.id === 'F').there === N.finalists.some((x) => x.id === 'F') && C.changed.some((x) => x.group === 'est') && !C.finalists.find((x) => x.id === 'E').same);
   const F = [J.grid[0], J.grid[1]], t = finalTable(F, J.ba, { wash: [{ ...F[0], end: F[0].end - 0.1 * F[0].start }] }); assert.ok(Math.abs(t.rows[0].gain - t.rows[0].stress.wash - 0.1) < 1e-9); assert.equal(t.rows[1].stress.wash, null); assert.ok(Math.abs(t.rows[0].thirds.reduce((a, b) => a + b, 0) / 1000 - t.rows[0].gain) < 1e-9);
+});
+
+test('the exam: passes only what beats holding ETH, its blind twins and chance; a finalist without twins gets no verdict', () => {
+  const run = (id, chain, over, o = {}) => { let v = 1000; const usd = 1000, daily = [[0, v]]; for (let d = 1; d <= 91; d++) { v += usd * (0.01 * (rnd('m', d) - 0.5) + (o.eth ? 0 : 0.006 * (rnd('x', id, d) - 0.5)) + over); daily.push([d * 24, v]); } return { g: { id, chain, ...o }, start: usd, end: v, daily, hourly: daily, months: [['2026-06', daily[31][1]], ['2026-07', daily[61][1]], ['2026-08', v]], led: {}, later: [] }; };
+  const base = ['ethereum', 'base'].map((c) => run(`hold ETH (${c})`, c, 0, { eth: true })), F = [run('A', 'base', 0.004), run('B', 'ethereum', -0.002), run('C', 'base', 0.0001), run('D', 'base', 0.004)];
+  const T = F.flatMap((f) => Array.from({ length: 20 }, (_, i) => run(`${f.g.id} blind ${i + 1}`, f.g.chain, f.g.id === 'D' ? 0.008 : 0, { twinOf: f.g.id }))), V = Object.fromEntries(verdict(F, base, T).map((v) => [v.id, v]));
+  assert.ok(V.A.passes && V.A.p < 0.05); assert.ok(!V.B.passes && !V.B.beatsEth); assert.ok(!V.C.passes && V.C.p > 0.05); assert.ok(!V.D.passes && V.D.beatsEth && !V.D.beatsTwins); // D: good, but no better than picking blindly
+  const both = [...T, ...Array.from({ length: 20 }, (_, i) => run(`A any pool ${i + 1}`, 'base', 0.008, { twinOf: 'A', anyPool: true }))]; assert.ok(!verdict(F, base, both)[0].passes); // two kinds of twins: both medians count
+  assert.throws(() => verdict(F, base, T.filter((x) => x.g.twinOf !== 'C')), /no blind twins/);
+  const B = draws(91, { reps: 400 }), noise = Array.from({ length: 5 }, (_, k) => Array.from({ length: 91 }, (_, i) => rnd('q', k, i) - 0.5)), c = chances(noise, B), rc = realityCheck(noise, B); assert.equal(c[rc.which], rc.p); assert.ok(c.every((x) => x >= rc.p));
+});
+test('the exam\'s months: another name, the same rules; locked without the word; Base\'s samples watch 200 seconds before and after its blocks got faster', () => {
+  const ask = (env, code) => execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, SIM_EXAM: '', ...env }, cwd: new URL('.', import.meta.url).pathname, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim(), say = "import { RUN, RUN_FIRST, EXAM_FROM, EXAM_TO, assertOpen } from './period.mjs'; console.log(RUN.length, RUN[0].from === EXAM_FROM, RUN.at(-1).to === EXAM_TO, (RUN[0].from - RUN_FIRST) / 86400); assertOpen(RUN.at(-1).to);";
+  assert.equal(ask({ SIM_PERIOD: 'dry' }, say), '3 false false 37'); assert.throws(() => ask({ SIM_PERIOD: 'exam' }, say)); assert.equal(ask({ SIM_PERIOD: 'exam', SIM_EXAM: 'open' }, say), '3 true true 37'); assert.throws(() => ask({ SIM_PERIOD: 'other' }, say));
+  assert.equal(ask({ SIM_PERIOD: 'dry' }, "import { fingerprint } from './protocol.mjs'; console.log(fingerprint());"), fingerprint());
+  const clock = makeClock({}), t = Date.UTC(2026, 8, 1) / 1000, p = sampleParts('base', t, clock); assert.equal(p.length, 1); assert.equal(p[0][1] - p[0][0], 99); assert.equal(p[0][1], clock('base', t));
+  const fast = (c, x) => (x >= 1000 ? 5000 + (x - 1000) * 5 : 5000 - Math.floor((1000 - x) / 2)), q = sampleParts('base', 2000, fast); assert.equal(q.length, 10); assert.equal(q[0][0], 10000 - 999); assert.equal(q.at(-1)[1], 10000); assert.ok(q.every(([a, b], i) => b - a === 99 && (!i || a === q[i - 1][1] + 1)));
+  assert.equal(sampleParts('ethereum', 86400, () => 777).length, 1); assert.deepEqual(joinLives([[0, 0], [5, 1]], [[3, 1], [9, 0], [12, 1]]), [[0, 0], [5, 1], [9, 0], [12, 1]]); assert.deepEqual(joinLives(null, [[1, 1]]), [[1, 1]]); assert.deepEqual(joinLives([[0, 1]], undefined), [[0, 1]]);
+});
+test('blind twins of a scenario: among its pair, and among all pools of its class', () => {
+  const f = { ...SCENARIOS.find((x) => x.id === 'S14'), id: 'F' }, a = policyOf({ ...f, id: 'F blind 3', twinOf: 'F', seed: 3 }), b = policyOf({ ...f, id: 'F any pool 3', twinOf: 'F', seed: 3, anyPool: true }), o = policyOf(f);
+  assert.equal(a.rank, 'random'); assert.equal(a.seed, 3); assert.equal(typeof a.pick, 'function'); assert.equal(b.pick, null); assert.ok(b.minTvl > 0); assert.equal(o.rank, 'net'); for (const k of ['k', 'farm', 'trigger', 'n', 'home', 'maxShare']) assert.ok(a[k] === o[k] && b[k] === o[k], k);
 });

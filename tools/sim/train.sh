@@ -12,11 +12,12 @@ K="$O/pass/check-$C.json"; [ -n "${SEED:-}" ] && [ ! -f "$K" ] && cp "$SEED/chec
 known=""; [ -f "$K" ] && known="--check $K" # answers from an earlier start or from SEED
 node tools/sim/trainrun.mjs $D $W --twins 0 $known --out "$O/pass" | quiet
 last=none
-for i in 1 2 3 4 5; do
+for i in $(seq 1 ${ROUNDS:-5}); do
   node tools/sim/traincheck.mjs $D --out "$O/pass" 2>&1 | quiet; now=$(md5sum < "$K"); [ "$now" = "$last" ] && break; last="$now" # nothing new was asked or corrected: settled
-  [ $i = 5 ] || node tools/sim/trainrun.mjs $D $W --twins 0 --check "$K" --out "$O/pass" | quiet
+  [ $i = ${ROUNDS:-5} ] || node tools/sim/trainrun.mjs $D $W --twins 0 --check "$K" --out "$O/pass" | quiet
 done
 node tools/sim/trainrun.mjs $D $W --check "$K" --out "$O/final" | quiet
+[ "${STRESS:-}" = no ] && { echo "$C: runs done"; exit 0; }
 [ "${WHO%% *}" = twins ] && { echo "$C: the finalists' blind twins done"; exit 0; }
 for s in sandwiched refused blackout wash; do node tools/sim/trainrun.mjs $D $W --twins 0 --check "$K" --normal "$O/final" --stress $s --out "$O/stress-$s" | quiet | tail -1; done
 echo "$C: training runs done"

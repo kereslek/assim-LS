@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PROTOCOL } from './protocol.mjs';
 import { FACTORS } from './grid.mjs';
-import { MONTHS } from './period.mjs';
+import { MONTHS, RUN, PERIOD } from './period.mjs';
 import { draws, realityCheck, quantile, range, mean, maxDrawdown } from './stats.mjs';
 import { rnd } from './policies.mjs';
 
 const key = (x) => JSON.stringify(x);
 export function load(dir) { return fs.readdirSync(dir).filter((f) => f.endsWith('.json') && !/^(audits|quotes|fix|check|judged)/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))); }
 // Profit per $1,000 of start money in each third.
-export function thirdsOf(r, months = r.months, start = r.start) { const at = new Map(months); let v = start; return PROTOCOL.thirds.map((t) => { const e = at.get(t.at(-1)); if (e == null) return null; const x = ((e - v) / start) * 1000; v = e; return x; }); }
+export const THIRDS = PERIOD === 'train' ? PROTOCOL.thirds : RUN.map((m) => [m.id]); // outside the training year: its three months
+export function thirdsOf(r, months = r.months, start = r.start) { const at = new Map(months); let v = start; return THIRDS.map((t) => { const e = at.get(t.at(-1)); if (e == null) return null; const x = ((e - v) / start) * 1000; v = e; return x; }); }
 export function clip(y, [lo, hi] = PROTOCOL.clip) { const a = quantile(y, lo), b = quantile(y, hi); return y.map((x) => Math.min(b, Math.max(a, x))); }
 
 // Every value's own effect with the other switches held equal: least squares on one 0/1 column per value, each switch's

@@ -6,10 +6,10 @@
 // Writes one file per wallet: a row a day, every range, every swap; blind twins and later starts as their value a month.
 import fs from 'node:fs';
 import path from 'node:path';
-import { MONTHS, FIRST, DAY, HOUR } from './period.mjs';
+import { RUN as MONTHS, RUN_FIRST as FIRST, DAY, HOUR } from './period.mjs';
 import { loadData } from './dataset.mjs';
 import { indexPairs, Wallet } from './engine.mjs';
-import { Policy } from './policies.mjs';
+import { Policy, DEFAULT } from './policies.mjs';
 import { Features } from './features.mjs';
 import { makeGrid, SCENARIOS, PILOT10, scenarioPolicy, toPolicy } from './grid.mjs';
 import { PROTOCOL } from './protocol.mjs';
@@ -29,17 +29,21 @@ export const BASELINES = Object.freeze([
   ...Array.from({ length: 20 }, (_, i) => ({ id: `random pools ${i + 1}`, home: 'usdc', policy: { classes: ['major', 'est'], rank: 'random', seed: i + 1, k: 1, trigger: 'exit', n: 1, better: null, payback: null, minScore: -Infinity } })),
 ].map((x) => Object.freeze({ usd: 25_000, baseline: true, ...x })));
 export const blindOf = (o, seed) => ({ ...o, rank: 'random', seed, better: null, payback: null, minScore: -Infinity }); // the same rules, pools at random
-export const policyOf = (g) => (g.idle ? null : g.policy ? g.policy : g.scenario ? scenarioPolicy(g) : g.twinOf ? blindOf(toPolicy(g), g.seed) : toPolicy(g));
+const ownPolicy = (g) => (g.idle ? null : g.policy ? g.policy : g.scenario ? scenarioPolicy(g) : toPolicy(g));
+// A scenario names its pair, so it has two kinds of blind twin: at random among the pools of its pair (as picked), and among all pools
+// of its class (anyPool; those hold at least what every other wallet asks of a pool).
+export const policyOf = (g) => { const o = ownPolicy(g); return !g.twinOf ? o : blindOf(g.anyPool ? { ...o, pick: null, minTvl: DEFAULT.minTvl } : o, g.seed); };
 
 function build(chain) {
   const who = arg('who', 'all'), out = [];
   if (who === 'grid' || who === 'all') out.push(...makeGrid().filter((g) => g.chain === chain));
   if ((who === 'scenarios' || who === 'all') && chain === 'base') out.push(...SCENARIOS);
   if (who === 'pilot' || who === 'all') out.push(...PILOT10.filter((g) => g.chain === chain).map((g) => ({ ...g, pilot: true }))); // tested before: counted in the luck test
-  if (who === 'baselines' || who === 'all') out.push(...BASELINES.map((b) => ({ ...b, id: `${b.id} (${chain})`, chain })));
-  const fin = /^(finalists|twins)$/.test(who) ? JSON.parse(fs.readFileSync(arg('judged'), 'utf8')).finalists.filter((g) => g.chain === chain) : [];
-  if (who === 'twins') out.push(...fin.filter((g) => !g.scenario).flatMap((g) => Array.from({ length: PROTOCOL.twins }, (_, i) => ({ ...g, id: `${g.id} blind ${i + 1}`, twinOf: g.id, seed: i + 1 })))); // the finalists' blind twins as wallets of their own, so that the chain is asked about every one of their swaps too
-  if (who === 'finalists') out.push(...fin); // as judge.mjs built them, from the training months alone
+  if (who === 'baselines' || who === 'all' || who === 'exam') // the exam: the finalists beside the baselines and the random picks
+    out.push(...BASELINES.map((b) => ({ ...b, id: `${b.id} (${chain})`, chain })));
+  const fin = /^(finalists|twins|exam)$/.test(who) ? JSON.parse(fs.readFileSync(arg('judged'), 'utf8')).finalists.filter((g) => g.chain === chain) : [];
+  if (who === 'twins') out.push(...fin.flatMap((g) => (g.scenario ? [false, true] : [false]).flatMap((any) => Array.from({ length: PROTOCOL.twins }, (_, i) => ({ ...g, id: `${g.id} ${any ? 'any pool' : 'blind'} ${i + 1}`, twinOf: g.id, seed: i + 1, ...(any ? { anyPool: true } : {}) }))))); // the finalists' blind twins as wallets of their own, so that the chain is asked about every one of their swaps too
+  if (who === 'finalists' || who === 'exam') out.push(...fin); // as judge.mjs built them, from the training months alone
   const only = arg('only'); return only ? out.filter((g) => only.split(',').includes(g.id)) : out;
 }
 const [part, parts] = (arg('part') || '0/1').split('/').map(Number), chain = arg('chain'), dir = path.resolve(arg('data', process.env.SIM_DATA || 'sim-data')), outDir = path.resolve(arg('out', 'train-out'));

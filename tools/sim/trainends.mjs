@@ -4,7 +4,7 @@
 // traincheck.mjs already; this asks whether what stands out is real, and says when nothing can confirm it.)
 import fs from 'node:fs';
 import path from 'node:path';
-import { MONTHS, FIRST, DAY, HOUR } from './period.mjs';
+import { RUN as MONTHS, RUN_FIRST as FIRST, DAY, HOUR } from './period.mjs';
 import { makeClock } from './clock.mjs';
 import { loadData } from './dataset.mjs';
 import { indexPairs } from './engine.mjs';

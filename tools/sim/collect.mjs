@@ -74,6 +74,8 @@ async function meta({ dir, window = [], chains = CHAINS, log = console.log }) {
       jwrite(f, M); log(`${chain}: ${Object.keys(M.pools).length} pools known`);
     }
     const last = samples.at(-1);
+    // a gauge can be made after its pool was first seen: pools without one that traded in this span are asked again
+    const bare = [...seen.keys()].filter((id) => isAero(M.pools[id] || {}) && !M.pools[id].gauge); if (bare.length) { const gg = await multicall(chain, bare.map(gaugeCall), last.block, { at: last.t }); let n = 0; bare.forEach((id, i) => { const a = addr(gg[i]); if (a && a !== ZERO) { M.pools[id].gauge = a; n++; } }); if (n) log(`${chain}: ${n} pools have a gauge now that had none`); }
     const toks = [...new Set(Object.values(M.pools).filter((p) => p.t0).flatMap((p) => [p.t0, p.t1]))].filter((t) => t !== ZERO && !M.tokens[t]);
     const ta = await multicall(chain, toks.flatMap((t) => [{ target: t, data: SEL['symbol()'] }, { target: t, data: SEL['decimals()'] }]), last.block, { at: last.t });
     toks.forEach((t, i) => { if (ta[2 * i] && ta[2 * i + 1]) M.tokens[t] = { sym: readSymbol(ta[2 * i]), d: num(ta[2 * i + 1]) }; });
