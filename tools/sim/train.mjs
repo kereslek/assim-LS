@@ -1,4 +1,5 @@
 // The long collection: the whole training year, month by month, newest first, so that a cut-off still leaves whole months.
+//   node tools/sim/train.mjs alive               after the collection: which Aerodrome gauges could be staked in, hour by hour
 //   node tools/sim/train.mjs discover            swap samples (its own process: log reads have their own pace)
 //   node tools/sim/train.mjs collect --chain C   everything else for each month, as soon as its samples are there
 //   node tools/sim/train.mjs status              what is done and when the rest should be
@@ -10,7 +11,9 @@ import { DAY, HOUR, FIRST, MONTHS } from './period.mjs';
 import { ethMidnights, makeClock } from './clock.mjs';
 import { discover, SAMPLE } from './discover.mjs';
 import { STEPS } from './collect.mjs';
-import { netStats } from './net.mjs';
+import { netStats, multicall } from './net.mjs';
+import { aliveCall, aliveList } from './aero.mjs';
+import { decodeWords } from '../../lib/abi.mjs';
 
 const what = process.argv[2], arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const dir = path.resolve(arg('data', process.env.SIM_DATA || 'sim-data')), LEAD = 30 * DAY, RULE = 7 * DAY, WARM = 14 * DAY;
@@ -53,6 +56,11 @@ if (what === 'collect') {
   log(`${chain}: all months done`);
 }
 
+if (what === 'alive') { // once the lists of pools are complete: which gauges took stakes, and when
+  const meta = jread(path.join(dir, 'meta-base.json')), used = new Set(MONTHS.flatMap((m) => jread(path.join(dir, `follow-base-${m.id}.json`), { pools: [] }).pools.map((p) => p.id))), gauges = [...new Set([...used].map((id) => meta.pools[id]?.gauge).filter(Boolean))], clock = makeClock(await ethMidnights(dir, FIRST - DAY, MONTHS.at(-1).to));
+  const ask = async (l, t) => (await multicall('base', l.map(aliveCall), clock('base', t), { at: t })).map((r) => (r?.ok ? Number(decodeWords(r.data)[0]) : null)), o = await aliveList(gauges, { from: FIRST, to: MONTHS.at(-1).to, ask, log }), f = path.join(dir, 'alive-base.json');
+  fs.writeFileSync(f + '.tmp', JSON.stringify(o)); fs.renameSync(f + '.tmp', f); log(`${gauges.length} gauges; ${Object.values(o).filter((l) => l.some((x) => x[1] === 0)).length} were killed at some time, ${Object.values(o).filter((l) => !l.length).length} never read`);
+}
 if (what === 'status') {
   const d = jread(prog('discover'), null), eta = (m) => (m == null || !Number.isFinite(m) ? '?' : m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`);
   if (d) for (const c of ['ethereum', 'base']) { const left = d.all[c] - d.n[c], pace = d.fresh[c] / Math.max(1, d.t - d.t0); console.log(`samples ${c}: ${((100 * d.n[c]) / d.all[c]).toFixed(0)}%, ${eta(left / pace / 60)} left`); }

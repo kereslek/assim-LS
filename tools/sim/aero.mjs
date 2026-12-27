@@ -30,3 +30,20 @@ export function readAero(p, q) {
 }
 export const aeroPoolCall = (factory, p) => ({ target: factory, data: encodeCall('getPool(address,address,int24)', [{ t: 'address', v: p.t0 }, { t: 'address', v: p.t1 }, { t: 'int', v: p.spacing }]) });
 export const gaugeCall = (id) => ({ target: AERO.voter, data: encodeCall('gauges(address)', [{ t: 'address', v: id }]) });
+
+// The Voter can kill a gauge. Those staked there go on being paid from the week's coins, but nobody new can stake: such gauges pay
+// a fortune to almost nobody, and it cannot be had. alive-base.json: per gauge [[second, 1 | 0], …], its changes to the hour.
+// (Found when the best tenth of the first Base training pass was checked: one killed gauge had made four wallets rich.)
+export const aliveCall = (gauge) => ({ target: AERO.voter, data: encodeCall('isAlive(address)', [{ t: 'address', v: gauge }]) });
+export const aliveAt = (list, t) => { let a = null; for (const [s, x] of list || []) { if (s > t) break; a = x; } return a; }; // null: not known, and then nobody stakes
+// Asked at every midnight; a change is then looked for hour by hour. ask(gauges, t) → [1 | 0 | null]
+export async function aliveList(gauges, { from, to, ask, H = 3600, log = () => {} }) {
+  const out = Object.fromEntries(gauges.map((g) => [g, []])), was = new Map(); let miss = 0;
+  for (let t = from; t <= to; t += 24 * H) {
+    const a = await ask(gauges, t), turned = [];
+    gauges.forEach((g, i) => { if (a[i] == null) { miss++; return; } if (!was.has(g)) out[g].push([t, a[i]]); else if (was.get(g)[1] !== a[i]) turned.push([g, was.get(g)[0], a[i]]); was.set(g, [t, a[i]]); });
+    for (const [g, t0, x] of turned) { let lo = t0, hi = t; while (hi - lo > H) { const m = lo + Math.floor((hi - lo) / 2 / H) * H, [y] = await ask([g], m); if (y == null) break; if (y === x) hi = m; else lo = m; } out[g].push([hi, x]); }
+    if (Math.round((t - from) / 86400) % 50 === 0) log(`gauges alive: day ${Math.round((t - from) / 86400)}, ${Object.values(out).filter((l) => l.at(-1)?.[1] === 0).length} killed so far, ${miss} not read`);
+  }
+  return out;
+}

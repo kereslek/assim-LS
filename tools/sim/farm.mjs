@@ -15,6 +15,7 @@ import { MULTICALL3 } from '../../lib/multicall.mjs';
 import { multicall, mapLimit } from './net.mjs';
 import { writeGz, readGz } from './discover.mjs';
 import { DAY, HOUR, isoH } from './period.mjs';
+import { aliveAt } from './aero.mjs';
 import { bridgeShare, hourTicks, fineTick } from './fees.mjs';
 
 export const FARM = Object.freeze({ base: Object.freeze({ chef: '0xc6a2db661d5a5690172d8eb0a7dea2d3008665a3', cake: '0x3055913c90fcc1a6ce9a358911721eeb942013a1', nft: '0x46a15b0b27311cedf172ab29e4f4766fbe7f4364' }) });
@@ -103,14 +104,14 @@ export function gaugeAt(g, t) {
 export function addGauges(D, raw, token) {
   const { T } = D, aero = D.coins.findIndex((c) => c.addr === token); if (aero < 0) return;
   for (const p of D.pools) {
-    if (p.dex !== 'aerodrome') continue; let F = null, a = null;
+    if (p.dex !== 'aerodrome') continue; let F = null, a = null; const life = raw.alive?.[raw.follow?.[p.i]?.gauge];
     for (let h = 0; h < T; h++) {
       const g = raw.states[h]?.[p.id]?.[7], k = p.i * T + h, b = g ? gaugeAt(g, D.hours[h]) : null;
       if (b) {
-        F ||= blank(D); F.coin[p.i] = aero; F.rate[k] = b.left > 0 && b.end > D.hours[h] ? b.rate : 0; F.staked[k] = b.staked;
+        F ||= blank(D); F.coin[p.i] = aero; F.rate[k] = b.left > 0 && b.end > D.hours[h] && aliveAt(life, D.hours[h]) === 1 ? b.rate : 0; /* a killed gauge takes no new stake: to a newcomer it pays nothing */ F.staked[k] = b.staked;
         if (a) { // the same week: the rate for the time, as long as the week's coins last. A new week begun in this hour: what the counter says was paid
           F.per[k] = Math.max(0, Number((b.base - a.base) & MASK) / Q128 / 1e18 + b.add - a.add);
-          F.paid[k] = b.end === a.end ? Math.min(a.rate * 3600, a.left) : (F.per[k] * (a.staked + b.staked)) / 2; F.ok[k] = 1;
+          F.paid[k] = b.end === a.end ? Math.min(a.rate * 3600, a.left) : Math.min((F.per[k] * (a.staked + b.staked)) / 2, 3600 * Math.max(a.rate, b.rate)); /* never more than an hour at the week's rate: the counter alone runs up when nobody is staked at the price */ F.ok[k] = 1;
         }
       }
       a = b;

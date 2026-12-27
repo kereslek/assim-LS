@@ -193,7 +193,7 @@ export function loadRaw(dir, chain, { from, to, tag = null }) {
   const opt = (f, d) => (fs.existsSync(path.join(dir, f)) ? jread(path.join(dir, f)) : d);
   const gas = {}, daily = { days: {} }, births = opt(`births-${chain}.json`, { at: {} }).at;
   for (const d of new Set(hours.map((t) => isoH(t).slice(0, 10)))) { const g = path.join(dir, 'gas', chain, d + '.json.gz'), y = path.join(dir, 'daily', chain, d + '.json.gz'); if (fs.existsSync(g)) Object.assign(gas, readGz(g)); if (fs.existsSync(y)) daily.days[Date.parse(d) / 1000] = readGz(y); }
-  return { chain, hours, states, follow: fol.pools, left: fol.left, tokens: meta.tokens, gas, l1, daily, births, llama, farm: loadFarm(dir, chain, hours) };
+  return { chain, hours, states, follow: fol.pools, left: fol.left, tokens: meta.tokens, gas, l1, daily, births, llama, farm: loadFarm(dir, chain, hours), alive: opt(`alive-${chain}.json`, null) };
 }
 // ladder: false gives the arrays from the hourly states alone (what the ladder's own planning starts from).
 export function loadData(dir, chain, span, { ladder = true } = {}) {

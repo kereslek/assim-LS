@@ -19,6 +19,7 @@ import { inside } from './validate.mjs';
 import { fakeRaw, fakeData, COIN, CAKE } from './fake.mjs';
 import { paidBetween, rewardGain, gaugeAt } from './farm.mjs';
 import { USDC, WETH } from './coins.mjs';
+import { aliveList, aliveAt } from './aero.mjs';
 import { fingerprint, PROTOCOL } from './protocol.mjs';
 import { judge, kept, compare } from './judge.mjs';
 import { finalTable } from './finaltable.mjs';
@@ -215,11 +216,21 @@ test('Aerodrome gauges: the week\'s coins until they run out; staked, the swap f
   const raw = fakeRaw({ T }), p = raw.follow[1], end = raw.hours[H0 + 100], tok = '0x940181a94a35a4569e4529a3cdfb74e38fd98631'; Object.assign(p, { dex: 'aerodrome', gauge: '0x1' });
   raw.follow.push({ id: '0x' + 'f6'.repeat(20), v: 3, dex: 'uniswap', t0: tok, t1: WETH.ethereum, fee: 3000, spacing: 60, hooks: '0x0000000000000000000000000000000000000000', met: raw.follow[0].met }); raw.tokens[tok] = { sym: 'AERO', d: 18 };
   let c = 0; for (let h = 0; h < T; h++) { const r = raw.states[h], on = h && h <= H0 + 100, st = 4e17; if (on) c += (0.01 * 3600) / st; r[p.id] = [...r[p.id].slice(0, 5), 100000, h < H0 + 50 ? 3000 : 5000, [hx(BigInt(st)), BigInt(Math.round(c * 1e18 * 2 ** 60)) * 2n ** 68n + 0n ? (BigInt(Math.round(c * 1e18 * 2 ** 40)) * 2n ** 88n).toString(16) : '0', hx(10n ** 16n), raw.hours[h], hx(BigInt(Math.max(0, H0 + 100 - h)) * 36n * 10n ** 18n), end]]; r[raw.follow.at(-1).id] = r[raw.follow[2].id]; }
-  const d = build(raw), P = 1, F = d.farm; assert.equal(d.coins[F.coin[P]].addr, tok); assert.ok(Math.abs(F.paid[P * T + H0] - 36) < 1e-3 && Math.abs(F.per[P * T + H0] * 4e17 - 36) < 1e-3); assert.equal(F.paid[P * T + H0 + 120], 0); assert.equal(F.rate[P * T + H0 + 120], 0);
+  raw.alive = { '0x1': [[raw.hours[0], 1]] }; const d = build(raw), P = 1, F = d.farm; assert.equal(d.coins[F.coin[P]].addr, tok); assert.ok(Math.abs(F.paid[P * T + H0] - 36) < 1e-3 && Math.abs(F.per[P * T + H0] * 4e17 - 36) < 1e-3); assert.equal(F.paid[P * T + H0 + 120], 0); assert.equal(F.rate[P * T + H0 + 120], 0);
   assert.ok(Math.abs(new View(d, T).fee(P, H0) - 0.003) < 1e-9 && Math.abs(new View(d, T).fee(P, H0 + 60) - 0.005) < 1e-9);
   const o = { farm: 'sell', trigger: 'exit', better: null, exitDecay: null, exitDrain: null, exitDev: null, k: 2, pick: (v, f) => f.i === P, maxShare: 1 }, go = (x, faults = {}) => run(d, { faults, h1: H0 + 90 }, { ...o, ...x });
   const w = go({}), n = go({ farm: 'none' }); assert.deepEqual([...auditWallet(d, w), ...auditWallet(d, n)], []); assert.ok(w.led.reward > 0 && w.led.fees === 0); assert.ok(n.led.reward === 0 && n.led.fees > 0);
   assert.ok(auditWallet(d, go({}, { bothPaid: true })).some((x) => /staked on Aerodrome/.test(x))); // planted: fees and AERO both
+  // a killed gauge: who is staked goes on being paid, nobody new gets in; an unread one is not taken for a living one
+  const dead = (alive) => { const e = build({ ...raw, alive }); return [e, run(e, { h1: H0 + 90 }, { ...o, trigger: 'none' })]; }, [k, x] = dead({ '0x1': [[raw.hours[0], 1], [raw.hours[H0 + 5], 0]] });
+  assert.ok(k.farm.rate[P * T + H0 + 4] > 0 && k.farm.rate[P * T + H0 + 5] === 0 && k.farm.paid[P * T + H0 + 20] > 0); assert.ok(x.pos.concat(x.closed)[0].rewAll > 0); const at = x.led.reward;
+  for (const a of [{ '0x1': [[raw.hours[0], 1], [raw.hours[H0], 0]] }, {}, null]) { const [, y] = dead(a); assert.equal(y.led.reward, 0); assert.ok(y.led.fees > 0); } assert.ok(at > 0);
+});
+
+test('gauges: a change of life is found to the hour, asked once a day', async () => {
+  let n = 0; const born = 5 * 86400 + 7 * 3600, killed = 9 * 86400 + 13 * 3600, ask = async (l, t) => { n++; return l.map((g) => (g === 'c' ? null : g === 'b' ? 1 : t >= born && t < killed ? 1 : 0)); }, o = await aliveList(['a', 'b', 'c'], { from: 0, to: 20 * 86400, ask });
+  assert.deepEqual(o.a, [[0, 0], [born, 1], [killed, 0]]); assert.deepEqual(o.b, [[0, 1]]); assert.deepEqual(o.c, []); assert.ok(n <= 32);
+  assert.deepEqual([aliveAt(o.a, born - 1), aliveAt(o.a, born), aliveAt(o.a, killed), aliveAt(o.c, 5), aliveAt(undefined, 5)], [0, 1, 0, null, null]);
 });
 
 test('months: a wallet carried from one month\'s data to the next ends where one long run does', () => {

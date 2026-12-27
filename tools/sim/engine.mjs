@@ -237,7 +237,7 @@ export class Wallet {
     this.pos.push(q); if (stake) this.stake(q, h);
     return q;
   }
-  stake(q, h) { const c = this.D.farm?.coin[q.p] ?? -1; if (q.staked || c < 0) return; q.staked = true; q.rc = c; q.stakedAt = h; q.feeAtStake = q.feeUsd; this.payGas(GAS.stake + this.approvals(['nft'], 'farm'), 1, h); }
+  stake(q, h) { const c = this.D.farm?.coin[q.p] ?? -1; if (q.staked || c < 0 || !(this.D.farm.rate[q.p * this.D.T + h] > 0)) return; /* over, or the gauge was killed */ q.staked = true; q.rc = c; q.stakedAt = h; q.feeAtStake = q.feeUsd; this.payGas(GAS.stake + this.approvals(['nft'], 'farm'), 1, h); }
   close(q, h, why = 'close', { sell = false } = {}) {
     const D = this.D, p = D.pools[q.p], k = q.p * D.T + h;
     if (!D.ok[k] || !(D.gasWei[h] > 0)) { this.notes.push({ h, note: 'not closed: pool or gas not read this hour' }); return false; }
