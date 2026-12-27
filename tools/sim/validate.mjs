@@ -10,7 +10,7 @@ import { decodeWords, encodeCall, signed } from '../../lib/abi.mjs';
 import { ticksInWord, sqrtAtTick } from '../../lib/v3math.mjs';
 import { decodeSwap, swapFees, SWAP_TOPICS } from '../../lib/swaps.mjs';
 import { prepare, simulate as replay, rangeAround } from '../../lib/backtest.mjs';
-import { multicall, rpc, logsFrom, hx, mapLimit } from './net.mjs';
+import { multicall, rpc, logsFrom, LOGNODE, hx, mapLimit } from './net.mjs';
 import { CH } from './collect.mjs';
 import { accrue } from './fees.mjs';
 import { quoteFlat, quotePool } from './engine.mjs';
@@ -113,7 +113,8 @@ export async function daySwaps(D, clock, pools, hA, hB, { log = () => {} } = {})
   const filters = [...(v3.length ? [{ address: v3, topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3]] }] : []), ...(v4.length ? [{ address: C.v4PoolManager, topics: [[SWAP_TOPICS.v4], v4] }] : [])];
   for (let b = from; b <= to; b += N.step) for (const f of filters) parts.push([f, b, Math.min(to, b + N.step - 1)]);
   let n = 0;
-  const res = await mapLimit(parts, 2, async ([f, a, b]) => { const r = await rpc(N.url, 'eth_getLogs', [{ ...f, fromBlock: hx(a), toBlock: hx(b) }], { at, timeout: 45000 }); if (++n % 50 === 0) log(`${n} of ${parts.length} log reads`); return Array.isArray(r) ? r : null; });
+  const slow = LOGNODE[D.chain], small = async (f, a, b) => { const o = []; for (let x = a; x <= b; x += 100) { const r = await rpc(slow, 'eth_getLogs', [{ ...f, fromBlock: hx(x), toBlock: hx(Math.min(b, x + 99)) }], { at, timeout: 20000 }); if (!Array.isArray(r)) return null; o.push(...r); } return o; }; // where the big question hangs: the same blocks, 100 at a time, from the other node
+  const res = await mapLimit(parts, 3, async ([f, a, b]) => { let r = await rpc(N.url, 'eth_getLogs', [{ ...f, fromBlock: hx(a), toBlock: hx(b) }], { at, timeout: 15000, tries: 2 }); if (!Array.isArray(r)) r = await small(f, a, b); if (++n % 50 === 0) log(`${n} of ${parts.length} log reads`); return Array.isArray(r) ? r : null; });
   if (res.some((x) => x == null)) return null; // a missing stretch: the day is not read, never "no swaps"
   const by = new Map(pools.map((p) => [p.id, []])); for (const l of res.flat()) { const s = decodeSwap(l); if (s) by.get(s.pool)?.push(s); }
   return { by, from, to };
