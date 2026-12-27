@@ -25,7 +25,9 @@ import { policyOf } from './trainrun.mjs';
 import { judge, kept, compare, patient } from './judge.mjs';
 import { finalTable } from './finaltable.mjs';
 import { verdict, chances } from './exam.mjs';
-import { sampleParts } from './discover.mjs';
+import { classify, ROUTERS } from './volume.mjs';
+import { sampleParts, recentLogs } from './discover.mjs';
+import { logsFrom, LOGS, RECENT } from './net.mjs';
 import { execFileSync } from 'node:child_process';
 import { makeClock } from './clock.mjs';
 import { start as startMonths, runTo, carry, flush } from './months.mjs';
@@ -319,9 +321,18 @@ test('the exam\'s months: another name, the same rules; locked without the word;
   assert.equal(ask({ SIM_PERIOD: 'dry' }, "import { fingerprint } from './protocol.mjs'; console.log(fingerprint());"), fingerprint());
   const clock = makeClock({}), t = Date.UTC(2026, 8, 1) / 1000, p = sampleParts('base', t, clock); assert.equal(p.length, 1); assert.equal(p[0][1] - p[0][0], 99); assert.equal(p[0][1], clock('base', t));
   const fast = (c, x) => (x >= 1000 ? 5000 + (x - 1000) * 5 : 5000 - Math.floor((1000 - x) / 2)), q = sampleParts('base', 2000, fast); assert.equal(q.length, 10); assert.equal(q[0][0], 10000 - 999); assert.equal(q.at(-1)[1], 10000); assert.ok(q.every(([a, b], i) => b - a === 99 && (!i || a === q[i - 1][1] + 1)));
+  const now = 1e9; assert.equal(logsFrom('base', now - 86400 * 5, now), RECENT); assert.equal(logsFrom('base', now - 86400 * 40, now), LOGS.base); assert.equal(logsFrom('ethereum', now, now), LOGS.ethereum);
   assert.equal(sampleParts('ethereum', 86400, () => 777).length, 1); assert.deepEqual(joinLives([[0, 0], [5, 1]], [[3, 1], [9, 0], [12, 1]]), [[0, 0], [5, 1], [9, 0], [12, 1]]); assert.deepEqual(joinLives(null, [[1, 1]]), [[1, 1]]); assert.deepEqual(joinLives([[0, 1]], undefined), [[0, 1]]);
+});
+test('a sample read in one go: never from an answer that may be cut off, and a node that refuses is left alone', async () => {
+  const t = Date.now() / 1000 - 86400, parts = [[1, 100], [101, 200]], log = { a: 1 }, by = (r) => async () => r; assert.deepEqual(await recentLogs('base', t, parts, by([log, log])), [log, log]); assert.equal(await recentLogs('base', t, [[1, 100]], by([log])), null); assert.equal(await recentLogs('ethereum', t, parts, by([log])), null);
+  assert.equal(await recentLogs('base', t, parts, by(Array(1000).fill(log))), null); assert.equal(await recentLogs('base', t, parts, by(null)), null); assert.equal(await recentLogs('base', t, parts, by([]))  , null); assert.equal(await recentLogs('base', t, parts, by([log])), null); // the third refusal ended it
 });
 test('blind twins of a scenario: among its pair, and among all pools of its class', () => {
   const f = { ...SCENARIOS.find((x) => x.id === 'S14'), id: 'F' }, a = policyOf({ ...f, id: 'F blind 3', twinOf: 'F', seed: 3 }), b = policyOf({ ...f, id: 'F any pool 3', twinOf: 'F', seed: 3, anyPool: true }), o = policyOf(f);
   assert.equal(a.rank, 'random'); assert.equal(a.seed, 3); assert.equal(typeof a.pick, 'function'); assert.equal(b.pick, null); assert.ok(b.minTvl > 0); assert.equal(o.rank, 'net'); for (const k of ['k', 'farm', 'trigger', 'n', 'home', 'maxShare']) assert.ok(a[k] === o[k] && b[k] === o[k], k);
+});
+test('who trades: a bot that buys and sells the same is told from many small traders and from arbitrage', () => {
+  const R = [...ROUTERS][0], bot = Array.from({ length: 40 }, (_, i) => ({ from: 'b', to: R, usd: i % 2 ? 100 : -100 })), crowd = Array.from({ length: 40 }, (_, i) => ({ from: 'u' + i, to: R, usd: rnd('c', i) < 0.5 ? 100 : -100 })), arb = Array.from({ length: 20 }, (_, i) => ({ from: 'a' + (i % 10), to: '0xprivate', usd: 100 }));
+  const x = classify([...bot, ...crowd]); assert.ok(Math.abs(x.repeated - 0.5) < 1e-9 && Math.abs(x.balanced - 0.5) < 1e-9 && x.private === 0); const y = classify([...crowd, ...arb]); assert.ok(y.balanced === 0 && Math.abs(y.private - 1 / 3) < 1e-9); assert.equal(classify(crowd).repeated, 0);
 });

@@ -8,9 +8,9 @@
 import { selector } from '../../lib/keccak.mjs';
 import { decodeWords, encodeCall, signed } from '../../lib/abi.mjs';
 import { ticksInWord, sqrtAtTick } from '../../lib/v3math.mjs';
-import { decodeSwap, SWAP_TOPICS } from '../../lib/swaps.mjs';
+import { decodeSwap, swapFees, SWAP_TOPICS } from '../../lib/swaps.mjs';
 import { prepare, simulate as replay, rangeAround } from '../../lib/backtest.mjs';
-import { multicall, rpc, LOGS, hx, mapLimit } from './net.mjs';
+import { multicall, rpc, logsFrom, hx, mapLimit } from './net.mjs';
 import { CH } from './collect.mjs';
 import { accrue } from './fees.mjs';
 import { quoteFlat, quotePool } from './engine.mjs';
@@ -108,7 +108,7 @@ export async function boundsCheck(D, raw, clock, ps, { step = 4 } = {}) {
 
 // One UTC day of a pool's swaps (at most `step` blocks a log call, all pools of a chain in one call).
 export async function daySwaps(D, clock, pools, hA, hB, { log = () => {} } = {}) {
-  const C = CH[D.chain], N = LOGS[D.chain], from = clock(D.chain, D.hours[hA]) + 1, to = clock(D.chain, D.hours[hB]), at = D.hours[hB], parts = [];
+  const C = CH[D.chain], N = logsFrom(D.chain, D.hours[hA]), from = clock(D.chain, D.hours[hA]) + 1, to = clock(D.chain, D.hours[hB]), at = D.hours[hB], parts = [];
   const v3 = pools.filter((p) => p.v === 3).map((p) => p.id), v4 = pools.filter((p) => p.v === 4).map((p) => p.id);
   const filters = [...(v3.length ? [{ address: v3, topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3]] }] : []), ...(v4.length ? [{ address: C.v4PoolManager, topics: [[SWAP_TOPICS.v4], v4] }] : [])];
   for (let b = from; b <= to; b += N.step) for (const f of filters) parts.push([f, b, Math.min(to, b + N.step - 1)]);
@@ -123,7 +123,11 @@ export function replayPair(D, p, swaps, { from, to }, hA, hB, { r, usd, feeProto
   const T = D.T, k = p.i * T + hA, tA = D.hours[hA] * 1000, tB = D.hours[hB] * 1000, ref = D.coins[p.c1].kind === 'usd' || (D.coins[p.c1].kind && !D.coins[p.c0].kind) ? 1 : D.coins[p.c0].kind ? 0 : 1;
   const S = swaps.map((s) => ({ ...s, t: tA + ((s.block - from + 1) / (to - from + 1)) * (tB - tA) }));
   const meta = p.v === 4 ? { protocolFee: feeProtocol } : { fee: Math.round(p.fee * 1e6), feeProtocol, dex: p.dex };
-  const prep = prepare(S, { meta, d0: p.d0, d1: p.d1, ref }); if (prep.unpriced) return null;
+  // the pool's cut and its fee as they stood in each swap's hour (PancakeSwap's cut and Slipstream's fee move); on Slipstream a range that
+  // is not staked keeps the fee less the "unstaked" cut
+  const hourOf = (s) => Math.min(hB, Math.max(hA, hA + Math.floor((s.t - tA) / 3_600_000))), rowAt = (s) => { for (let h = hourOf(s); h >= hA; h--) { const r = D.raw?.states?.[h]?.[p.id]; if (Array.isArray(r)) return r; } return null; };
+  const feeFn = p.dex === 'aerodrome' ? (s) => { const r = rowAt(s), total = (s.amountIn * BigInt(r?.[6] ?? meta.fee)) / 1_000_000n; return { total, lp: (total * BigInt(1_000_000 - (r?.[5] ?? feeProtocol))) / 1_000_000n }; } : (s) => { const r = rowAt(s); return swapFees(s, p.v === 4 ? { protocolFee: r?.[5] ?? feeProtocol } : { ...meta, feeProtocol: r?.[5] ?? feeProtocol }); };
+  const prep = prepare(S, { meta, feeFn, d0: p.d0, d1: p.d1, ref }); if (prep.unpriced) return null;
   const refUsd = D.usd[(ref === 1 ? p.c1 : p.c0) * T + hA];
   const x = replay(prep, { start: { t: tA, sp: D.sp[k], tick: D.tick[k], L: D.L[k] }, end: { t: tB }, d0: p.d0, d1: p.d1, ref, refUsd, ticket: usd, gasUsd: 0, swapRate: 0, spacing: p.spacing, points: 2 }, { id: 'x', sleeves: [{ w: 1, r }], trigger: 'none' });
   if (!x) return null;

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { decodeSwap, SWAP_TOPICS } from '../../lib/swaps.mjs';
-import { LOGNODE, rpc, hx, mapLimit } from './net.mjs';
+import { LOGNODE, rpc, hx, mapLimit, logsFrom, RECENT } from './net.mjs';
 import { HOUR } from './period.mjs';
 
 export const SAMPLE = Object.freeze({ blocks: 100, everyH: { ethereum: 4, base: 2 } });
@@ -15,6 +15,15 @@ export const SAMPLE = Object.freeze({ blocks: 100, everyH: { ethereum: 4, base: 
 export const sampleParts = (chain, t, clock) => { const b = clock(chain, t), n = chain === 'base' ? b - clock(chain, t - 2 * SAMPLE.blocks) : SAMPLE.blocks, o = []; for (let a = b - n + 1; a <= b; a += SAMPLE.blocks) o.push([a, Math.min(b, a + SAMPLE.blocks - 1)]); return o; };
 export const writeGz = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', zlib.gzipSync(JSON.stringify(o))); fs.renameSync(f + '.tmp', f); };
 export const readGz = (f) => JSON.parse(zlib.gunzipSync(fs.readFileSync(f)));
+
+// Base's fast blocks make a sample ten reads at that node; the node that serves the last month's logs gives it in one. Used only if it
+// answers such a question at all (three refusals and it is left alone), and never when the answer may be cut off.
+let refused = 0;
+export async function recentLogs(chain, t, parts, ask = rpc) {
+  if (parts.length < 2 || refused >= 3 || logsFrom(chain, t) !== RECENT) return null;
+  const l = await ask(RECENT.url, 'eth_getLogs', [{ topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, SWAP_TOPICS.v4]], fromBlock: hx(parts[0][0]), toBlock: hx(parts.at(-1)[1]) }], { at: t, tries: 2 });
+  if (!Array.isArray(l) || !l.length || l.length % 1000 === 0) { refused++; return null; } refused = 0; return l;
+}
 
 // One sample's logs → per pool: swaps, amounts paid in per side (raw, as numbers), the last price, liquidity and fee.
 export function foldSample(logs) {
@@ -43,7 +52,8 @@ export async function discover({ dir, clock, from, to, chains = ['ethereum', 'ba
       if (fs.existsSync(f)) { cached++; onSample?.(chain, t, true); return; }
       const b = clock(chain, t), logs = [];
       // the blocks that end at t: seen at t means traded before t
-      for (const [x, y] of sampleParts(chain, t, clock)) { const l = await rpc(LOGNODE[chain], 'eth_getLogs', [{ topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, SWAP_TOPICS.v4]], fromBlock: hx(x), toBlock: hx(y) }], { at: t }); if (!Array.isArray(l)) { miss++; return; } for (const q of l) logs.push(q); } // a part not read: the sample is not read
+      const whole = await recentLogs(chain, t, sampleParts(chain, t, clock)); if (whole) for (const q of whole) logs.push(q);
+      else for (const [x, y] of sampleParts(chain, t, clock)) { const l = await rpc(LOGNODE[chain], 'eth_getLogs', [{ topics: [[SWAP_TOPICS.v3, SWAP_TOPICS.pcs3, SWAP_TOPICS.v4]], fromBlock: hx(x), toBlock: hx(y) }], { at: t }); if (!Array.isArray(l)) { miss++; return; } for (const q of l) logs.push(q); } // a part not read: the sample is not read
       writeGz(f, { t, block: b, logs: logs.length, pools: foldSample(logs) }); onSample?.(chain, t, false);
       if (++done % 20 === 0) log(`${chain}: ${done} samples read, ${ts.length - done - cached} to go`);
     });
