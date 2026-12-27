@@ -17,7 +17,7 @@ import { decodeWords } from '../../lib/abi.mjs';
 
 const what = process.argv[2], arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const dir = path.resolve(arg('data', process.env.SIM_DATA || 'sim-data')), LEAD = 30 * DAY, RULE = 7 * DAY, WARM = 14 * DAY;
-export const LIST = [...MONTHS].reverse(); // newest first
+export const LIST = process.env.SIM_ORDER === 'oldest' ? [...MONTHS] : [...MONTHS].reverse(); // newest first unless told otherwise
 const now = () => Date.now() / 1000, stamp = () => new Date().toISOString().slice(11, 19), log = (s) => console.log(stamp(), s);
 const jread = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const prog = (who) => path.join(dir, `progress-${PERIOD === 'train' ? '' : PERIOD + '-'}${who}.json`);
