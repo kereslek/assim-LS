@@ -202,6 +202,20 @@ and no range is corrected (after the last fixes the engine was off by $2 of $72 
 Base). Known limits: a coin is sold in one go through at most two of the pools followed, so leaving a drained pool can cost more
 than it would a patient seller; a full range is a little understated in thin 0.01% pools; one real wallet is never several.
 
+## The exam (26 September to 26 December 2026)
+
+Opened once, on 27 December 2026, by the owner's word. `exam-freeze.json` was pushed before any of its data was read: the five
+finalists in full, the quote rule on, the pass rule word for word and how each word of it is read, the twins and their seeds, how
+every wallet begins (fresh, on 26 September), and what may still change (faults only, reported before and after).
+
+```
+export SIM_PERIOD=exam SIM_EXAM=open SIM_DATA=/some/dir NODE_USE_ENV_PROXY=1     # SIM_PERIOD=dry (without SIM_EXAM): the rehearsal
+node tools/sim/train.mjs discover &  node tools/sim/train.mjs collect --chain <chain> &      # as the training months
+node tools/sim/train.mjs alive
+OUT=/res/exam FREEZE=tools/sim/exam-freeze.json tools/sim/exam.sh <chain>                    # goes on where it stopped
+node tools/sim/exam.mjs --main /res/exam/main --twins /res/exam/twins --norule /res/exam/norule --freeze tools/sim/exam-freeze.json
+```
+
 ## Changes after the freeze (all before any profit figure of the grid was looked at)
 
 Faults found in one-month tests, put right:

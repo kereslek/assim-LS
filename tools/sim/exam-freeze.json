@@ -1,0 +1,124 @@
+{
+ "what": "Written and pushed before any exam data (26 Sep to 26 Dec 2026) was read. Made-up wallets only.",
+ "opened": "by the owner's word on 27 December 2026: once, all five finalists together",
+ "code": "614f4cbe5f4d88c37a7eaa977858a72e2c24e212",
+ "fingerprint": "7aa56ed9be61eaa6",
+ "exam": {
+  "from": "2026-09-26T00:00Z",
+  "to": "2026-12-26T00:00Z",
+  "months": [
+   "2026-09",
+   "2026-10",
+   "2026-11"
+  ]
+ },
+ "passRule": "opened once, all finalists together, with their blind twins and the baselines; a finalist passes if it beats holding ETH and its blind twins' median, with p < 0.05 in the reality check over the finalists; nothing is changed afterwards",
+ "winning": "most profit in dollars after all costs; wallets of different size are compared by profit per $1,000 started with; the largest fall is shown, never used",
+ "howItIsRead": {
+  "beats": "more profit per dollar of start money on 26 Dec 2026, after all costs",
+  "holdingETH": "the baseline on the finalist's own chain",
+  "blindTwins": "20 per finalist, seeds 1 to 20: the same rules, pools at random (random rank, no payback rule, no move to a better pool); run and checked against the chain like the finalist",
+  "twinsOfF": "F names its pair, and had no blind twins in training. It gets two sets of 20: at random among its pair's Aerodrome pools, and at random among all major pools on Base that hold at least what the other wallets ask for. It has to beat the median of both (the stricter reading)",
+  "p": "days drawn again in blocks of 5, 2,000 times (seed 1), the same days for all five; each finalist's own mean daily lead over holding ETH taken out; p is the share of draws in which the best of the five leads by at least this finalist's lead. All three conditions must hold"
+ },
+ "start": "The protocol says nothing about the start, so: every wallet begins fresh on 26 Sep 2026 00:00 UTC with its own start money in its own cash coin, no ranges, no memory. Twins and baselines the same. Information only: the same wallets begun 2, 8 and 16 hours later",
+ "quoteRule": {
+  "on": true,
+  "maxLoss": 0.03,
+  "poolLeftAloneHours": 168,
+  "note": "also run without it, for information only"
+ },
+ "baselines": "hold ETH, hold USDC, half ETH half USDC, half ETH half BTC, full range ETH/USDC, always the top gem, 20 random pickers (seeds 1 to 20); $25,000 each on both chains",
+ "stress": "each finalist again with every swap 1% worse; a tenth of its transactions refused or an hour late; 24 hours unable to act at its worst day; four fifths of its best pool's volume gone. Information only",
+ "known": "known beforehand from the exam months and used for nothing here: PancakeSwap's farms on Base stopped paying CAKE about mid-November 2026, its cut of the fees fell to about 12% at that time, and Base moved to 0.2-second blocks on 5 November 2026. They are read from the chain hour by hour, as they were.",
+ "faults": "A pure fault of the simulator found on the way is fixed, proved on training data, and everything it touches is run again; the result before and after the fix is reported. No rule, setting, limit or finalist changes, whatever the result.",
+ "finalists": [
+  {
+   "id": "E",
+   "chain": "base",
+   "classes": [
+    "major",
+    "est"
+   ],
+   "rank": "net",
+   "width": 1,
+   "trigger": "exit+24h",
+   "n": 3,
+   "home": "usdc",
+   "better": 1.5,
+   "compound": true,
+   "farm": "hold",
+   "fine": true,
+   "usd": 25000
+  },
+  {
+   "id": "S",
+   "chain": "ethereum",
+   "classes": [
+    "small"
+   ],
+   "rank": "steady",
+   "width": 1,
+   "trigger": "cost",
+   "n": 5,
+   "home": "eth",
+   "better": null,
+   "compound": true,
+   "farm": "hold",
+   "fine": false,
+   "usd": 5000
+  },
+  {
+   "id": "F",
+   "chain": "base",
+   "pair": [
+    "eth",
+    "cbbtc"
+   ],
+   "dex": "aerodrome",
+   "width": 2,
+   "farm": "hold",
+   "usd": 25000,
+   "home": "usdc",
+   "scenario": true,
+   "from": "S14"
+  },
+  {
+   "id": "X",
+   "chain": "ethereum",
+   "classes": [
+    "major",
+    "est"
+   ],
+   "rank": "net",
+   "width": 1,
+   "trigger": "exit+24h",
+   "n": 3,
+   "home": "usdc",
+   "better": 1.5,
+   "compound": true,
+   "farm": "none",
+   "fine": true,
+   "usd": 25000
+  },
+  {
+   "id": "L",
+   "group": "est",
+   "chain": "ethereum",
+   "classes": [
+    "est"
+   ],
+   "rank": "net",
+   "width": 1,
+   "trigger": "exit+12h",
+   "n": 1,
+   "home": "usdc",
+   "better": 1.5,
+   "compound": true,
+   "usd": 1000,
+   "farm": "none",
+   "fine": false,
+   "from": "W028"
+  }
+ ]
+}
