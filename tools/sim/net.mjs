@@ -7,7 +7,7 @@ import { assertOpen } from './period.mjs';
 export const HOSTS = Object.freeze({
   // archive state and logs of at most 100 blocks, both chains (probed Dec 2026)
   // (state reads are cheap there, log reads are not: each has its own pace)
-  'eth.drpc.org': { gap: 160, start: 220, max: 7 }, 'base.drpc.org': { gap: 200, start: 350, max: 3 },
+  'eth.drpc.org': { gap: 160, start: 220, max: 7 }, 'base.drpc.org': { gap: 200, start: 300, max: 5 },
   'eth.drpc.org#logs': { gap: 900, start: 1500, max: 2 }, 'base.drpc.org#logs': { gap: 1200, start: 2500, max: 1, rest: 15000 },
   'mainnet.base.org': { gap: 160, start: 220, max: 8 }, // archive state, no logs
   'base-rpc.publicnode.com#logs': { gap: 500, start: 800, max: 2, rest: 10000 }, // Base logs of the last 30 days, many blocks a call
@@ -18,6 +18,10 @@ export const HOSTS = Object.freeze({
 export const NODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://mainnet.base.org' }); // state
 // archive state: every node that serves it; each request goes to the one that is free first
 export const STATE_NODES = Object.freeze({ ethereum: ['https://eth.drpc.org', 'https://rpc.mevblocker.io'], base: ['https://mainnet.base.org'] }); // base.drpc.org times out on long reads ("free plan"): kept for logs
+// From November 2026 on, one of the machines behind mainnet.base.org now and then gives a later block's value for an old one (found
+// in the exam, verify.mjs): Base is read from the other archive node from there on.
+export const SECOND = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://base.drpc.org' }), DOUBT = Date.UTC(2026, 10, 1) / 1000;
+export const stateNodes = (chain, at) => (chain === 'base' && at >= DOUBT ? [SECOND.base] : STATE_NODES[chain]);
 export const LOGNODE = Object.freeze({ ethereum: 'https://eth.drpc.org', base: 'https://base.drpc.org' }); // logs of at most 100 blocks
 export const LOGS = Object.freeze({ ethereum: { url: 'https://rpc.mevblocker.io', step: 1000 }, base: { url: 'https://base.drpc.org', step: 100 } });
 
@@ -87,14 +91,14 @@ export async function rpc(url, method, params, { at, ...o } = {}) {
 
 // Many reads at one block. → [{ ok, data } | null]; a part that no node answered is null in every place.
 const freeAt = (u) => { const [, st] = hostOf(u); return st.dead ? Infinity : Math.max(st.next, Date.now()) + (st.inFlight >= st.lim.max ? 1000 : 0) + st.inFlight * 50 + (Date.now() - (st.told || 0) < 60000 ? 4000 : 0) + (Date.now() - (st.hung || 0) < 60000 ? 4000 : 0); }; // a node that said "busy" within the last minute is asked only when the others are full
-export async function multicall(chain, calls, block, { at, chunk = 1100, nodes = STATE_NODES[chain] } = {}) {
+export async function multicall(chain, calls, block, { at, chunk = 1100, nodes = stateNodes(chain, at) } = {}) {
   const out = [];
   async function one(q) {
     const params = [{ to: MULTICALL3, data: encodeAggregate3(q) }, hx(block)];
     let big = false;
     for (let i = 0; i < 2 * nodes.length && !big; i++) {
       const u = nodes.reduce((m, x) => (freeAt(x) < freeAt(m) ? x : m));
-      const r = await rpc(u, 'eth_call', params, { at, tries: 2, timeout: 12000 }); // a node that hangs is left for the other one
+      const r = await rpc(u, 'eth_call', params, { at, tries: 2, timeout: u.includes('base.drpc') ? 6000 : 12000 }); // a node that hangs is left for the other one
       const d = typeof r === 'string' ? decodeAggregate3(r) : null;
       if (d && d.length === q.length) return d;
       big = !!r?.tooBig;
