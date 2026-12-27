@@ -185,6 +185,23 @@ A wallet lives through all months: `months.mjs` carries it from one month's data
 Beside the normal run, `stress.mjs` runs a wallet again with every swap 1% worse, a tenth of its transactions refused or an hour
 late, a day unable to act at its worst moment, or its best pool's volume turning out to be wash trading.
 
+## From the data to the finalists
+
+```
+export SIM_DATA=/some/dir NODE_USE_ENV_PROXY=1
+OUT=/res/train tools/sim/train.sh ethereum; OUT=/res/train tools/sim/train.sh base        # passes until settled, final run, stress runs
+RULE=off SEED=/res/train/pass OUT=/res/norule tools/sim/train.sh <chain>                 # the same without the quote rule
+node tools/sim/judge.mjs --out /res/train/final --without /res/norule/final              # tables, switches, luck, finalists; both ways
+WHO="finalists --judged /res/train/final/judged.json" SEED=/res/train/pass OUT=/res/fin tools/sim/train.sh <chain>
+node tools/sim/finaltable.mjs --final /res/train/final --finalists /res/fin              # the finalists with their stress table
+node tools/sim/trainends.mjs --chain <chain> --out /res/train/final                      # both ends: swaps replayed, a second price source
+```
+
+`judge.mjs --patient` is a look aside: forced sales counted at 3% at most. A pass is settled when the chain is asked nothing new
+and no range is corrected (after the last fixes the engine was off by $2 of $72 million swapped on Ethereum, $16 of $68 million on
+Base). Known limits: a coin is sold in one go through at most two of the pools followed, so leaving a drained pool can cost more
+than it would a patient seller; a full range is a little understated in thin 0.01% pools; one real wallet is never several.
+
 ## Changes after the freeze (all before any profit figure of the grid was looked at)
 
 Faults found in one-month tests, put right:
