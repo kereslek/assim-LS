@@ -21,7 +21,7 @@ import { paidBetween, rewardGain, gaugeAt } from './farm.mjs';
 import { USDC, WETH } from './coins.mjs';
 import { aliveList, aliveAt } from './aero.mjs';
 import { fingerprint, PROTOCOL } from './protocol.mjs';
-import { judge, kept, compare } from './judge.mjs';
+import { judge, kept, compare, patient } from './judge.mjs';
 import { finalTable } from './finaltable.mjs';
 import { start as startMonths, runTo, carry, flush } from './months.mjs';
 
@@ -294,6 +294,7 @@ test('the judge: a planted switch is found and named, the finalists follow the r
   assert.equal(f.pool, SCENARIOS.find((q) => q.id === 'S03').pool); assert.equal(f.width, 2); assert.equal(f.farm, 'sell'); for (const g of [e, s, x, l]) assert.ok(new Policy(toPolicy(g))); assert.ok(new Policy(scenarioPolicy(f)));
   assert.equal(J.luck.settings, PROTOCOL.tested); assert.ok(J.luck.vsEth.p < 0.05); const best = J.grid.reduce((a, b) => (b.per1k > a.per1k ? b : a)); assert.equal(best.beats, 1);
   const N = judge(results(() => 0), { reps: 400 }); assert.ok(N.luck.vsEth.p > 0.05, String(N.luck.vsEth.p)); assert.ok(Math.min(...N.est.flatMap((y) => y.values.map((z) => z.luck))) > 0.02);
+  const sold = { ...J.grid[0], trades: [{ h: MONTHS[3].from / 3600 + 5, inV: 100, cost: 53 }, { h: MONTHS[3].from / 3600 + 9, inV: 100, cost: 2 }], daily: J.grid[0].daily.map(([h, v]) => [h + MONTHS[0].from / 3600, v]) }, [eased] = patient([sold]); assert.ok(Math.abs(eased.end - sold.end - 50) < 1e-9 && eased.months[2][1] === sold.months[2][1] && Math.abs(eased.months[3][1] - sold.months[3][1] - 50) < 1e-9 && eased.daily[1][1] === sold.daily[1][1]);
   assert.deepEqual(compare(J, J).changed, []); assert.ok(compare(J, J).finalists.every((x) => x.same)); const C = compare(J, N); assert.ok(C.finalists.find((x) => x.id === 'F').there === N.finalists.some((x) => x.id === 'F') && C.changed.some((x) => x.group === 'est') && !C.finalists.find((x) => x.id === 'E').same);
   const F = [J.grid[0], J.grid[1]], t = finalTable(F, J.ba, { wash: [{ ...F[0], end: F[0].end - 0.1 * F[0].start }] }); assert.ok(Math.abs(t.rows[0].gain - t.rows[0].stress.wash - 0.1) < 1e-9); assert.equal(t.rows[1].stress.wash, null); assert.ok(Math.abs(t.rows[0].thirds.reduce((a, b) => a + b, 0) / 1000 - t.rows[0].gain) < 1e-9);
 });

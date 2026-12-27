@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PROTOCOL } from './protocol.mjs';
 import { FACTORS } from './grid.mjs';
+import { MONTHS } from './period.mjs';
 import { draws, realityCheck, quantile, range, mean, maxDrawdown } from './stats.mjs';
 import { rnd } from './policies.mjs';
 
@@ -53,6 +54,15 @@ export function judge(R, { reps = 2000 } = {}) {
   const lucky = [...grid].sort((a, b) => b.ci.lo / 1 - a.ci.lo / 1)[0];
   return { grid, sc, pi, ba, luck, est, small, finalists: [{ id: 'E', ...e }, { id: 'S', ...s }, ...(farmed[0] ? [{ ...farmed[0].g, id: 'F', from: farmed[0].g.id }] : []), { id: 'X', ...e, chain: e.chain === 'base' ? 'ethereum' : 'base', farm: e.chain === 'base' ? 'none' : e.farm }, { ...lucky.g, id: 'L', from: lucky.g.id }] };
 }
+// A look aside, never the verdict: what if a forced sale had never cost more than 3% (split up, or sold elsewhere)? The simulator
+// sells through the pools it knows, in one go; a real wallet leaving a drained pool has more ways out.
+export function patient(R, most = 0.03) {
+  return R.map((r) => {
+    const l = r.trades.filter((t) => t.cost > most * t.inV).map((t) => [t.h, t.cost - most * t.inV]).sort((a, b) => a[0] - b[0]); if (!l.length) return r;
+    const at = (h) => l.reduce((s, [t, x]) => s + (t <= h ? x : 0), 0), ends = new Map(MONTHS.map((m) => [m.id, m.to / 3600]));
+    return { ...r, end: r.end + at(Infinity), daily: r.daily.map(([h, v, ...x]) => [h, v + at(h), ...x]), hourly: r.hourly.map(([h, v]) => [h, v + at(h)]), months: r.months.map(([id, v]) => [id, v + at(ends.get(id))]), eased: at(Infinity) };
+  });
+}
 // The same contest without the quote rule (added after the freeze): which conclusions depend on it?
 export function compare(J, N) {
   const sw = ['est', 'small'].flatMap((g) => J[g].map((x) => { const y = N[g].find((z) => z.switch === x.switch); return { group: g, switch: x.switch, with: x.kept ? x.best : null, without: y?.kept ? y.best : null }; }));
@@ -60,8 +70,8 @@ export function compare(J, N) {
   return { sw, changed: sw.filter((x) => x.with !== x.without), finalists: fin, onlyWithout: N.finalists.filter((x) => !J.finalists.some((y) => y.id === x.id)).map((x) => x.id) };
 }
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const dir = process.argv[process.argv.indexOf('--out') + 1], J = judge(load(dir)), f = (x, d = 0) => (x == null || !Number.isFinite(x) ? '—' : x.toFixed(d)), pc = (x) => f(100 * x, 1) + '%';
-  const row = (r) => { const l = r.led, k = 1000 / r.start; return [r.g.id, r.g.chain, r.g.note || [r.g.classes?.join('+'), r.g.rank, r.g.width, r.g.trigger, 'n' + r.g.n, r.g.home, r.g.farm, r.g.fine ? 'fine' : ''].filter(Boolean).join(' '), '$' + r.start, f(r.end - r.start), pc((r.end - r.start) / r.start), r.ci ? `${pc(r.ci.lo)}..${pc(r.ci.hi)}` : '', `fees ${f(l.fees * k)} reward ${f(l.reward * k)} (price ${f(l.rewardPrice * k)}, sale ${f(-l.rewardSale * k)}) price ${f(l.price * k)} div ${f(l.div * k)} gas ${f(-l.gas * k)} swaps ${f(-l.swap * k)} per $1,000`, 'thirds ' + thirdsOf(r).map((x) => f(x)).join('/'), r.beats != null ? 'beats blind ' + pc(r.beats) : '', r.dd != null ? 'fall ' + pc(r.dd) : ''].join(' | '); };
+  const dir = process.argv[process.argv.indexOf('--out') + 1], aside = process.argv.includes('--patient'), J = judge(aside ? patient(load(dir)) : load(dir)), f = (x, d = 0) => (x == null || !Number.isFinite(x) ? '—' : x.toFixed(d)), pc = (x) => f(100 * x, 1) + '%';
+  const row = (r) => { const l = r.led, k = 1000 / r.start; return [r.g.id, r.g.chain, r.g.note || [r.g.classes?.join('+'), r.g.rank, r.g.width, r.g.trigger, r.g.n && 'n' + r.g.n, r.g.home, r.g.farm, r.g.fine ? 'fine' : ''].filter(Boolean).join(' '), '$' + r.start, f(r.end - r.start), pc((r.end - r.start) / r.start), r.ci ? `${pc(r.ci.lo)}..${pc(r.ci.hi)}` : '', `fees ${f(l.fees * k)} reward ${f(l.reward * k)} (price ${f(l.rewardPrice * k)}, sale ${f(-l.rewardSale * k)}) price ${f(l.price * k)} div ${f(l.div * k)} gas ${f(-l.gas * k)} swaps ${f(-l.swap * k)} per $1,000`, 'thirds ' + thirdsOf(r).map((x) => f(x)).join('/'), r.beats != null ? 'beats blind ' + pc(r.beats) : '', r.dd != null ? 'fall ' + pc(r.dd) : ''].join(' | '); };
   const by = (a, b) => b.per1k - a.per1k; for (const [n, l] of [['BASELINES', J.ba], ['SCENARIOS', J.sc], ['PILOT WALLETS', J.pi], ['GRID', J.grid]]) { console.log('\n' + n); for (const r of n === 'BASELINES' ? l.filter((x) => !/random/.test(x.g.id)) : [...l].sort(by)) console.log(row(r)); if (n === 'BASELINES') for (const c of ['ethereum', 'base']) { const q = l.filter((x) => /random/.test(x.g.id) && x.g.chain === c).map((x) => (x.end - x.start) / x.start); if (q.length) console.log(`random pools ${c}: middle ${pc(quantile(q, 0.5))}, 10th to 90th ${pc(quantile(q, 0.1))}..${pc(quantile(q, 0.9))}`); } }
   for (const g of ['est', 'small']) { console.log(`\nSWITCHES ${g} (effect in $ per $1,000 over training; thirds)`); for (const s of J[g]) console.log(`${s.switch}: ${s.kept ? 'KEPT ' + s.best : 'not kept (best ' + s.best + ', ' + s.wins + ' of 3)'} :: ${s.values.map((v) => `${v.value} ${f(v.all)} [${v.thirds.map((x) => f(x)).join('/')}] n${v.n} luck ${f(v.luck, 2)}`).join(' ; ')}`); }
   console.log('\nLUCK', JSON.stringify(J.luck)); console.log('FINALISTS'); for (const x of J.finalists) console.log(JSON.stringify(x));
@@ -71,5 +81,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     for (const g of ['est', 'small']) for (const s of N[g]) console.log(`${g} ${s.switch}: ${s.kept ? 'KEPT ' + s.best : 'not kept (best ' + s.best + ', ' + s.wins + ' of 3)'} :: ${s.values.map((v) => `${v.value} ${f(v.all)} [${v.thirds.map((x) => f(x)).join('/')}] luck ${f(v.luck, 2)}`).join(' ; ')}`);
     const moved = J.grid.concat(J.sc, J.pi).map((r) => [r.g.id, r.per1k, at.get(r.g.id)?.per1k]).filter((x) => Math.abs(x[1] - x[2]) > 1).sort((x, y) => Math.abs(y[1] - y[2]) - Math.abs(x[1] - x[2])); console.log(`${moved.length} wallets differ by over $1 per $1,000; most: ${moved.slice(0, 12).map((x) => `${x[0]} ${f(x[1])} (without ${f(x[2])})`).join(', ')}`); console.log('LUCK without', JSON.stringify(N.luck));
   }
-  fs.writeFileSync(path.join(dir, 'judged.json'), JSON.stringify({ est: J.est, small: J.small, luck: J.luck, finalists: J.finalists }));
+  if (!aside) fs.writeFileSync(path.join(dir, 'judged.json'), JSON.stringify({ est: J.est, small: J.small, luck: J.luck, finalists: J.finalists }));
 }

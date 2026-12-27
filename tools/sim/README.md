@@ -160,6 +160,7 @@ node tools/sim/train.mjs discover &                  # swap samples; log reads h
 node tools/sim/train.mjs collect --chain ethereum &
 node tools/sim/train.mjs collect --chain base &
 node tools/sim/train.mjs status                      # percent and time left
+node tools/sim/train.mjs alive                       # at the end: which Aerodrome gauges took stakes, and when
 ```
 
 The Base samples can also be read in a hand-started job (`.github/workflows/sim-samples.yml`, `keyed-samples.mjs`: a second
@@ -197,6 +198,12 @@ at): a full range was paid for spikes far outside the price, where its own liqui
 was booked eighty times its real fees). Such far fees now count only when the price could be expected there, in the books and in
 the ranking. That understates a full range a little in thin 0.01% pools. Also: every amount asked of the quoter keeps its own
 answer; a refusal inside a big batch is asked again alone; a correction follows the range, not its number.
+
+Found when the best tenth of the first judged table was checked (so after that table was seen; nothing else was changed): the
+Voter can kill an Aerodrome gauge. Who is staked there goes on being paid, but its contract refuses new stakes ("GK"). One killed
+gauge had made four wallets rich, up to 29 times their money. `train.mjs alive` now reads, for every gauge and hour, whether it
+takes stakes (33 were killed in the training months); nobody new is staked in a killed or an unread one. And an hour's coins are
+never more than the week's rate gives.
 
 **One rule was added, after the freeze and after a look at how wallets behaved in two training months (a rehearsal on Base, July
 and August 2026; not at what they earned).** A wallet asks for a quote before it moves, as any bot does: a move whose swaps would lose over 3%
