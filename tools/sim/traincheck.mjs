@@ -18,15 +18,15 @@ import { baseH } from './months.mjs';
 const MASK = (1n << 256n) - 1n, Q128 = 2 ** 128, words = (r) => (r?.ok ? decodeWords(r.data) : null), pc = (x) => (x == null ? '—' : (100 * x).toFixed(2) + '%');
 // The exact answer for any v3-style pool, by walking its ticks (for Slipstream, whose quoters are one per factory): the ticks
 // ahead of the price are read, then the swap is stepped through them. swaps: [{ p, side, raw }] at one block → raw out | null.
-export async function walkQuotes(chain, block, at, swaps, { fee, state, span = 3 } = {}) {
+export async function walkQuotes(chain, block, at, swaps, { fee, state, span = 3, most = 400 } = {}) {
   const C = CH[chain], bm = await multicall(chain, swaps.flatMap((s) => { const w = wordOf(state(s).tick, s.p.spacing), d = s.side === 0 ? -1 : 1; return Array.from({ length: span }, (_, i) => bitmapCall(C, s.p, w + d * i)); }), block, { at });
-  const ts = swaps.map((s, i) => { const { tick } = state(s), w = wordOf(tick, s.p.spacing), d = s.side === 0 ? -1 : 1, t = []; for (let j = 0; j < span; j++) { const v = words(bm[i * span + j]); if (!v) return null; t.push(...ticksInWord(w + d * j, v[0], s.p.spacing)); } return t.filter((x) => (s.side === 0 ? x <= tick : x > tick)).sort((a, b) => (s.side === 0 ? b - a : a - b)).slice(0, 60); });
+  const ts = swaps.map((s, i) => { const { tick } = state(s), w = wordOf(tick, s.p.spacing), d = s.side === 0 ? -1 : 1, t = []; for (let j = 0; j < span; j++) { const v = words(bm[i * span + j]); if (!v) return null; t.push(...ticksInWord(w + d * j, v[0], s.p.spacing)); } return t.filter((x) => (s.side === 0 ? x <= tick : x > tick)).sort((a, b) => (s.side === 0 ? b - a : a - b)).slice(0, most); });
   const tr = await multicall(chain, swaps.flatMap((s, i) => (ts[i] || []).map((t) => tickCall(C, s.p, t))), block, { at }); let k = 0;
   return swaps.map((s, i) => {
     if (!ts[i]) return null; const nets = ts[i].map(() => { const v = words(tr[k++]); return v ? Number(signed(v[1], v[1] >> 255n ? 256 : 128)) : null; }); if (nets.some((x) => x == null)) return null;
     let { sp, L } = state(s), left = s.raw * (1 - fee(s)), out = 0;
     for (let j = 0; j <= ts[i].length; j++) {
-      const to = j < ts[i].length ? Math.pow(1.0001, ts[i][j] / 2) : null; if (to == null && ts[i].length === 60) return null; // ran past what was read
+      const to = j < ts[i].length ? Math.pow(1.0001, ts[i][j] / 2) : null; if (to == null && ts[i].length === most) return null; // ran past what was read
       const need = to == null ? Infinity : s.side === 0 ? L * Math.max(0, 1 / to - 1 / sp) : L * Math.max(0, to - sp);
       if (left <= need) { if (!(L > 0)) return out; return out + (s.side === 0 ? L * (sp - 1 / (1 / sp + left / L)) : L * (1 / sp - 1 / (sp + left / L))); }
       out += s.side === 0 ? L * (sp - to) : L * (1 / sp - 1 / to); left -= need; L += s.side === 0 ? -nets[j] : nets[j]; sp = to;
@@ -60,7 +60,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const a = await multicall(chain, A.map((s) => quoteCall(chain, s.p, raw.follow[s.p.i], s.side, s.raw)), blk, { at, chunk: 60 });
         // many quotes in one call can run out of gas, and the rest then look refused: every "no" is asked again by itself
         for (let i = 0; i < A.length; i++) if (a[i] == null || !a[i].ok) a[i] = (await multicall(chain, [quoteCall(chain, A[i].p, raw.follow[A[i].p.i], A[i].side, A[i].raw)], blk, { at }))[0];
-        A.forEach((s, i) => { const q = words(a[i]); s.chain = q ? Number(q[0]) : null; s.no = a[i] != null && !a[i].ok; });
+        A.forEach((s, i) => { const q = words(a[i]); s.chain = q ? Number(q[0]) : null; s.no = a[i] != null && (!a[i].ok || q?.[0] === 0n); }); // nothing at all for it is a no as well
         if (S.length) (await walkQuotes(chain, blk, at, S, { fee: (s) => feeAt(D, s.p, h), state: (s) => ({ tick: D.tick[s.p.i * T + h], sp: D.sp[s.p.i * T + h], L: D.L[s.p.i * T + h] }) })).forEach((x, i) => { S[i].chain = x; });
         for (const s of all) { const flat = quoteFlat(D, s.p, h, s.side, s.raw), eng = quotePool(D, s.p, h, s.side, s.raw); if (!s.refused) { tot.swaps++; tot.usd += s.usd; } else tot.declined++; if (!(s.chain > 0)) { tot.refused++; worst.push([s.usd / 100, `${s.w} ${s.p.name} $${s.usd.toFixed(0)} no answer (${s.no ? 'refused' : 'unread'})`]); if (s.no) keep(`${s.p.id}:${h + b}:${s.side}`, s.raw, 1e-6); continue; /* the quoter itself says no: it cannot be sold there */ } const e = eng / s.chain - 1; if (!s.refused) { errs.push(Math.abs(e)); tot.kind += e * s.usd; } if (!s.refused && Math.abs(e * s.usd) > 20) worst.push([Math.abs(e * s.usd), `${s.w} ${s.p.name} $${s.usd.toFixed(0)} ${pc(e)}`]); const k = `${s.p.id}:${h + b}:${s.side}`, x = s.chain / flat; keep(k, s.raw, x); }
       });
