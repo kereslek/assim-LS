@@ -216,6 +216,16 @@ OUT=/res/exam FREEZE=tools/sim/exam-freeze.json tools/sim/exam.sh <chain>       
 node tools/sim/exam.mjs --main /res/exam/main --twins /res/exam/twins --norule /res/exam/norule --freeze tools/sim/exam-freeze.json
 ```
 
+Found while collecting it, a fault of one node and not of the rules: from November 2026 on, a machine behind mainnet.base.org now and
+then answers a question about an old block with a later block's value (1,214 of 800,086 pool states wrong, and up to a tenth of the
+tick reads in the worst two days; the check of the books stopped the first run over it). `verify.mjs` puts every hourly read of Base
+since 1 November to a second archive node and corrects it, and every later question about that time is asked twice (`agreed`). Before
+and after the tick reads were corrected the finalists' results differ by cents. No training hour is affected (a sample of 41,097
+pool states is identical at both nodes).
+
+Not in the exam's world: on 21 October 2026 Aerodrome moved to new contracts (a new pool factory, voter and gauges), and from then on
+about half of Base's sampled volume went through pools the simulator does not know. The frozen exam was left as it was.
+
 ## Changes after the freeze (all before any profit figure of the grid was looked at)
 
 Faults found in one-month tests, put right:
