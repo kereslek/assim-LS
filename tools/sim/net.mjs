@@ -101,7 +101,7 @@ export async function multicall(chain, calls, block, { at, chunk = 1100, nodes =
     let big = false;
     for (let i = 0; i < 2 * nodes.length && !big; i++) {
       const u = nodes.reduce((m, x) => (freeAt(x) < freeAt(m) ? x : m));
-      const r = await rpc(u, 'eth_call', params, { at, tries: 2, timeout: u.includes('base.drpc') ? 6000 : 12000 }); // a node that hangs is left for the other one
+      const r = await rpc(u, 'eth_call', params, { at, tries: 2, timeout: /base/.test(u) ? 6000 : 12000 }); // a node that hangs is left for the other one
       const d = typeof r === 'string' ? decodeAggregate3(r) : null;
       if (d && d.length === q.length) return d;
       big = !!r?.tooBig;
