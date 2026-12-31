@@ -107,6 +107,9 @@ the next loop run and the Worker's next cron read it; nothing to deploy). The se
   list), rebuilt from 44 h of age or when the watch list changed. Before each scan every pool's state and balances, every price and the
   aggregator's reserves are read again; only which pools and tokens there are can be up to 48 h old (a new pool shows up that late).
   A rebuild leaves out the GeckoTerminal sample (a cross-check, 8 of its 19 minutes).
+  When a rebuild can't work (CoinGecko's month out and the saved coin list over 45 days old, or a rebuild that left no list in the last
+  20 hours) the kept list goes on, brought up to date, to 10 days old at most (31 Dec 2026: before this every scan failed from 30 Dec
+  05:00 UTC). The run's log says how old the coin list is and whether CoinGecko's month is out.
 - **At 8-hour gaps:** the scan reads the whole last 24 h of swaps, and its backfill fills every missed hourly and daily row from archive
   nodes. With `SCAN_EVERY_H` set (needs a `loop/PIN` from 25 Dec 2026 on; older code ignores it) a missed read keeps the last scan's entry once
   (10 h instead of 2), more transactions are read for the traders a week, and D1 gets the hours since the last scan.

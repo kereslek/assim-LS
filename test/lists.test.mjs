@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGG_FLOOR, KEPT, openLists, readKept, refreshList, saveLists, writeKept } from '../loop/lists.mjs';
+import { AGG_FLOOR, BRIDGE_MS, KEPT, RETRY_BUILD_MS, blockedBuild, openLists, readKept, refreshList, saveLists, writeKept } from '../loop/lists.mjs';
 import { ECONOMY } from '../loop/pace.mjs';
 import { CHAINS } from '../lib/chains.mjs';
 import { ZERO } from '../lib/pools.mjs';
@@ -133,4 +133,26 @@ test('save: sealed only, the build time carried; a changed watch list keeps none
   assert.ok(quiet(said), said.join('\n'));
   assert.throws(() => readKept(a.dir, [crypto.randomBytes(32)]), /does not open/);
   assert.equal(saveLists({ dir: tmp(), outDir: tmp(), key: KEY, now: NOW, say }), false);
+});
+
+test('a rebuild that cannot work never costs the scan: the kept list goes on while no coin list can be had, or after a rebuild that left none', async () => {
+  const dir = tmp(), f = path.join(dir, 'u.json'), uni = (days) => { fs.writeFileSync(f, JSON.stringify({ v: 1, t: NOW - days * 24 * H, markets: [{}], list: [] })); return f; };
+  assert.equal(blockedBuild({ file: uni(44.9), out: true, now: NOW }).why, null, 'still served from the cache');
+  assert.match(blockedBuild({ file: uni(45.1), out: true, now: NOW }).why, /coin list/);
+  assert.equal(blockedBuild({ file: uni(45.1), out: false, now: NOW }).why, null, 'CoinGecko can be asked');
+  assert.match(blockedBuild({ file: path.join(dir, 'none.json'), out: true, now: NOW }).why, /coin list/);
+  const run = async ({ age, blocked = null, failedAt }) => {
+    const outDir = tmp(), keep = tmp();
+    writeKept(keep, { v: 1, kind: 'pool-lists', t: NOW, lists: { ethereum: { builtAt: NOW - age, list: list('ethereum', NOW - age), ...(failedAt ? { failedAt } : {}) }, base: null } }, KEY);
+    const r = await openLists({ dir: keep, outDir, keys: [KEY], now: () => NOW, say: () => {}, getJson: null, blocked, chainDeps: async () => ({ mc: null, tag: '0x1', block: 1 }), refresh: async (l) => { l.t = NOW; return { pools: 1, unread: 0, priced: 1, tokens: 1, aggregator: 1 }; }, pause: async () => {} });
+    saveLists({ dir: keep, outDir, key: KEY, now: NOW, say: () => {} });
+    return { r: r.ethereum, kept: readKept(keep, [KEY]).lists.ethereum };
+  };
+  assert.equal((await run({ age: 72 * H, blocked: 'x' })).r, 'refreshed');
+  assert.equal((await run({ age: BRIDGE_MS + H, blocked: 'x' })).r, 'old', 'never past 10 days');
+  const a = await run({ age: 72 * H });
+  assert.equal(a.r, 'old'); assert.equal(a.kept.failedAt, NOW, 'the pass left no list: remembered');
+  const b = await run({ age: 72 * H, failedAt: NOW - H });
+  assert.equal(b.r, 'refreshed'); assert.equal(b.kept.failedAt, NOW - H, 'the time of the failure stays'); assert.equal(b.kept.builtAt, NOW - 72 * H);
+  assert.equal((await run({ age: 72 * H, failedAt: NOW - RETRY_BUILD_MS - H })).r, 'old', 'tried again later');
 });
